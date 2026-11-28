@@ -366,6 +366,57 @@ describe('pricing estimates', () => {
     }
   });
 
+  it('resolves GPT-6.2 Astra and Sol from their 2026-11-17 release and prices each distinctly', () => {
+    const cases = [
+      { model: 'gpt-6.2-astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cost: 0.1396 },
+      { model: 'gpt-6.2-sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cost: 0.0349 },
+    ];
+    for (const c of cases) {
+      assert.equal(findConfiguredModelPricing('codex', c.model, '2026-11-16'), undefined);
+      const before = estimateCodexCostUsd(6_000, 2_000, 4_000, 1_000, [c.model], '2026-11-16');
+      assert.equal(before.matchedModel, undefined);
+      assert.equal(before.isFallback, true);
+
+      for (const date of ['2026-11-17', '2026-12-01']) {
+        const rate = findConfiguredModelPricing('codex', c.model, date);
+        assert.ok(rate);
+        assert.equal(rate.matchedModel, c.model);
+        assert.equal(rate.inputPerMillion, c.input);
+        assert.equal(rate.outputPerMillion, c.output);
+        assert.equal(rate.cacheReadPerMillion, c.cacheRead);
+        assert.equal(rate.cacheWritePerMillion, c.cacheWrite);
+        // 6,000 uncached + 4,000 cached input, 2,000 output and 1,000 cache writes.
+        const estimate = estimateCodexCostUsd(6_000, 2_000, 4_000, 1_000, [c.model], date);
+        assertApprox(estimate.costUsd, c.cost);
+        assert.equal(estimate.matchedModel, c.model);
+        assert.equal(estimate.isFallback, false);
+      }
+
+      const dated = findConfiguredModelPricing('codex', `${c.model}-2026-11-17`, '2026-11-17');
+      assert.ok(dated);
+      assert.equal(dated.matchedModel, c.model);
+    }
+  });
+
+  it('keeps GPT-6 and GPT-6.1 rows unchanged alongside GPT-6.2', () => {
+    const astra6 = findConfiguredModelPricing('codex', 'gpt-6-astra', '2026-11-17');
+    assert.ok(astra6);
+    assert.equal(astra6.matchedModel, 'gpt-6-astra');
+    assert.equal(astra6.inputPerMillion, 10);
+    assert.equal(astra6.cacheReadPerMillion, 1);
+    const sol61 = findConfiguredModelPricing('codex', 'gpt-6.1-sol', '2026-11-17');
+    assert.ok(sol61);
+    assert.equal(sol61.matchedModel, 'gpt-6.1-sol');
+    const terra = findConfiguredModelPricing('codex', 'gpt-6.1-terra', '2026-11-17');
+    assert.ok(terra);
+    assert.equal(terra.inputPerMillion, 1);
+    const luna = findConfiguredModelPricing('codex', 'gpt-6-luna', '2026-11-17');
+    assert.ok(luna);
+    assert.equal(luna.inputPerMillion, 0.1);
+    assert.equal(findConfiguredModelPricing('codex', 'gpt-6.2', '2026-11-17'), undefined);
+    assert.equal(findConfiguredModelPricing('codex', 'gpt-6.2-terra', '2026-11-17'), undefined);
+  });
+
   it('estimates GPT-6.1 Sol costs on and after its 2026-09-29 effective date', () => {
     // 1,000 in x $2 + 2,000 out x $10 + 3,000 cached x $0.10 + 4,000 cache-write x $2.50, per 1M.
     const estimate = estimateCodexCostUsd(1_000, 2_000, 3_000, 4_000, ['gpt-6.1-sol'], '2026-09-29');

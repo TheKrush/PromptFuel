@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.25
+
+**Included in this release:**
+
+* Added GPT-6.2 Astra (`gpt-6.2-astra`) API-equivalent estimates effective 2026-11-17: $8.00 input, $40.00 output, $0.40 cached input, and $10.00 for 30-minute cache writes per million tokens.
+* Added GPT-6.2 Sol (`gpt-6.2-sol`) API-equivalent estimates effective 2026-11-17: $2.00 input, $10.00 output, $0.10 cached input, and $2.50 for 30-minute cache writes per million tokens.
+
+**Scope notes:**
+
+* Estimates use standard short-context rates. 12-hour cache writes, long-context (above 272K input tokens), Batch, Fast, Ultrafast, background-processing, and regional modifiers are not represented. Existing GPT-6 and GPT-6.1 rates are unchanged.
+
 ## 1.0.24
 
 **Included in this release:**
