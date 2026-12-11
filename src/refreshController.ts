@@ -192,6 +192,23 @@ function logFoldWarningsOnce(warnings: string[] | undefined): void {
   }
 }
 
+const loggedHistoryDiagnostics = new Set<string>();
+
+/** Logs each distinct history-preservation message once (up to a bound), so a persistent condition is not repeated every refresh. */
+function logHistoryDiagnosticsOnce(messages: ReadonlyArray<string>): void {
+  for (const message of messages) {
+    if (loggedHistoryDiagnostics.has(message)) { continue; }
+    if (loggedHistoryDiagnostics.size >= 200) { continue; }
+    loggedHistoryDiagnostics.add(message);
+    logPromptFuel(message);
+  }
+}
+
+function logArchiveKeptOnce(provider: ProviderName, dateKey: string): void {
+  logHistoryDiagnosticsOnce([
+    `history: kept the archived ${provider} usage for ${dateKey} because the current scan found less (the scan may still be loading, or provider transcripts may have been removed).`]);
+}
+
 export function getLatestUsageState() {
   return latest;
 }
@@ -617,7 +634,8 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     machineLabel: cfg.snapshot.machineLabel,
     archiveSources: readResult.archiveSources ?? [],
     claudeUsageHistory: effectiveProviders.includes('claude') ? latest.claudeUsageHistory : undefined,
-    codexCorrelatedHistory: effectiveProviders.includes('codex') ? latest.codexCorrelatedHistory : undefined
+    codexCorrelatedHistory: effectiveProviders.includes('codex') ? latest.codexCorrelatedHistory : undefined,
+    onArchiveKept: logArchiveKeptOnce
   });
   latest.claudeUsageHistory = supplementedHistory.claudeUsageHistory;
   latest.codexCorrelatedHistory = supplementedHistory.codexCorrelatedHistory;
@@ -708,7 +726,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     latest.providerStates,
     Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
     Object.keys(historyData).length > 0 ? historyData : undefined
-  ).catch(err => logSwallowedError('snapshot write', err));
+  ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
 
   const resetRefreshPlan = getNextResetRefreshPlan(states, {
     lastAttemptEpochMsByKey: authState.recentResetRefreshAttemptEpochMs
@@ -923,7 +941,8 @@ function supplementStageHistory<T extends ClaudeUsageHistory | CodexCorrelatedHi
     machineLabel: context.machineLabel,
     archiveSources: context.archiveSources,
     claudeUsageHistory: provider === 'claude' ? (history as ClaudeUsageHistory) : undefined,
-    codexCorrelatedHistory: provider === 'codex' ? (history as CodexCorrelatedHistory) : undefined
+    codexCorrelatedHistory: provider === 'codex' ? (history as CodexCorrelatedHistory) : undefined,
+    onArchiveKept: logArchiveKeptOnce
   });
   if (provider === 'claude') {
     return (supplemented.claudeUsageHistory ?? history) as T;

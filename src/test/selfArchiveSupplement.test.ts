@@ -234,13 +234,57 @@ describe('self archive history supplement', () => {
   it('does not double count when local and self archive share the same provider/date', () => {
     const result = supplementLocalHistoryWithSelfArchives({
       machineLabel: 'PHOENIX',
-      archiveSources: [source('PHOENIX', 'claude', [bucket('2026-05-20', 9000)])],
+      archiveSources: [source('PHOENIX', 'claude', [bucket('2026-05-20', 200)])],
       claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 200)])
     });
 
     assert.equal(result.claudeUsageHistory?.days.length, 1);
     assert.equal(result.claudeUsageHistory?.days[0].totalTokens, 200);
     assert.equal(result.claudeUsageHistory?.totalTokens, 200);
+  });
+
+  it('keeps the fuller whole-day bucket when the archive recorded more than the partial local scan, without summing', () => {
+    const kept: string[] = [];
+    const result = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources: [source('PHOENIX', 'claude', [bucket('2026-05-20', 9000)])],
+      claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 200)]),
+      onArchiveKept: (provider, dateKey) => kept.push(provider + ' ' + dateKey)
+    });
+
+    assert.equal(result.claudeUsageHistory?.days.length, 1);
+    assert.equal(result.claudeUsageHistory?.days[0].totalTokens, 9000);
+    assert.equal(result.claudeUsageHistory?.totalTokens, 9000);
+    assert.deepEqual(kept, ['claude 2026-05-20']);
+  });
+
+  it('prefers the local day when it records more than the archive, or the same amount', () => {
+    const grown = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources: [source('PHOENIX', 'claude', [bucket('2026-05-20', 200)])],
+      claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 900)])
+    });
+    assert.equal(grown.claudeUsageHistory?.totalTokens, 900);
+
+    const kept: string[] = [];
+    const same = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources: [source('PHOENIX', 'claude', [bucket('2026-05-20', 900)])],
+      claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 900, 'claude-local')]),
+      onArchiveKept: (_provider, dateKey) => kept.push(dateKey)
+    });
+    assert.equal(same.claudeUsageHistory?.days[0].models[0], 'claude-local');
+    assert.deepEqual(kept, []);
+  });
+
+  it('keeps the fuller archived Codex day over a partial local scan', () => {
+    const result = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources: [source('PHOENIX', 'codex', [bucket('2026-05-20', 5000, 'codex')])],
+      codexCorrelatedHistory: codexHistory([codexDay('2026-05-20', 100)])
+    });
+    assert.equal(result.codexCorrelatedHistory?.days[0].totalTokens, 5000);
+    assert.equal(result.codexCorrelatedHistory?.totalTokens, 5000);
   });
 
   it('uses self archive when the local same-date bucket is empty', () => {
@@ -401,7 +445,7 @@ describe('self archive history supplement', () => {
       machineLabel: 'PHOENIX',
       archiveSources: [source('PHOENIX', 'claude', [
         bucket('2026-04-23', 1000),
-        bucket('2026-05-20', 9000)
+        bucket('2026-05-20', 200)
       ])],
       claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 200)])
     });
@@ -417,5 +461,28 @@ describe('self archive history supplement', () => {
     assert.equal(aprilBin.totalTokens, 1000);
     assert.equal(total(oneYear.points), 1200);
     assert.equal(oneYear.activeBinCount, 2);
+  });
+
+  it('is stable when the supplemented history is supplemented again, and prefers more activity at equal tokens', () => {
+    const archiveSources = [source('PHOENIX', 'claude', [bucket('2026-05-20', 9000)])];
+    const once = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources,
+      claudeUsageHistory: claudeHistory([claudeDay('2026-05-20', 200)])
+    });
+    const twice = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources,
+      claudeUsageHistory: once.claudeUsageHistory
+    });
+    assert.deepEqual(twice.claudeUsageHistory?.days, once.claudeUsageHistory?.days);
+    assert.equal(twice.claudeUsageHistory?.totalTokens, 9000);
+
+    const moreActivity = supplementLocalHistoryWithSelfArchives({
+      machineLabel: 'PHOENIX',
+      archiveSources: [source('PHOENIX', 'claude', [{ ...bucket('2026-05-21', 900), messages: 5 }])],
+      claudeUsageHistory: claudeHistory([claudeDay('2026-05-21', 900)])
+    });
+    assert.equal(moreActivity.claudeUsageHistory?.days[0].assistantMessages, 5);
   });
 });

@@ -366,9 +366,9 @@ export async function writeMachineSnapshotIfEnabled(
   states: ProviderUsageState[],
   extraModelData?: Record<string, ModelContributionInput[]>,
   historyData?: Record<string, ProviderHistoryInput | undefined>
-): Promise<void> {
+): Promise<string[]> {
   if (!config.enabled) {
-    return;
+    return [];
   }
 
   const snapshot = buildMachineSnapshot(config, states, extraModelData, historyData);
@@ -378,15 +378,18 @@ export async function writeMachineSnapshotIfEnabled(
 
   await cleanupSnapshotFiles(snapshotDir);
   await writeMachineSnapshotToPath(path.join(snapshotDir, fileName), snapshot);
-  await writeSnapshotHistoryArchives(snapshotDir, snapshot, machineLabel);
+  const diagnostics = (await writeSnapshotHistoryArchives(snapshotDir, snapshot, machineLabel))
+    .map(message => `[internal storage] ${message}`);
 
   if (config.path) {
     const syncDir = path.resolve(config.path);
     await fs.mkdir(syncDir, { recursive: true });
     await cleanupSnapshotFiles(syncDir);
     await writeMachineSnapshotToPath(path.join(syncDir, fileName), snapshot);
-    await writeSnapshotHistoryArchives(syncDir, snapshot, machineLabel);
+    diagnostics.push(...(await writeSnapshotHistoryArchives(syncDir, snapshot, machineLabel))
+      .map(message => `[snapshot.path folder] ${message}`));
   }
+  return diagnostics;
 }
 
 export function isMachineSnapshotPayload(value: unknown): value is PromptFuelMachineSnapshotV2 {

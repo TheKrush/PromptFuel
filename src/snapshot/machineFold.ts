@@ -1,5 +1,7 @@
 import {
   BUCKET_NUMERIC_FIELDS,
+  bucketActivity,
+  bucketTokens,
   cloneSnapshotHistoryBucket,
   codexBucketHasCorrelatedEvidence,
   historyBucketCompletenessScore
@@ -188,18 +190,7 @@ export function filterFoldedSnapshots<T extends { snapshot: { machineLabel: stri
   return snapshots.filter(entry => !folds.has(entry.snapshot.machineLabel));
 }
 
-function modelTokens(bucket: SnapshotHistoryBucket): number {
-  return (bucket.models ?? []).reduce((sum, model) => sum + displayTotalTokens(model), 0);
-}
-
-export function bucketTokens(bucket: SnapshotHistoryBucket): number {
-  const direct = displayTotalTokens(bucket);
-  return direct > 0 ? direct : modelTokens(bucket);
-}
-
-export function bucketActivity(bucket: SnapshotHistoryBucket): number {
-  return (bucket.messages ?? 0) + (bucket.turns ?? 0) + (bucket.requests ?? 0);
-}
+export { bucketActivity, bucketTokens };
 
 function foldBucketHasData(bucket: SnapshotHistoryBucket, provider: SnapshotProviderName): boolean {
   if (provider === 'codex') {

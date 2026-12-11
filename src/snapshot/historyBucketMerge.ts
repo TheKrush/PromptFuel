@@ -109,9 +109,49 @@ export function shouldReplaceHistoryBucket(
   return historyBucketCompletenessScore(incoming) >= historyBucketCompletenessScore(existing);
 }
 
+function modelTokens(bucket: SnapshotHistoryBucket): number {
+  return (bucket.models ?? []).reduce((sum, model) => sum + displayTotalTokens(model), 0);
+}
+
+/** Display total for a bucket: its own token fields, or the sum of its models for model-only buckets. */
+export function bucketTokens(bucket: SnapshotHistoryBucket): number {
+  const direct = displayTotalTokens(bucket);
+  return direct > 0 ? direct : modelTokens(bucket);
+}
+
+export function bucketActivity(bucket: SnapshotHistoryBucket): number {
+  return (bucket.messages ?? 0) + (bucket.turns ?? 0) + (bucket.requests ?? 0);
+}
+
+/**
+ * True when `incoming` records less usage than `existing` for the same day: fewer total
+ * tokens, or equal tokens with less activity. One machine's usage for a day only grows
+ * while its transcripts exist, so a smaller bucket means transcripts were removed or
+ * only partly scanned, not that usage was undone. Whole buckets are compared and whole
+ * buckets are kept; fields are never mixed between the two.
+ */
+export function historyBucketHasLessUsage(
+  incoming: SnapshotHistoryBucket,
+  existing: SnapshotHistoryBucket
+): boolean {
+  const incomingTokens = bucketTokens(incoming);
+  const existingTokens = bucketTokens(existing);
+  if (incomingTokens !== existingTokens) {
+    return incomingTokens < existingTokens;
+  }
+  return bucketActivity(incoming) < bucketActivity(existing);
+}
+
+/**
+ * Merges incoming buckets into existing ones by date. An incoming bucket that records less
+ * usage than the existing one for the same day never replaces it; `onKeptExisting` is told
+ * which dates were kept for that reason so callers can log it.
+ */
 export function mergeHistoryBucketsByDate(
   existingBuckets: ReadonlyArray<SnapshotHistoryBucket>,
-  incomingBuckets: ReadonlyArray<SnapshotHistoryBucket>
+  incomingBuckets: ReadonlyArray<SnapshotHistoryBucket>,
+  onKeptExisting?: (dateKey: string) => void,
+  canProtect?: (existing: SnapshotHistoryBucket) => boolean
 ): SnapshotHistoryBucket[] {
   const byDate = new Map<string, SnapshotHistoryBucket>();
 
@@ -128,6 +168,12 @@ export function mergeHistoryBucketsByDate(
       continue;
     }
     const existing = byDate.get(cloned.dateKey);
+    if (existing && historyBucketHasLessUsage(cloned, existing) && (canProtect?.(existing) ?? true)) {
+      if (bucketTokens(cloned) > 0 || bucketActivity(cloned) > 0) {
+        onKeptExisting?.(cloned.dateKey);
+      }
+      continue;
+    }
     if (!existing || shouldReplaceHistoryBucket(existing, cloned)) {
       byDate.set(cloned.dateKey, cloned);
     }

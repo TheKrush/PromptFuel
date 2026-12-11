@@ -12,7 +12,7 @@ import {
   type SnapshotHistoryBucket,
   type SnapshotProviderName
 } from './types';
-import { cloneSnapshotHistoryBucket, mergeHistoryBucketsByDate } from './historyBucketMerge';
+import { cloneSnapshotHistoryBucket, codexBucketHasCorrelatedEvidence, mergeHistoryBucketsByDate } from './historyBucketMerge';
 import { cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
 
 const ARCHIVE_ROOT_FIELDS = [
@@ -209,7 +209,8 @@ function buildArchivePayload(
   snapshot: PromptFuelMachineSnapshotV2,
   month: string,
   incoming: Map<SnapshotProviderName, SnapshotHistoryBucket[]>,
-  existing?: PromptFuelSnapshotHistoryArchiveMonth
+  existing?: PromptFuelSnapshotHistoryArchiveMonth,
+  onKeptExisting?: (provider: SnapshotProviderName, dateKey: string) => void
 ): PromptFuelSnapshotHistoryArchiveMonth | undefined {
   const providersByName = new Map<SnapshotProviderName, SnapshotHistoryBucket[]>();
 
@@ -221,7 +222,13 @@ function buildArchivePayload(
 
   for (const [provider, buckets] of incoming) {
     const existingBuckets = providersByName.get(provider) ?? [];
-    providersByName.set(provider, mergeHistoryBucketsByDate(existingBuckets, buckets));
+    providersByName.set(provider, mergeHistoryBucketsByDate(
+      existingBuckets,
+      buckets,
+      onKeptExisting ? dateKey => onKeptExisting(provider, dateKey) : undefined,
+      // A Codex bucket without correlated-turn evidence (an old token-only gauge value) is not real history.
+      provider === 'codex' ? codexBucketHasCorrelatedEvidence : undefined
+    ));
   }
 
   const providers: SnapshotHistoryArchiveProvider[] = Array.from(providersByName.entries())
@@ -244,12 +251,31 @@ function buildArchivePayload(
   };
 }
 
-async function readExistingArchive(filePath: string): Promise<PromptFuelSnapshotHistoryArchiveMonth | undefined> {
+type ExistingArchiveRead =
+  | { kind: 'missing' }
+  | { kind: 'ok'; archive: PromptFuelSnapshotHistoryArchiveMonth }
+  | { kind: 'blocked'; reason: 'unreadable' | 'invalid' };
+
+/**
+ * Only a file that does not exist counts as "no archive yet". A file that exists but cannot be
+ * read, parsed or validated (a newer writer's fields, a sync conflict, a truncated copy) is
+ * reported as blocked so the caller leaves it untouched instead of replacing it.
+ */
+async function readExistingArchive(filePath: string): Promise<ExistingArchiveRead> {
+  let text: string;
   try {
-    const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8')) as unknown;
-    return validateHistoryArchivePayload(parsed);
+    text = await fs.readFile(filePath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+      return { kind: 'missing' };
+    }
+    return { kind: 'blocked', reason: 'unreadable' };
+  }
+  try {
+    const archive = validateHistoryArchivePayload(JSON.parse(text) as unknown);
+    return archive ? { kind: 'ok', archive } : { kind: 'blocked', reason: 'invalid' };
   } catch {
-    return undefined;
+    return { kind: 'blocked', reason: 'invalid' };
   }
 }
 
@@ -268,14 +294,21 @@ async function writeArchiveToPath(
   }
 }
 
+/**
+ * Merges the snapshot's history into the monthly archives. Never replaces an existing archive
+ * that cannot be read or validated (that month is skipped and left byte-identical), and never
+ * replaces an archived day with a smaller one. Returns short diagnostics that name only the
+ * archive file and a fixed reason, never file contents.
+ */
 export async function writeSnapshotHistoryArchives(
   rootDir: string,
   snapshot: PromptFuelMachineSnapshotV2,
   machinePathSegment: string
-): Promise<void> {
+): Promise<string[]> {
+  const diagnostics: string[] = [];
   const byMonth = groupSnapshotBucketsByMonth(snapshot);
   if (byMonth.size === 0) {
-    return;
+    return diagnostics;
   }
 
   for (const [month, incoming] of byMonth) {
@@ -283,11 +316,36 @@ export async function writeSnapshotHistoryArchives(
     if (!year || !monthPart) {
       continue;
     }
-    const filePath = path.join(rootDir, 'archive', machinePathSegment, `${year}-${monthPart}.json`);
-    const existing = await readExistingArchive(filePath);
-    const archive = buildArchivePayload(snapshot, month, incoming, existing);
+    const fileName = `${year}-${monthPart}.json`;
+    const label = `archive/${machinePathSegment}/${fileName}`;
+    const filePath = path.join(rootDir, 'archive', machinePathSegment, fileName);
+    const read = await readExistingArchive(filePath);
+    if (read.kind === 'blocked' || (read.kind === 'ok' && read.archive.month !== month)) {
+      const reason = read.kind === 'blocked' ? read.reason : 'invalid';
+      diagnostics.push(
+        `history archive ${label} exists but is ${reason === 'unreadable' ? 'currently unreadable (it may be locked)' : 'not a valid archive for this month'}; ` +
+        'it was left unchanged and this month was not archived. If it stays invalid, move it out of the archive folder to let PromptFuel recreate it (a .bak or .tmp rename is deleted by cleanup).'
+      );
+      continue;
+    }
+    const keptDays: string[] = [];
+    const archive = buildArchivePayload(
+      snapshot,
+      month,
+      incoming,
+      read.kind === 'ok' ? read.archive : undefined,
+      (provider, dateKey) => keptDays.push(`${provider} ${dateKey}`)
+    );
+    if (keptDays.length > 0) {
+      diagnostics.push(
+        `history archive ${label} kept the existing larger record for ${keptDays.slice(0, 5).join(', ')}` +
+        `${keptDays.length > 5 ? ` and ${keptDays.length - 5} more` : ''} ` +
+        'because the current scan found less usage (provider transcripts may have been removed).'
+      );
+    }
     if (archive) {
       await writeArchiveToPath(filePath, archive);
     }
   }
+  return diagnostics;
 }

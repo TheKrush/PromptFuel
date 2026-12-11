@@ -8,11 +8,14 @@
 * Folded machines are hidden as independent sources, including remote quota groups, and are never double counted if also configured as remote sources. Quota percentages and allowances are never combined.
 * Folded totals are never written to archives, snapshots, or the history cache. Removing the mapping restores the original totals.
 * Added `scripts/check-fold-import.cjs`, a read-only check that an updated export is newer and does not shrink or drop usage already imported.
+* Fixed archived history being silently lost: a day's archived usage is no longer replaced by a smaller scan of the same day (for example after provider transcripts were partly removed), and the fuller whole-day record is kept and shown instead. Normal growth during the current day still updates the archive. Whole days are compared, never merged field by field, so usage is not double counted. A note in the PromptFuel log appears when a smaller record is ignored.
+* Fixed an existing monthly archive that could not be read or validated being overwritten on the next refresh. Such a file is now left untouched, that month is skipped with a log note that names only the file, and other months keep updating. To let PromptFuel recreate it, move the file out of the archive folder (not to a `.bak` or `.tmp` name, which cleanup deletes).
 
 **Scope notes:**
 
 * Public settings grow from nine to ten; the manifest and surface smoke checks were updated deliberately.
 * Invalid mappings are ignored and reported in the PromptFuel log: self-references, chains and cycles, conflicting destinations, and a viewer's own label as a fold source.
+* Known limitation: because the fuller record is kept, a legitimate downward correction of a past day's totals (for example a scanner fix) does not lower the archived value (move that month's archive file out of the archive folder to rebuild it from the transcripts that remain), and if the current-day record was deleted at the source, an older larger value can temporarily undercount newer activity until the scan exceeds it. A wrong archive for this machine's label, such as one restored from a backup or written by another machine with the same label, is likewise kept until it is removed from every snapshot folder.
 
 ## 1.0.25
 

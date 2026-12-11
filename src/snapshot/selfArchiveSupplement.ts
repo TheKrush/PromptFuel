@@ -1,7 +1,7 @@
 import type { ClaudeHistoryModelUsage, ClaudeHistoryUsageBucket, ClaudeUsageHistory } from '../providers/claudeDayBucketScanner';
 import type { CodexCorrelatedHistory, CodexCorrelatedHistoryBucket, CodexCorrelatedHistoryModelUsage } from '../providers/codexCorrelatedDayBucketScanner';
 import type { ValidatedSnapshot } from './readMachineSnapshots';
-import { cloneSnapshotHistoryBucket, codexBucketHasCorrelatedEvidence, shouldReplaceHistoryBucket } from './historyBucketMerge';
+import { bucketTokens, cloneSnapshotHistoryBucket, codexBucketHasCorrelatedEvidence, shouldReplaceHistoryBucket } from './historyBucketMerge';
 import type { SanitizedHistorySource, SnapshotBucketModel, SnapshotHistoryBucket, SnapshotProviderName } from './types';
 import { displayTotalTokens, normalizeTokenComponents, sumTokens, type NormalizedTokenComponents } from './tokenMath';
 import { collectFoldedBuckets, type MachineFoldMap } from './machineFold';
@@ -16,6 +16,8 @@ interface SupplementOptions {
   archiveSources: SanitizedHistorySource[];
   claudeUsageHistory?: ClaudeUsageHistory;
   codexCorrelatedHistory?: CodexCorrelatedHistory;
+  /** Called when an archived day replaced a smaller local day, so callers can log it. */
+  onArchiveKept?: (provider: SnapshotProviderName, dateKey: string) => void;
 }
 
 export function filterSelfSourceIds(
@@ -66,13 +68,15 @@ export function supplementLocalHistoryWithSelfArchives(
     claudeUsageHistory: options.claudeUsageHistory
       ? supplementClaudeHistory(
         options.claudeUsageHistory,
-        collectSelfArchiveBuckets(selfArchiveSources, 'claude')
+        collectSelfArchiveBuckets(selfArchiveSources, 'claude'),
+        dateKey => options.onArchiveKept?.('claude', dateKey)
       )
       : undefined,
     codexCorrelatedHistory: options.codexCorrelatedHistory
       ? supplementCodexHistory(
         options.codexCorrelatedHistory,
-        collectSelfArchiveBuckets(selfArchiveSources, 'codex')
+        collectSelfArchiveBuckets(selfArchiveSources, 'codex'),
+        dateKey => options.onArchiveKept?.('codex', dateKey)
       )
       : undefined
   };
@@ -238,7 +242,8 @@ function collectSelfArchiveBuckets(
 
 function supplementClaudeHistory(
   history: ClaudeUsageHistory | undefined,
-  archiveBuckets: SnapshotHistoryBucket[]
+  archiveBuckets: SnapshotHistoryBucket[],
+  onArchiveKept?: (dateKey: string) => void
 ): ClaudeUsageHistory | undefined {
   if (archiveBuckets.length === 0) {
     return history;
@@ -252,7 +257,10 @@ function supplementClaudeHistory(
   for (const bucket of archiveBuckets) {
     const existing = daysByDate.get(bucket.dateKey);
     if (existing && localClaudeDayHasData(existing)) {
-      continue;
+      if (!archiveDayHasMoreUsage(bucket, 'claude', displayTotalTokens(existing), existing.assistantMessages)) {
+        continue;
+      }
+      onArchiveKept?.(bucket.dateKey);
     }
     daysByDate.set(bucket.dateKey, snapshotBucketToClaudeDay(bucket));
   }
@@ -262,7 +270,8 @@ function supplementClaudeHistory(
 
 function supplementCodexHistory(
   history: CodexCorrelatedHistory | undefined,
-  archiveBuckets: SnapshotHistoryBucket[]
+  archiveBuckets: SnapshotHistoryBucket[],
+  onArchiveKept?: (dateKey: string) => void
 ): CodexCorrelatedHistory | undefined {
   if (archiveBuckets.length === 0) {
     return history;
@@ -276,12 +285,33 @@ function supplementCodexHistory(
   for (const bucket of archiveBuckets) {
     const existing = daysByDate.get(bucket.dateKey);
     if (existing && localCodexDayHasData(existing)) {
-      continue;
+      if (!archiveDayHasMoreUsage(bucket, 'codex', displayTotalTokens(existing), existing.correlatedTurns)) {
+        continue;
+      }
+      onArchiveKept?.(bucket.dateKey);
     }
     daysByDate.set(bucket.dateKey, snapshotBucketToCodexDay(bucket));
   }
 
   return rebuildCodexHistory(history, Array.from(daysByDate.values()).sort((a, b) => a.dateKey.localeCompare(b.dateKey)));
+}
+
+/**
+ * A local scan normally wins for a day it has data for. When the archived bucket for that day
+ * records more usage (provider transcripts for the day were partly removed), the whole archived
+ * bucket is used instead; the two are never summed or mixed field by field.
+ */
+function archiveDayHasMoreUsage(
+  archive: SnapshotHistoryBucket,
+  provider: SnapshotProviderName,
+  localTokens: number,
+  localActivity: number
+): boolean {
+  const archiveTokens = bucketTokens(archive);
+  if (archiveTokens !== localTokens) {
+    return archiveTokens > localTokens;
+  }
+  return snapshotBucketActivity(archive, provider) > localActivity;
 }
 
 function snapshotBucketHasData(bucket: SnapshotHistoryBucket, provider: SnapshotProviderName): boolean {

@@ -89,7 +89,7 @@ Set `promptFuel.snapshot.path` to a local or shared folder that contains compati
 
 Run `PromptFuel: Validate Snapshot Files for Compatibility` to check configured snapshot files and report compatible files or validation errors. The command keeps the historical `promptFuel.upgradeSnapshotFiles` command ID for backward compatibility and does not modify or migrate snapshot files.
 
-Enable `promptFuel.snapshot.enabled` to write this machine's sanitized snapshot under PromptFuel's internal storage. If `promptFuel.snapshot.path` is set, the same sanitized latest snapshot and archive data are also copied to that folder. Set `promptFuel.snapshot.machineLabel` to a safe label such as `desktop`, `laptop`, `workstation`, or `build-agent`; this label is included in the snapshot payload and can appear in supported dashboard/status surfaces.
+Enable `promptFuel.snapshot.enabled` to write this machine's sanitized snapshot under PromptFuel's internal storage. If `promptFuel.snapshot.path` is set, the same sanitized latest snapshot and archive data are also copied to that folder. Set `promptFuel.snapshot.machineLabel` to a safe label such as `desktop`, `laptop`, `workstation`, or `build-agent`; this label is included in the snapshot payload and can appear in supported dashboard/status surfaces. Monthly archives keep each day's fullest record: a day is never replaced by a smaller scan of the same day (for example after provider transcripts were removed), and an archive file that cannot be read or validated is left untouched, with a note in the PromptFuel log. To let PromptFuel recreate it, move such a file out of the archive folder (do not rename it to `.bak` or `.tmp`; cleanup deletes those).
 
 ### Easiest Remote Machine Setup
 
