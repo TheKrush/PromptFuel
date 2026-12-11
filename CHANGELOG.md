@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.26
+
+**Included in this release:**
+
+* Added `promptFuel.snapshot.foldedMachines`, a `source label -> destination label` map that folds the archived history of machines sharing the same AI accounts into one logical dashboard machine. Folded usage is added by provider, date, model, token category, and message/turn count in derived dashboard, chart, model, cost, and status views, for both the destination machine's own local view and remote viewers of that machine.
+* Folded machines are hidden as independent sources, including remote quota groups, and are never double counted if also configured as remote sources. Quota percentages and allowances are never combined.
+* Folded totals are never written to archives, snapshots, or the history cache. Removing the mapping restores the original totals.
+* Added `scripts/check-fold-import.cjs`, a read-only check that an updated export is newer and does not shrink or drop usage already imported.
+
+**Scope notes:**
+
+* Public settings grow from nine to ten; the manifest and surface smoke checks were updated deliberately.
+* Invalid mappings are ignored and reported in the PromptFuel log: self-references, chains and cycles, conflicting destinations, and a viewer's own label as a fold source.
+
 ## 1.0.25
 
 **Included in this release:**

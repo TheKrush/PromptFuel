@@ -1,7 +1,8 @@
-import { isSupportedSchemaVersion, type SanitizedHistorySource, type SnapshotHistoryBucket, type SnapshotBucketModel } from './types';
+import { SNAPSHOT_SCHEMA_V1, isSupportedSchemaVersion, type SanitizedHistorySource, type SnapshotHistoryBucket, type SnapshotBucketModel } from './types';
 import { displayTotalTokens, sumTokens } from './tokenMath';
 import type { UsageHistoryModelUsage, UsageHistoryPoint } from '../panel/usageHistoryBinning';
 import { codexBucketHasCorrelatedEvidence, shouldReplaceHistoryBucket } from './historyBucketMerge';
+import { EMPTY_MACHINE_FOLDS, addSnapshotBuckets, collectFoldedBuckets, filterFoldedSourceIds, type MachineFoldMap } from './machineFold';
 
 export interface RemoteSourceTodaySummary {
   inputTokens: number;
@@ -168,9 +169,52 @@ interface SelectedRemoteBucket {
   bucket: SnapshotHistoryBucket;
 }
 
+function foldSourceStub(machineLabel: string, provider: 'claude' | 'codex'): SanitizedHistorySource {
+  return {
+    provider,
+    sourceLabel: provider === 'claude' ? 'Claude' : 'Codex',
+    machineLabel,
+    schemaVersion: SNAPSHOT_SCHEMA_V1,
+    quotaOnly: false,
+    stale: false,
+    historyBuckets: []
+  };
+}
+
+/**
+ * Adds the archived history of machines folded into a selected destination machine.
+ * Runs once, after per-key replacement, so each folded day is added exactly once
+ * regardless of how many archive/latest sources the destination has for that day.
+ */
+function applyMachineFolds(
+  byKey: Map<string, SelectedRemoteBucket>,
+  sources: ReadonlyArray<SanitizedHistorySource>,
+  selectedSourceIds: Set<string>,
+  folds: MachineFoldMap
+): void {
+  if (folds.size === 0) {
+    return;
+  }
+  for (const destination of new Set(folds.values())) {
+    for (const provider of ['claude', 'codex'] as const) {
+      if (!selectedSourceIds.has(`${destination}/${provider}`)) {
+        continue;
+      }
+      for (const folded of collectFoldedBuckets(sources, folds, destination, provider)) {
+        const key = `${destination}\0${provider}\0${folded.dateKey}`;
+        const existing = byKey.get(key);
+        byKey.set(key, existing
+          ? { source: existing.source, bucket: addSnapshotBuckets(existing.bucket, folded) }
+          : { source: foldSourceStub(destination, provider), bucket: folded });
+      }
+    }
+  }
+}
+
 function collectSelectedBuckets(
   sources: ReadonlyArray<SanitizedHistorySource>,
-  selectedSourceIds: Set<string>
+  selectedSourceIds: Set<string>,
+  folds: MachineFoldMap = EMPTY_MACHINE_FOLDS
 ): SelectedRemoteBucket[] {
   const byKey = new Map<string, SelectedRemoteBucket>();
 
@@ -206,6 +250,8 @@ function collectSelectedBuckets(
     }
   }
 
+  applyMachineFolds(byKey, sources, selectedSourceIds, folds);
+
   return Array.from(byKey.values()).sort((a, b) =>
     a.bucket.dateKey.localeCompare(b.bucket.dateKey) ||
     a.source.machineLabel.localeCompare(b.source.machineLabel) ||
@@ -215,9 +261,15 @@ function collectSelectedBuckets(
 
 export function buildRemoteUsageProjection(
   sources: SanitizedHistorySource[],
-  selectedSourceIds: Set<string>,
-  modelOptions?: RemoteModelAggregationOptions
+  requestedSourceIds: Set<string>,
+  modelOptions?: RemoteModelAggregationOptions,
+  folds: MachineFoldMap = EMPTY_MACHINE_FOLDS
 ): RemoteUsageProjection {
+  // A folded machine is never an independent source: even if it is explicitly selected,
+  // its history is counted only through its destination machine (no double counting).
+  const selectedSourceIds = folds.size === 0
+    ? requestedSourceIds
+    : new Set(filterFoldedSourceIds(requestedSourceIds, folds));
   if (selectedSourceIds.size === 0) {
     return {
       claudeHistoryPoints: [],
@@ -250,7 +302,7 @@ export function buildRemoteUsageProjection(
   const claudeModelLabels = new Set<string>();
   const codexModelLabels = new Set<string>();
   const todayKey = localDateKey();
-  const selectedBuckets = collectSelectedBuckets(sources, selectedSourceIds);
+  const selectedBuckets = collectSelectedBuckets(sources, selectedSourceIds, folds);
 
   for (const { source, bucket } of selectedBuckets) {
     const isClaude = source.provider === 'claude';

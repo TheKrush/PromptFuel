@@ -49,6 +49,7 @@ const expectedSettingKeys = [
   'promptFuel.statusBarDensity',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
+  'promptFuel.snapshot.foldedMachines',
   'promptFuel.snapshot.path',
   'promptFuel.weekStartsOn',
   'promptFuel.showExtraUsage',

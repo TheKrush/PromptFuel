@@ -154,6 +154,25 @@ When `promptFuel.snapshot.path` points to a shared folder, PromptFuel discovers 
 
 Remote sources appear alongside local providers in the dashboard with a "snapshot-backed" indicator showing their age.
 
+### Folding Machines That Share Accounts
+
+When several physical machines use the same Claude and Codex accounts, `promptFuel.snapshot.foldedMachines` counts the archived history of the extra machines as part of one logical machine instead of showing them as separate dashboard sources:
+
+```json
+"promptFuel.snapshot.foldedMachines": { "laptop": "desktop" }
+```
+
+The key is the folded machine's exact `promptFuel.snapshot.machineLabel` as written in its archive files (labels are matched exactly, case included; the archive folder name is the label with unsafe characters replaced by `_`); the value is the destination machine's exact label. Both machines' archives must be in the shared snapshot folder. Set the same mapping on every machine that should show the combined totals; each viewer then attributes the usage identically.
+
+- Folding is applied only when dashboard and status views are built. It adds usage by provider, date, model, and token category, plus message and turn counts, and never writes folded totals into any archive, snapshot, or history cache. API-equivalent costs are computed from the combined model and token totals as usual.
+- A folded machine is hidden as an independent source (including from remote quota groups and `promptFuel.sources` selections) and its quota percentages and allowances are never combined.
+- The folded machine's archive is read as that machine's own history: for each date PromptFuel uses the fullest bucket it finds (by token total, then activity), never the sum of duplicates. Re-copying the same export changes nothing, an updated export with larger days supersedes the earlier one, and a smaller or partial export never reduces a day that a fuller one already provides. Folds that cannot take effect (for example a destination label that matches no machine) are reported in the PromptFuel log.
+- A label can be a fold source or a fold destination, never both; self-references, chains, cycles, conflicting destinations, and a machine's own label as a source are ignored (with a note in the PromptFuel log).
+- Removing the mapping restores the original totals. Nothing needs to be migrated back.
+- The shared snapshot folder is trusted input. An archive file is attributed by the `machineLabel` written inside it, so anyone who can write to that folder can add usage to a folded machine; folding makes such data indistinguishable from the destination machine's own history. A folded bucket with any field above an upper limit is ignored so combined totals stay finite. If more than 240 archive files exist, the reader's existing cap applies and some archives may not load.
+
+Before replacing a previously imported archive file with an updated export, run `node scripts/check-fold-import.cjs --candidate <new export> --existing <imported file>` (from a repository checkout, after `npm run compile`) to confirm the update is newer and does not shrink or drop already-imported usage, including per token category and per model. It accepts files or flat `YYYY-MM.json` directories, exits non-zero for unsafe or invalid input (including a mistyped `--existing`), and never writes.
+
 ## Current Limitations
 
 - Live quota can be unavailable when provider quota data, provider auth state, or provider endpoints are unavailable.
@@ -172,6 +191,7 @@ Remote sources appear alongside local providers in the dashboard with a "snapsho
 | `promptFuel.weekStartsOn` | First day of week for the historical "By Day of Week" breakdown. Affects display order only; totals and percentages are unaffected. | `"sunday"` |
 | `promptFuel.snapshot.enabled` | Enable sanitized machine snapshot writing | `false` |
 | `promptFuel.snapshot.machineLabel` | Safe machine label included in snapshot payload and filename | `""` |
+| `promptFuel.snapshot.foldedMachines` | Maps folded machine labels to the machine they contribute to (for example `{ "laptop": "desktop" }`). History-only, derived at view time; hides the folded machine as a separate source. | `{}` |
 | `promptFuel.snapshot.path` | Optional shared folder for reading compatible snapshots and copying this machine's written snapshot | `""` |
 | `promptFuel.showExtraUsage` | Show the Extra usage meter in the status bar, tooltip, and dashboard when a provider reports one. Applies to any provider that reports an extra usage meter, not only Claude. | `true` |
 | `promptFuel.visibleUsageMeters` | Generic provider usage meters to display, listed by normalized meter ID. Empty hides all generic meters; `"*"` shows every generic meter currently reported. | `[]` |

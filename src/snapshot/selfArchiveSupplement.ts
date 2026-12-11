@@ -4,6 +4,7 @@ import type { ValidatedSnapshot } from './readMachineSnapshots';
 import { cloneSnapshotHistoryBucket, codexBucketHasCorrelatedEvidence, shouldReplaceHistoryBucket } from './historyBucketMerge';
 import type { SanitizedHistorySource, SnapshotBucketModel, SnapshotHistoryBucket, SnapshotProviderName } from './types';
 import { displayTotalTokens, normalizeTokenComponents, sumTokens, type NormalizedTokenComponents } from './tokenMath';
+import { collectFoldedBuckets, type MachineFoldMap } from './machineFold';
 
 export interface LocalHistorySupplementResult {
   claudeUsageHistory?: ClaudeUsageHistory;
@@ -75,6 +76,139 @@ export function supplementLocalHistoryWithSelfArchives(
       )
       : undefined
   };
+}
+
+interface FoldViewOptions {
+  machineLabel?: string;
+  archiveSources: SanitizedHistorySource[];
+  folds: MachineFoldMap;
+  claudeUsageHistory?: ClaudeUsageHistory;
+  codexCorrelatedHistory?: CodexCorrelatedHistory;
+}
+
+/**
+ * Builds the displayed local history for this machine by ADDING the archived history of
+ * every machine folded into it. This is a derived view: it must be computed from the raw
+ * local-plus-self-archive history on demand and never be stored back into that history,
+ * written to an archive or snapshot, or fed into the scan cache. Applying it to its own
+ * output would add the folded usage twice. When nothing folds into this machine the
+ * inputs are returned unchanged (same object identity).
+ */
+export function foldMachinesIntoLocalHistory(options: FoldViewOptions): LocalHistorySupplementResult {
+  const destination = options.machineLabel?.trim();
+  if (!destination || options.folds.size === 0) {
+    return {
+      claudeUsageHistory: options.claudeUsageHistory,
+      codexCorrelatedHistory: options.codexCorrelatedHistory
+    };
+  }
+
+  return {
+    claudeUsageHistory: options.claudeUsageHistory
+      ? foldClaudeHistory(
+        options.claudeUsageHistory,
+        collectFoldedBuckets(options.archiveSources, options.folds, destination, 'claude')
+      )
+      : undefined,
+    codexCorrelatedHistory: options.codexCorrelatedHistory
+      ? foldCodexHistory(
+        options.codexCorrelatedHistory,
+        collectFoldedBuckets(options.archiveSources, options.folds, destination, 'codex')
+      )
+      : undefined
+  };
+}
+
+function foldClaudeHistory(history: ClaudeUsageHistory, foldedBuckets: SnapshotHistoryBucket[]): ClaudeUsageHistory {
+  if (foldedBuckets.length === 0) {
+    return history;
+  }
+  const daysByDate = new Map<string, ClaudeHistoryUsageBucket>();
+  for (const day of history.days) {
+    daysByDate.set(day.dateKey, cloneClaudeDay(day));
+  }
+  for (const bucket of foldedBuckets) {
+    const folded = snapshotBucketToClaudeDay(bucket);
+    const existing = daysByDate.get(bucket.dateKey);
+    daysByDate.set(bucket.dateKey, existing ? addClaudeDays(existing, folded) : folded);
+  }
+  return rebuildClaudeHistory(history, Array.from(daysByDate.values()).sort((a, b) => a.dateKey.localeCompare(b.dateKey)));
+}
+
+function foldCodexHistory(history: CodexCorrelatedHistory, foldedBuckets: SnapshotHistoryBucket[]): CodexCorrelatedHistory {
+  if (foldedBuckets.length === 0) {
+    return history;
+  }
+  const daysByDate = new Map<string, CodexCorrelatedHistoryBucket>();
+  for (const day of history.days) {
+    daysByDate.set(day.dateKey, cloneCodexDay(day));
+  }
+  for (const bucket of foldedBuckets) {
+    const folded = snapshotBucketToCodexDay(bucket);
+    const existing = daysByDate.get(bucket.dateKey);
+    daysByDate.set(bucket.dateKey, existing ? addCodexDays(existing, folded) : folded);
+  }
+  return rebuildCodexHistory(history, Array.from(daysByDate.values()).sort((a, b) => a.dateKey.localeCompare(b.dateKey)));
+}
+
+function addClaudeDays(base: ClaudeHistoryUsageBucket, added: ClaudeHistoryUsageBucket): ClaudeHistoryUsageBucket {
+  const modelUsage = addModelUsage(base.modelUsage, added.modelUsage);
+  return {
+    ...base,
+    available: true,
+    assistantMessages: base.assistantMessages + added.assistantMessages,
+    inputTokens: base.inputTokens + added.inputTokens,
+    outputTokens: base.outputTokens + added.outputTokens,
+    cacheCreationInputTokens: base.cacheCreationInputTokens + added.cacheCreationInputTokens,
+    cacheReadInputTokens: base.cacheReadInputTokens + added.cacheReadInputTokens,
+    totalTokens: base.totalTokens + added.totalTokens,
+    models: modelUsage.map(model => model.model),
+    modelUsage,
+    recordsMatched: base.recordsMatched + added.recordsMatched
+  };
+}
+
+function addCodexDays(base: CodexCorrelatedHistoryBucket, added: CodexCorrelatedHistoryBucket): CodexCorrelatedHistoryBucket {
+  const modelUsage = addModelUsage(base.modelUsage, added.modelUsage);
+  return {
+    ...base,
+    available: true,
+    assistantMessages: base.assistantMessages + added.assistantMessages,
+    correlatedTurns: base.correlatedTurns + added.correlatedTurns,
+    inputTokens: base.inputTokens + added.inputTokens,
+    outputTokens: base.outputTokens + added.outputTokens,
+    cacheCreationInputTokens: base.cacheCreationInputTokens + added.cacheCreationInputTokens,
+    cacheReadInputTokens: base.cacheReadInputTokens + added.cacheReadInputTokens,
+    reasoningOutputTokens: base.reasoningOutputTokens + added.reasoningOutputTokens,
+    totalTokens: base.totalTokens + added.totalTokens,
+    models: modelUsage.map(model => model.model),
+    modelUsage,
+    recordsMatched: base.recordsMatched + added.recordsMatched
+  };
+}
+
+const MODEL_USAGE_NUMERIC_FIELDS = [
+  'assistantMessages', 'inputTokens', 'outputTokens', 'cacheCreationInputTokens',
+  'cacheReadInputTokens', 'reasoningOutputTokens', 'totalTokens'
+] as const;
+
+function addModelUsage<T extends ClaudeHistoryModelUsage>(left: ReadonlyArray<T>, right: ReadonlyArray<T>): T[] {
+  const byModel = new Map<string, T>();
+  for (const entry of [...left, ...right]) {
+    const existing = byModel.get(entry.model);
+    if (!existing) {
+      byModel.set(entry.model, { ...entry });
+      continue;
+    }
+    const target = existing as unknown as Record<string, number>;
+    const source = entry as unknown as Record<string, number>;
+    for (const field of MODEL_USAGE_NUMERIC_FIELDS) {
+      if (typeof target[field] === 'number') {
+        target[field] += source[field] ?? 0;
+      }
+    }
+  }
+  return Array.from(byModel.values()).sort((a, b) => b.totalTokens - a.totalTokens);
 }
 
 function collectSelfArchiveBuckets(

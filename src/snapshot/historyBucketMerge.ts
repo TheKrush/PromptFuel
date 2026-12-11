@@ -21,7 +21,7 @@ export function codexBucketHasCorrelatedEvidence(bucket: SnapshotHistoryBucket):
   return (bucket.models ?? []).some(model => displayTotalTokens(model) > 0);
 }
 
-const BUCKET_NUMERIC_FIELDS = [
+export const BUCKET_NUMERIC_FIELDS = [
   'inputTokens',
   'outputTokens',
   'cacheCreationTokens',

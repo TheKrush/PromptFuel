@@ -36,7 +36,9 @@ import {
   type ReadSnapshotResult
 } from './snapshot/readMachineSnapshots';
 import { aggregateSnapshotBucketModels, buildRemoteUsageProjection, type RemoteUsageProjection } from './snapshot/remoteUsageProjection';
-import { filterSelfSnapshots, filterSelfSourceIds, supplementLocalHistoryWithSelfArchives } from './snapshot/selfArchiveSupplement';
+import { filterSelfSnapshots, filterSelfSourceIds, supplementLocalHistoryWithSelfArchives, type LocalHistorySupplementResult } from './snapshot/selfArchiveSupplement';
+import { EMPTY_MACHINE_FOLDS, describeUnresolvedFolds, filterFoldedSnapshots, filterFoldedSourceIds } from './snapshot/machineFold';
+import { createHistoryViewBuilder, type HistoryViewContext } from './snapshot/historyView';
 import type { SanitizedHistorySource } from './snapshot/types';
 import { writeMachineSnapshotIfEnabled, type ModelContributionInput, type ProviderHistoryInput } from './snapshot/writeMachineSnapshot';
 import { type ProviderName, type ProviderUsageState } from './types';
@@ -133,10 +135,17 @@ let lastStatusContext: {
   remoteHoverUsage: RemoteUsageProjection;
 } | undefined;
 
-let historySupplementContext: {
-  machineLabel?: string;
-  archiveSources: SanitizedHistorySource[];
-} | undefined;
+let historySupplementContext: HistoryViewContext | undefined;
+
+// Machine folds are a derived view over the raw local history: `latest.*History` stays
+// raw (it is re-supplemented on every stage and is the writer's input), and every
+// displayed surface reads the folded view from getHistoryViews() instead.
+const buildHistoryViews = createHistoryViewBuilder();
+let lastFoldWarningKey = '';
+
+export function getHistoryViews(): LocalHistorySupplementResult {
+  return buildHistoryViews(latest.claudeUsageHistory, latest.codexCorrelatedHistory, historySupplementContext);
+}
 
 const refreshState = {
   inFlight: undefined as Promise<void> | undefined,
@@ -172,6 +181,15 @@ export function initRefreshController(deps: {
 
 export function disposeRefreshController(): void {
   disposed = true;
+}
+
+function logFoldWarningsOnce(warnings: string[] | undefined): void {
+  const key = (warnings ?? []).join('\n');
+  if (key === lastFoldWarningKey) { return; }
+  lastFoldWarningKey = key;
+  for (const warning of warnings ?? []) {
+    logPromptFuel(`machine fold: ${warning}`);
+  }
 }
 
 export function getLatestUsageState() {
@@ -518,16 +536,27 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     readEnabled: Boolean(cfg.snapshot.path),
     readPath: cfg.snapshot.path
   }).catch((): ReadSnapshotResult => ({ snapshots: [], errors: [] }));
-  const remoteSnapshots = filterSelfSnapshots(readResult.snapshots, cfg.snapshot.machineLabel);
+  const folds = cfg.snapshot.foldedMachines ?? EMPTY_MACHINE_FOLDS;
+  logFoldWarningsOnce([
+    ...(cfg.snapshot.foldedMachineWarnings ?? []),
+    ...describeUnresolvedFolds(folds, cfg.snapshot.machineLabel, [
+      ...readResult.snapshots.map(entry => entry.snapshot.machineLabel),
+      ...(readResult.archiveSources ?? []).map(entry => entry.machineLabel)
+    ])
+  ]);
+  // Folded machines are hidden as independent sources (snapshots, quota groups, source IDs);
+  // their history is counted only through the destination machine.
+  const remoteSnapshots = filterFoldedSnapshots(filterSelfSnapshots(readResult.snapshots, cfg.snapshot.machineLabel), folds);
   latest.remoteProviderGroups = buildRemoteProvidersFromSnapshots(remoteSnapshots, undefined, cfg.meterVisibility);
   historySupplementContext = {
     machineLabel: cfg.snapshot.machineLabel,
-    archiveSources: readResult.archiveSources ?? []
+    archiveSources: readResult.archiveSources ?? [],
+    folds
   };
 
   const aliasMap = cfg.snapshot.remoteMachineLabels ?? {};
-  const selectedRemoteSourceSet = new Set(filterSelfSourceIds(cfg.snapshot.remoteSources ?? [], cfg.snapshot.machineLabel));
-  const selectedStatusBarSourceSet = new Set(filterSelfSourceIds(cfg.snapshot.statusBarSources ?? [], cfg.snapshot.machineLabel));
+  const selectedRemoteSourceSet = new Set(filterFoldedSourceIds(filterSelfSourceIds(cfg.snapshot.remoteSources ?? [], cfg.snapshot.machineLabel), folds));
+  const selectedStatusBarSourceSet = new Set(filterFoldedSourceIds(filterSelfSourceIds(cfg.snapshot.statusBarSources ?? [], cfg.snapshot.machineLabel), folds));
   const selectedHistorySourceSet = new Set([
     ...selectedRemoteSourceSet,
     ...selectedStatusBarSourceSet
@@ -545,13 +574,16 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   latest.selectedRemoteProviders = selectedDashboardRemoteProviders;
   const remoteUsage = buildRemoteUsageProjection(
     sanitizedHistorySources,
-    selectedHistorySourceSet
+    selectedHistorySourceSet,
+    undefined,
+    folds
   );
   latest.remoteUsage = remoteUsage;
   const remoteHoverUsage = buildRemoteUsageProjection(
     sanitizedHistorySources,
     selectedStatusBarSourceSet,
-    { windowDays: STATUS_HOVER_MODEL_ESTIMATE_WINDOW_DAYS }
+    { windowDays: STATUS_HOVER_MODEL_ESTIMATE_WINDOW_DAYS },
+    folds
   );
 
   const remoteStatusBarItems = buildRemoteStatusBarItems(
@@ -594,10 +626,11 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   // The panel calls refreshNow directly, so the shared refresh path should not also broadcast
   // the same dashboard model to the open webview.
   if (!options.suppressPanelBroadcast && isUsageDashboardOpen()) {
+    const historyViews = getHistoryViews();
     const usageDashboardModel = buildUsageDashboardModel({
       states: latest.providerStates,
-      claudeUsageHistory: latest.claudeUsageHistory,
-      codexCorrelatedHistory: latest.codexCorrelatedHistory,
+      claudeUsageHistory: historyViews.claudeUsageHistory,
+      codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
       enabledProviders: effectiveProviders,
       remoteProviderGroups: latest.remoteProviderGroups.length > 0 ? latest.remoteProviderGroups : undefined,
       selectedRemoteProviders: selectedDashboardRemoteProviders.length > 0 ? selectedDashboardRemoteProviders : undefined,
@@ -770,10 +803,11 @@ function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHist
   // dozen times per provider, so skip building it at all when there's no open
   // webview to receive it instead of building-then-discarding on every publish.
   if (isUsageDashboardOpen()) {
+    const historyViews = getHistoryViews();
     const usageDashboardModel = buildUsageDashboardModel({
       states: latest.providerStates,
-      claudeUsageHistory: latest.claudeUsageHistory,
-      codexCorrelatedHistory: latest.codexCorrelatedHistory,
+      claudeUsageHistory: historyViews.claudeUsageHistory,
+      codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
       enabledProviders: cfg.enabledProviders,
       remoteProviderGroups: latest.remoteProviderGroups.length > 0 ? latest.remoteProviderGroups : undefined,
       selectedRemoteProviders: latest.selectedRemoteProviders.length > 0 ? latest.selectedRemoteProviders : undefined,
@@ -936,8 +970,9 @@ function buildHoverModelBreakdownProviders(): Array<{
   }>;
 }> {
   const remoteHoverUsage = lastStatusContext?.remoteHoverUsage;
-  const claudeHistory = hasLoadedSevenDayWindow('claude') ? latest.claudeUsageHistory : undefined;
-  const codexHistory = hasLoadedSevenDayWindow('codex') ? latest.codexCorrelatedHistory : undefined;
+  const historyViews = getHistoryViews();
+  const claudeHistory = hasLoadedSevenDayWindow('claude') ? historyViews.claudeUsageHistory : undefined;
+  const codexHistory = hasLoadedSevenDayWindow('codex') ? historyViews.codexCorrelatedHistory : undefined;
   return [
     {
       provider: 'claude',

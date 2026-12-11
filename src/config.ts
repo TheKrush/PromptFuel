@@ -14,6 +14,7 @@ import {
   normalizeVisibleUsageMeters,
   normalizeShowExtraUsage
 } from './display/meterVisibility';
+import { resolveMachineFolds, type MachineFoldMap } from './snapshot/machineFold';
 
 export interface PromptFuelConfig {
   enabledProviders: ProviderName[];
@@ -43,6 +44,10 @@ export interface SnapshotConfig {
   remoteSources: string[];
   statusBarSources: string[];
   remoteMachineLabels: Record<string, string>;
+  /** Validated `source label -> destination label` folds; empty when unset or invalid. */
+  foldedMachines: MachineFoldMap;
+  /** Human-readable reasons for any ignored `foldedMachines` entries. */
+  foldedMachineWarnings: string[];
 }
 
 const DEFAULT_FRESH_RESET_TOLERANCE_SECONDS = 120;
@@ -67,6 +72,8 @@ export function getConfig(): PromptFuelConfig {
   const snapshotSources = getSnapshotSourcesFromSources(normalizedSources);
   const refreshIntervalMinutes = Math.max(1, cfg.get<number>('refreshIntervalMinutes') ?? 5);
   const authenticatedProviders = enabledProviders;
+  const machineLabel = cfg.get<string>('snapshot.machineLabel') ?? '';
+  const machineFolds = resolveMachineFolds(cfg.get<unknown>('snapshot.foldedMachines'), machineLabel);
 
   return {
     enabledProviders,
@@ -84,11 +91,13 @@ export function getConfig(): PromptFuelConfig {
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {
       enabled: cfg.get<boolean>('snapshot.enabled') ?? false,
-      machineLabel: cfg.get<string>('snapshot.machineLabel') ?? '',
+      machineLabel,
       path: expandHome(configuredSnapshotPath),
       remoteSources: snapshotSources.remoteSources,
       statusBarSources: snapshotSources.statusBarSources,
-      remoteMachineLabels: snapshotSources.remoteMachineLabels
+      remoteMachineLabels: snapshotSources.remoteMachineLabels,
+      foldedMachines: machineFolds.folds,
+      foldedMachineWarnings: machineFolds.warnings
     },
     weekStartsOn: weekStartsOnToIndex(cfg.get<string>('weekStartsOn') ?? 'sunday'),
     meterVisibility: {

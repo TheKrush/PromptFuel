@@ -18,6 +18,7 @@ import {
 import {
   clearResetRefreshTimer,
   disposeRefreshController,
+  getHistoryViews,
   getLatestUsageState,
   initRefreshController,
   refreshNow
@@ -73,10 +74,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     getUsageDashboardModel: () => {
       const cfg = getConfig();
       const state = getLatestUsageState();
+      const historyViews = getHistoryViews();
       return buildUsageDashboardModel({
         states: state.providerStates,
-        claudeUsageHistory: state.claudeUsageHistory,
-        codexCorrelatedHistory: state.codexCorrelatedHistory,
+        claudeUsageHistory: historyViews.claudeUsageHistory,
+        codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
         enabledProviders: cfg.enabledProviders,
         remoteProviderGroups: state.remoteProviderGroups.length > 0 ? state.remoteProviderGroups : undefined,
         selectedRemoteProviders: state.selectedRemoteProviders.length > 0 ? state.selectedRemoteProviders : undefined,

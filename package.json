@@ -150,6 +150,15 @@
           "default": "",
           "description": "Configured machine/source label for the snapshot. Used as the machine identity in the snapshot payload and as the filename component. Must not be a raw hostname. Defaults to 'unknown' if empty."
         },
+        "promptFuel.snapshot.foldedMachines": {
+          "scope": "application",
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Count the archived history of other machines that share the same AI accounts as part of one logical machine. Maps a source machine label to the destination machine label, for example {\"laptop\": \"desktop\"}. User settings only (a workspace cannot set it). Folding is applied only when building dashboard and status views; no archive, snapshot, or cache is modified, and a folded machine is hidden as an independent source. Set the same mapping on every machine that should show the combined totals. A label can be a source or a destination but not both, and a machine's own label is never folded into another machine. Removing an entry restores the original totals."
+        },
         "promptFuel.snapshot.path": {
           "type": "string",
           "default": "",
@@ -201,7 +210,7 @@
     "smoke:dashboard": "node scripts/smoke-dashboard-hide-disabled-providers.cjs && node scripts/smoke-chart-binning.cjs && node scripts/smoke-chart-tooltip.cjs && node scripts/smoke-dashboard-rendering.cjs && node scripts/smoke-dashboard-pricing-cards.cjs && node scripts/smoke-model-distribution-no-other.cjs",
     "smoke:snapshots": "node scripts/smoke-remote-sources.cjs && node scripts/smoke-remote-history-merge.cjs",
     "smoke:codex": "node scripts/smoke-codex-correlated-day-bucket-scanner.cjs",
-    "test:unit": "node --test out/test/config.test.js out/test/authenticatedQuota.test.js out/test/authenticatedStatus.test.js out/test/codexState.test.js out/test/codexSessionScanner.test.js out/test/codexCorrelatedDayBucketScanner.test.js out/test/displayFormat.test.js out/test/incrementalHistoryCache.test.js out/test/modelPricing.test.js out/test/pricing.test.js out/test/quotaFallback.test.js out/test/meterVisibility.test.js out/test/refreshPolicy.test.js out/test/resetRefresh.test.js out/test/snapshotWriter.test.js out/test/snapshotReader.test.js out/test/selfArchiveSupplement.test.js out/test/statusBar.test.js out/test/tokenMath.test.js out/test/providerTabs.test.js out/test/usageHistoryBinning.test.js out/test/usageTime.test.js out/test/weekdayActivity.test.js out/test/modelDistribution.test.js out/test/historyCacheStore.test.js out/test/progressiveHistory.test.js out/test/historySessionGate.test.js",
+    "test:unit": "node --test out/test/config.test.js out/test/authenticatedQuota.test.js out/test/authenticatedStatus.test.js out/test/codexState.test.js out/test/codexSessionScanner.test.js out/test/codexCorrelatedDayBucketScanner.test.js out/test/displayFormat.test.js out/test/incrementalHistoryCache.test.js out/test/modelPricing.test.js out/test/pricing.test.js out/test/quotaFallback.test.js out/test/meterVisibility.test.js out/test/refreshPolicy.test.js out/test/resetRefresh.test.js out/test/snapshotWriter.test.js out/test/snapshotReader.test.js out/test/selfArchiveSupplement.test.js out/test/statusBar.test.js out/test/tokenMath.test.js out/test/providerTabs.test.js out/test/usageHistoryBinning.test.js out/test/usageTime.test.js out/test/weekdayActivity.test.js out/test/modelDistribution.test.js out/test/historyCacheStore.test.js out/test/progressiveHistory.test.js out/test/historySessionGate.test.js out/test/machineFold.test.js",
     "package": "npx --yes @vscode/vsce package --no-dependencies",
     "maintenance:normalize-snapshot-schema": "node scripts/normalize-snapshot-schema-v1.cjs"
   },

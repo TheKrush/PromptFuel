@@ -126,7 +126,7 @@ function containsForbiddenValue(value: unknown, visited: Set<unknown>): boolean 
   return false;
 }
 
-function hasForbiddenContent(parsed: unknown): boolean {
+export function hasForbiddenContent(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== 'object') {
     return false;
   }
