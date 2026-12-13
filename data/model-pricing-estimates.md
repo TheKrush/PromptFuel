@@ -4,6 +4,8 @@ This folder contains PromptFuel's local source-of-truth pricing table for API-eq
 
 ## Source Scope
 
+GPT-6.3 Astra was added with its 2026-12-11 release date, using the official OpenAI model page, API pricing page, launch announcement, and Codex help article.
+
 GPT-6.2 Astra and GPT-6.2 Sol were added with their 2026-11-17 release date, using the official OpenAI model pages, API pricing page, launch announcement, and API changelog. No published rate changes for GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Sol, GPT-6 Luna, or GPT-6 Astra were found.
 
 GPT-6.1 Terra was added at its 2026-10-26 launch using the official OpenAI model page and API changelog.
@@ -22,6 +24,9 @@ Values in `model-pricing-estimates.csv` were refreshed from official provider pa
 - OpenAI GPT-5.5 model page: https://developers.openai.com/api/docs/models/gpt-5.5
 - OpenAI GPT-6 Astra model page: https://developers.openai.com/api/docs/models/gpt-6-astra
 - OpenAI GPT-6.2 Astra model page: https://developers.openai.com/api/docs/models/gpt-6.2-astra
+- OpenAI GPT-6.3 Astra model page: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+- OpenAI GPT-6.3 Astra launch: https://openai.com/index/introducing-gpt-6-3-astra/
+- OpenAI Codex with ChatGPT help article: https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex
 - OpenAI GPT-6.2 Sol model page: https://developers.openai.com/api/docs/models/gpt-6.2-sol
 - OpenAI GPT-6.2 Astra and Sol launch: https://openai.com/index/introducing-gpt-6-2-astra-sol/
 - OpenAI GPT-6.1 Terra model page: https://developers.openai.com/api/docs/models/gpt-6.1-terra
@@ -47,6 +52,7 @@ Values in `model-pricing-estimates.csv` were refreshed from official provider pa
 - GPT-5.6 Terra and Luna each have two effective-dated rows: the original 2026-07-09 standard rates (historical) and the 2026-07-30 price reductions. The resolver selects the correct row by `effective_date` the same way Claude Sonnet 5's scheduled rows are resolved.
 - GPT-6.1 Terra uses standard rates of $1 input, $5 output, $0.05 cached input, and $1.25 for 30-minute cache writes per million tokens. Both legacy cache-write fields contain the 30-minute rate as an approximation; their 5-minute and 1-hour labels do not describe OpenAI retention. The $2.50 per million 12-hour cache-write tariff is not represented. Requests above 272K input tokens use higher long-context rates, which the aggregate-based flat estimate cannot identify or apply. Fast, Batch, Flex, and regional modifiers are also excluded.
 - GPT-6.2 Astra (`gpt-6.2-astra`) uses standard rates of $8 input, $40 output, $0.40 cached input, and $10 for 30-minute cache writes per million tokens. GPT-6.2 Sol (`gpt-6.2-sol`) uses $2 input, $10 output, $0.10 cached input, and $2.50 for 30-minute cache writes, carrying forward GPT-6.1 Sol's rates. Both are separate rows from GPT-6 Astra and GPT-6.1 Sol. As with GPT-6.1 Terra, both legacy cache-write fields hold the 30-minute rate as an approximation. The 12-hour cache-write tariffs ($20 Astra, $5 Sol per million) are not represented. Requests above 272K input tokens use long-context rates (doubled input and cache rates, 1.5x output) that the flat estimate cannot apply. Batch, Fast, Ultrafast, background completion-window discounts, and the regional-processing uplift are excluded. Flex is not offered for these models. OpenAI publishes no aliases or dated snapshot IDs for GPT-6.2. The resolver's existing date-suffix rule (for example `gpt-6.2-sol-2026-11-17`) would still match the base row.
+- GPT-6.3 Astra (`gpt-6.3-astra`) has the same standard rates as GPT-6.2 Astra: $8 input, $40 output, $0.40 cached input, and $10 for 30-minute cache writes per million tokens ($20 for 12-hour writes, not represented). The same long-context caveat applies, and Batch, Fast, and regional modifiers are excluded. Ultrafast and Flex are not offered for it. OpenAI's larger included usage for GPT-6.3 Astra on ChatGPT Plus and Pro is a subscription allowance, not an API price, and does not change these estimates.
 - GPT-6 Astra has separate long-context pricing above 272K input tokens. PromptFuel's current flat pricing schema does not model that tariff; only short-context rates are represented.
 - GPT-6 Sol, GPT-6.1 Sol, and GPT-6 Luna carry the same >272K long-context caveat as GPT-6 Astra. `gpt-6.1-sol` is the newer Sol model and `gpt-6-sol` remains a current API model with its own row; their cached-input rates differ ($0.10 vs $0.20 per 1M).
 - OpenAI Ultrafast mode (listed for GPT-6 Astra and GPT-6.1 Sol) and Fast/Batch/Flex tiers are separate modifiers that PromptFuel does not model. GPT-5.6 Cyber has no published model ID or pricing and is not listed.

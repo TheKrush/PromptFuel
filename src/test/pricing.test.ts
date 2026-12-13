@@ -398,6 +398,23 @@ describe('pricing estimates', () => {
     }
   });
 
+  it('resolves GPT-6.3 Astra from its 2026-12-11 release and keeps GPT-6.2 Astra priced', () => {
+    assert.equal(findConfiguredModelPricing('codex', 'gpt-6.3-astra', '2026-12-10'), undefined);
+    const rate = findConfiguredModelPricing('codex', 'gpt-6.3-astra', '2026-12-11');
+    assert.ok(rate);
+    assert.equal(rate.matchedModel, 'gpt-6.3-astra');
+    assert.equal(rate.inputPerMillion, 8);
+    assert.equal(rate.outputPerMillion, 40);
+    assert.equal(rate.cacheReadPerMillion, 0.4);
+    assert.equal(rate.cacheWritePerMillion, 10);
+    const estimate = estimateCodexCostUsd(6_000, 2_000, 4_000, 1_000, ['gpt-6.3-astra'], '2026-12-11');
+    assertApprox(estimate.costUsd, 0.1396);
+    assert.equal(estimate.isFallback, false);
+    const previous = findConfiguredModelPricing('codex', 'gpt-6.2-astra', '2026-12-11');
+    assert.ok(previous);
+    assert.equal(previous.matchedModel, 'gpt-6.2-astra');
+  });
+
   it('keeps GPT-6 and GPT-6.1 rows unchanged alongside GPT-6.2', () => {
     const astra6 = findConfiguredModelPricing('codex', 'gpt-6-astra', '2026-11-17');
     assert.ok(astra6);
