@@ -19,6 +19,7 @@ export function buildPromptFuelPanelHtml(cssUri: string, scriptUri: string, cspS
   <button class="tab active" data-tab="usage" data-provider-tab="overview" role="tab" aria-selected="true">Overview</button>
   <button class="tab" data-tab="usage" data-provider-tab="claude" role="tab" aria-selected="false">Claude</button>
   <button class="tab" data-tab="usage" data-provider-tab="codex" role="tab" aria-selected="false">Codex</button>
+  <button class="tab" data-tab="usage" data-provider-tab="openai" role="tab" aria-selected="false">OpenAI Analytics</button>
 </div>
 
 <section id="tab-usage" class="tab-panel active" role="tabpanel">
@@ -38,7 +39,7 @@ export function buildPromptFuelPanelHtml(cssUri: string, scriptUri: string, cspS
         <div id="usageAtAGlanceTitle">
           <h3 class="usage-section-title"><span>At a glance</span></h3>
         </div>
-        <p class="usage-section-copy">Current quota window state per provider.</p>
+        <p id="usageAtAGlanceCopy" class="usage-section-copy">Current quota window state per provider.</p>
       </div>
       <div id="usageDashboardCards" class="usage-provider-grid">
         <div class="usage-empty">Opening this panel refreshes usage automatically.</div>

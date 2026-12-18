@@ -24,6 +24,7 @@ import {
 import { buildClaudeHistoryChart, buildCodexHistoryChart, buildCombinedHistoryChart } from './dashboard/historyChart';
 import { buildClaudeModelDistribution, buildCodexModelDistribution } from './dashboard/modelDistribution';
 import { annotateSourceConfidence } from './dashboard/sourceConfidence';
+import type { OpenAiAnalyticsDashboardModel } from './dashboard/openAiAnalyticsDashboard';
 import { formatHistoryProgressNote, type ProviderHistoryProgress } from '../providers/progressiveHistory';
 
 export interface UsageDashboardTab {
@@ -43,6 +44,11 @@ export interface UsageDashboardModel {
   weekStartsOn: number;  // 0=Sun..6=Sat, display ordering only
   historyProgress?: ProviderHistoryProgress[];
   historyProgressNote?: string;
+  /**
+   * Provider-reported OpenAI analytics for the OpenAI Analytics tab. A separate
+   * data source: never merged into providers/details or local Codex totals.
+   */
+  openaiAnalytics?: OpenAiAnalyticsDashboardModel;
 }
 
 export interface GroupedRemoteProvider {
@@ -306,6 +312,8 @@ export interface BuildUsageDashboardModelOptions {
   weekStartsOn?: number;  // 0=Sun..6=Sat, display ordering only
   historyProgress?: ProviderHistoryProgress[];
   meterVisibility?: MeterVisibilityPolicy;
+  /** Pre-built OpenAI Analytics tab view model; its presence adds the tab. */
+  openaiAnalytics?: OpenAiAnalyticsDashboardModel;
 }
 
 export function buildUsageDashboardModel(options: BuildUsageDashboardModelOptions): UsageDashboardModel {
@@ -322,7 +330,8 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     scopedToProvider,
     weekStartsOn,
     historyProgress,
-    meterVisibility
+    meterVisibility,
+    openaiAnalytics
   } = options;
   const ep = enabledProviders ? new Set(enabledProviders) : new Set(states.map(s => s.provider));
   const hasRemoteClaude = Boolean(
@@ -371,7 +380,7 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     ? allProviders.filter(p => p.provider === scopedToProvider)
     : allProviders;
 
-  const tabs = buildProviderTabs(claudeEnabled, codexEnabled, allProviders, normalizedSources);
+  const tabs = buildProviderTabs(claudeEnabled, codexEnabled, allProviders, normalizedSources, Boolean(openaiAnalytics) && !scopedToProvider);
 
   const model: UsageDashboardModel = {
     generatedAtIso: new Date().toISOString(),
@@ -382,7 +391,8 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     selectedTab: scopedToProvider ?? 'overview',
     weekStartsOn: weekStartsOn ?? 0,
     ...(historyProgress && historyProgress.length > 0 ? { historyProgress } : {}),
-    ...(historyProgress && historyProgress.length > 0 ? { historyProgressNote: formatHistoryProgressNote(historyProgress) } : {})
+    ...(historyProgress && historyProgress.length > 0 ? { historyProgressNote: formatHistoryProgressNote(historyProgress) } : {}),
+    ...(openaiAnalytics ? { openaiAnalytics } : {})
   };
 
   return annotateSourceConfidence(model);
@@ -396,7 +406,8 @@ function buildProviderTabs(
   claudeEnabled: boolean,
   codexEnabled: boolean,
   allProviders: UsageDashboardProvider[],
-  normalizedSources?: Record<string, SourceConfigEntry>
+  normalizedSources?: Record<string, SourceConfigEntry>,
+  includeOpenAiTab = false
 ): UsageDashboardTab[] {
   const tabs: UsageDashboardTab[] = [
     { key: 'overview', label: 'Overview', isDefault: true }
@@ -423,6 +434,10 @@ function buildProviderTabs(
         provider: provider.provider
       });
     }
+  }
+
+  if (includeOpenAiTab && !seen.has('openai')) {
+    tabs.push({ key: 'openai', label: 'OpenAI Analytics' });
   }
 
   return tabs;

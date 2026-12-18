@@ -12,10 +12,13 @@ interface OpenPromptFuelPanelOptions {
 interface PromptFuelPanelActions {
   refreshNow: () => Promise<void>;
   getUsageDashboardModel: () => UsageDashboardModel;
+  /** Refresh provider-reported OpenAI analytics; omitted days keeps the current range (throttled). */
+  refreshOpenAiAnalytics?: (days?: number) => Promise<void>;
 }
 
 interface PromptFuelPanelMessage {
   command?: string;
+  days?: number;
 }
 
 export function registerPromptFuelPanelCommands(
@@ -67,6 +70,8 @@ function openPromptFuelPanel(
     (message: PromptFuelPanelMessage) => {
       if (message.command === 'refreshUsage') {
         void refreshPanelUsage(actions, panel?.webview);
+      } else if (message.command === 'refreshOpenAiAnalytics') {
+        void refreshPanelOpenAiAnalytics(actions, panel?.webview, message.days);
       }
     }
   );
@@ -140,6 +145,33 @@ async function refreshPanelUsage(
       command: 'refreshUsageResult',
       success: false
     });
+  } finally {
+    // Analytics are a separate, throttled read: their failure never changes the
+    // provider refresh result and never throws out of this path.
+    try {
+      await actions.refreshOpenAiAnalytics?.();
+    } catch (error) {
+      logPromptFuel('OpenAI analytics refresh failed', error);
+    }
+    postUsageDashboardModel(actions, webview);
+  }
+}
+
+async function refreshPanelOpenAiAnalytics(
+  actions: PromptFuelPanelActions,
+  webview: vscode.Webview | undefined,
+  days: number | undefined
+): Promise<void> {
+  if (!webview) {
+    return;
+  }
+
+  logPromptFuel('OpenAI analytics range refresh started.');
+  try {
+    await actions.refreshOpenAiAnalytics?.(days);
+    logPromptFuel('OpenAI analytics range refresh completed.');
+  } catch (error) {
+    logPromptFuel('OpenAI analytics range refresh failed', error);
   } finally {
     postUsageDashboardModel(actions, webview);
   }

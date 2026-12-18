@@ -2185,6 +2185,11 @@
 
   function renderUsageDashboardSections(model) {
     var tabKey = currentUsageProviderTab;
+    renderHistoryProgressNote(model);
+    if (tabKey === 'openai') {
+      renderOpenAiAnalyticsTab(model);
+      return;
+    }
     var providers = scopeProvidersByTab(model.providers, tabKey);
     var scopedDetails = scopeDetailsByTab(model.details, tabKey);
     renderDashboardForSources({
@@ -2200,6 +2205,7 @@
     if (tab && tab.label) { return tab.label; }
     if (tabKey === 'claude') { return 'Claude'; }
     if (tabKey === 'codex') { return 'Codex'; }
+    if (tabKey === 'openai') { return 'OpenAI Analytics'; }
     return 'Overview';
   }
 
@@ -2364,6 +2370,10 @@
     if (title) {
       title.innerHTML = renderUsageSectionTitle('h3', 'usage-section-title', 'At a glance');
     }
+    var copy = byId('usageAtAGlanceCopy');
+    if (copy) {
+      copy.textContent = 'Current quota window state per provider.';
+    }
   }
 
   function sectionSourceFromProviderWindows(providers) {
@@ -2382,6 +2392,279 @@
     var n = Number(value);
     if (!isFinite(n)) { return 0; }
     return Math.max(0, Math.min(100, n));
+  }
+
+  // ---------------------------------------------------------------------------
+  // OpenAI Analytics tab (provider-reported analytics; separate data source)
+  // ---------------------------------------------------------------------------
+
+  function renderOpenAiAnalyticsTab(model) {
+    var analytics = model && model.openaiAnalytics;
+    var unavailableReason = (analytics && analytics.unavailableReason) || 'OpenAI analytics are unavailable.';
+
+    var title = byId('usageAtAGlanceTitle');
+    if (title) {
+      title.innerHTML = renderUsageSectionTitle('h3', 'usage-section-title', 'OpenAI Analytics');
+    }
+    var copy = byId('usageAtAGlanceCopy');
+    if (copy) {
+      copy.textContent = 'Provider-reported usage from ChatGPT analytics endpoints — shown separately from local Codex totals.';
+    }
+    var controls = byId('usageSourceModeControls');
+    if (controls) { controls.innerHTML = ''; }
+    var progressNote = byId('usageHistoryProgressNote');
+    if (progressNote) { progressNote.hidden = true; }
+    hideHistoryTooltip();
+
+    var cards = byId('usageDashboardCards');
+    if (cards) {
+      cards.className = 'openai-analytics-cards';
+      if (!analytics || !analytics.available) {
+        cards.innerHTML = '<div class="usage-empty">' + esc(unavailableReason) + '</div>';
+      } else {
+        cards.innerHTML = renderOpenAiToolbar(analytics) + renderMetricGrid(analytics.cards, 'No analytics cards available.');
+      }
+    }
+
+    var details = byId('usageDetails');
+    if (!details) { return; }
+    if (!analytics || !analytics.available) {
+      details.innerHTML = '<div class="usage-empty">' + esc(unavailableReason) + '</div>';
+      return;
+    }
+
+    details.innerHTML =
+      renderOpenAiClientsSection(analytics) +
+      renderOpenAiDailyByClientSection(analytics) +
+      renderOpenAiDailySection(analytics) +
+      renderOpenAiAllowanceSection(analytics) +
+      renderOpenAiAttributionSection(analytics) +
+      renderOpenAiCoverageSection(analytics);
+    bindOpenAiAnalyticsControls(analytics);
+  }
+
+  function renderOpenAiSection(title, copy, bodyHtml) {
+    return '<section class="usage-dashboard-section openai-analytics-section">' +
+      '<div class="usage-section-head"><div>' +
+        renderUsageSectionTitle('h3', 'usage-section-title', title) +
+        (copy ? '<p class="usage-section-copy">' + esc(copy) + '</p>' : '') +
+      '</div></div>' +
+      bodyHtml +
+    '</section>';
+  }
+
+  function renderOpenAiToolbar(analytics) {
+    var parts = [];
+    parts.push('<span class="openai-toolbar-item"><span class="openai-toolbar-label">Account</span> ' + esc(analytics.accountLabel || 'ChatGPT account') + '</span>');
+    if (analytics.rangeLabel) {
+      parts.push('<span class="openai-toolbar-item"><span class="openai-toolbar-label">Range</span> ' + esc(analytics.rangeLabel) + '</span>');
+    }
+    var freshness = analytics.freshness || 'unavailable';
+    var ageLabel = analytics.updatedLabel;
+    var freshnessText = esc(analytics.freshnessLabel || 'Unavailable') +
+      (ageLabel ? ' · ' + esc(ageLabel) + (ageLabel === 'just now' || ageLabel === 'unknown' ? '' : ' ago') : '');
+    parts.push('<span class="openai-freshness openai-freshness-' + escAttr(freshness) + '" title="' + escAttr(analytics.fetchedAtIso || '') + '">' + freshnessText + '</span>');
+
+    var selectedDays = analytics.rangeDays || 7;
+    var rangeOptions = [7, 14, 30];
+    parts.push('<span class="openai-range-controls" role="group" aria-label="Analytics date range">' +
+      rangeOptions.map(function(days) {
+        var active = days === selectedDays;
+        return '<button type="button" class="openai-range-btn' + (active ? ' active' : '') + '" data-openai-days="' + days + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + days + 'd</button>';
+      }).join('') +
+    '</span>');
+
+    var html = '<div class="openai-analytics-toolbar">' + parts.join('') + '</div>';
+    if (analytics.metadataLines && analytics.metadataLines.length) {
+      html += '<div class="openai-analytics-metadata">' + analytics.metadataLines.map(function(line) {
+        return '<span class="openai-metadata-line">' + esc(line) + '</span>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+
+  function openAiCell(value) {
+    return '<td>' + esc(value || '—') + '</td>';
+  }
+
+  function renderOpenAiUsageTable(section, titleColumn) {
+    var isTokens = section.unit === 'tokens';
+    var head = isTokens
+      ? '<tr><th scope="col">' + esc(titleColumn) + '</th><th scope="col">Total</th><th scope="col">Input</th><th scope="col">Uncached</th><th scope="col">Cached</th><th scope="col">Output</th></tr>'
+      : '<tr><th scope="col">' + esc(titleColumn) + '</th><th scope="col">Count</th></tr>';
+    var body = section.rows.map(function(row) {
+      var cells = isTokens
+        ? openAiCell(row.total) + openAiCell(row.input) + openAiCell(row.uncached) + openAiCell(row.cached) + openAiCell(row.output)
+        : openAiCell(row.count);
+      return '<tr><th scope="row" title="' + escAttr(row.client) + '">' + esc(row.label) + '</th>' + cells + '</tr>';
+    }).join('');
+    var foot = isTokens
+      ? '<tfoot><tr><th scope="row">Total</th><td>' + esc(section.totalLabel) + '</td><td colspan="4"></td></tr></tfoot>'
+      : '<tfoot><tr><th scope="row">Total</th><td>' + esc(section.totalLabel) + '</td></tr></tfoot>';
+    return '<div class="openai-table-wrap"><table class="openai-table"><thead>' + head + '</thead><tbody>' + body + '</tbody>' + foot + '</table></div>';
+  }
+
+  function renderOpenAiClientsSection(analytics) {
+    var section = analytics.clientsSection;
+    var body;
+    if (!section.available || !section.rows.length) {
+      body = '<div class="usage-empty">' + esc(section.reason || 'No provider-reported usage rows for this range.') + '</div>';
+    } else {
+      body = renderOpenAiUsageTable(section, 'Client') +
+        '<p class="openai-section-note">Provider-reported absolute ' +
+        (section.unit === 'tokens' ? 'token counts' : 'counts') +
+        ' by reported client (ChatGPT Web/Mobile Work vs Codex and others), from the workspace usage endpoint. Shown separately from local Codex session totals — never added to them.</p>';
+    }
+    return renderOpenAiSection('Usage by client', 'Token consumption by the client the provider attributes it to.', body);
+  }
+
+  function renderOpenAiDailyByClientSection(analytics) {
+    var section = analytics.dailyByClientSection;
+    if (!section) { return ''; }
+    var body;
+    if (!section.available || !section.rows.length) {
+      body = '<div class="usage-empty">' + esc(section.reason || 'No daily token usage rows for this range.') + '</div>';
+    } else {
+      body = renderOpenAiUsageTable(section, 'Client') +
+        '<p class="openai-section-note">From the daily-token-usage-breakdown endpoint. These rows are never summed with the workspace usage totals above.</p>';
+    }
+    return renderOpenAiSection('Daily token usage', 'Provider-reported absolute usage from the daily token breakdown endpoint.', body);
+  }
+
+  function renderOpenAiDailySection(analytics) {
+    var section = analytics.dailySection;
+    var body;
+    if (!section.available || !section.points.length) {
+      body = '<div class="usage-empty">' + esc(section.reason || 'No provider-reported daily usage for this range.') + '</div>';
+    } else {
+      var max = section.maxValue || 0;
+      var bars = section.points.map(function(point) {
+        var height = point.isEmpty ? 0 : (max > 0 ? Math.max(2, Math.round((point.value / max) * 100)) : 3);
+        var tip = point.label + ': ' + point.valueLabel;
+        return '<div class="openai-daily-bar' + (point.isEmpty ? ' empty' : '') + '" title="' + escAttr(tip) + '" aria-label="' + escAttr(tip) + '">' +
+          '<div class="openai-daily-fill" style="height:' + height + '%"></div>' +
+        '</div>';
+      }).join('');
+      var firstLabel = section.points[0].label;
+      var lastLabel = section.points[section.points.length - 1].label;
+      body = '<div class="openai-daily-chart" role="img" aria-label="Provider-reported daily usage chart">' + bars + '</div>' +
+        '<div class="openai-daily-axis"><span>' + esc(firstLabel) + '</span><span>' + esc(lastLabel) + '</span></div>' +
+        '<p class="openai-section-note">Range total ' + esc(section.totalLabel) + ' across ' + section.activeDays + ' active day' + (section.activeDays === 1 ? '' : 's') + '.</p>';
+    }
+    return renderOpenAiSection('Daily usage', 'Provider-reported daily totals for the selected range.', body);
+  }
+
+  function renderOpenAiAllowanceSection(analytics) {
+    var section = analytics.allowanceSection;
+    var body;
+    if (!section.available || !section.windows.length) {
+      body = '<div class="usage-empty">' + esc(section.reason || 'No allowance history was reported for this range.') + '</div>';
+    } else {
+      var rows = section.windows.map(function(window) {
+        var credits = window.creditsLabel ? '<span class="openai-credits">' + esc(window.creditsLabel) + '</span>' : '';
+        return '<tr>' +
+          '<th scope="row">' + esc(window.label) + '</th>' +
+          '<td>' + esc(window.usedLabel) + '</td>' +
+          '<td>' + esc(window.resetLabel || '—') + '</td>' +
+          '<td>' + esc(window.observedLabel || '—') + '</td>' +
+          '<td>' + credits + '</td>' +
+        '</tr>';
+      }).join('');
+      body = '<div class="openai-table-wrap"><table class="openai-table">' +
+        '<thead><tr><th scope="col">Window</th><th scope="col">Used</th><th scope="col">Resets</th><th scope="col">Observed</th><th scope="col">Credits</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody>' +
+      '</table></div>' +
+      '<p class="openai-section-note">Historical 5h and weekly allowance as reported by the provider. Percentages can exceed 100% when the provider reports overage. Credits are provider-reported credits, not currency.</p>';
+    }
+    return renderOpenAiSection('Allowance history', 'Current and historical 5h/weekly allowance windows.', body);
+  }
+
+  function renderOpenAiAttributionBreakdowns(breakdowns) {
+    return (breakdowns || []).map(function(breakdown) {
+      var entries = breakdown.entries.map(function(entry) {
+        return '<div class="openai-attribution-entry">' +
+          '<span class="openai-attribution-label" title="' + escAttr(entry.id) + '">' + esc(entry.label) + '</span>' +
+          '<span class="openai-attribution-bar" aria-hidden="true"><span class="openai-attribution-fill" style="width:' + entry.barPercent + '%"></span></span>' +
+          '<span class="openai-attribution-value">' + esc(entry.percentLabel) + '</span>' +
+        '</div>';
+      }).join('');
+      return '<div class="openai-attribution-dimension">' +
+        '<div class="openai-attribution-dimension-title">' + esc(breakdown.label) + '</div>' +
+        entries +
+      '</div>';
+    }).join('');
+  }
+
+  function renderOpenAiAttributionSection(analytics) {
+    var section = analytics.attributionSection;
+    if (!section.available) {
+      return renderOpenAiSection('Attribution', 'Relative usage attribution as reported by the provider.',
+        '<div class="usage-empty">' + esc(section.reason || 'No attribution breakdowns were reported for this range.') + '</div>');
+    }
+
+    var body = '';
+    if (section.days.length > 1) {
+      var optionsHtml = '';
+      for (var i = section.days.length - 1; i >= 0; i -= 1) {
+        optionsHtml += '<option value="' + i + '"' + (i === section.days.length - 1 ? ' selected' : '') + '>' + esc(section.days[i].label) + '</option>';
+      }
+      body += '<div class="openai-attribution-day-controls">' +
+        '<label for="openaiAttributionDay">Day</label>' +
+        '<select id="openaiAttributionDay">' + optionsHtml + '</select>' +
+      '</div>';
+    }
+
+    var activeDay = section.days.length ? section.days[section.days.length - 1] : undefined;
+    if (activeDay) {
+      body += '<div id="openaiAttributionBody">' + renderOpenAiAttributionBreakdowns(activeDay.breakdowns) + '</div>';
+    }
+    if (section.rangeBreakdowns.length) {
+      body += '<div class="openai-attribution-range"><div class="openai-attribution-dimension-title">Range</div>' +
+        renderOpenAiAttributionBreakdowns(section.rangeBreakdowns) + '</div>';
+    }
+    body += '<p class="openai-section-note">' + esc(section.note) + '</p>';
+    return renderOpenAiSection('Attribution', 'Relative attribution by surface, model, feature, thread source, and turn trigger.', body);
+  }
+
+  function renderOpenAiCoverageSection(analytics) {
+    var endpoints = analytics.endpoints || [];
+    if (!endpoints.length) { return ''; }
+    var rows = endpoints.map(function(endpoint) {
+      var detail = endpoint.message ? '<span class="openai-endpoint-message">' + esc(endpoint.message) + '</span>' : '';
+      return '<div class="openai-endpoint-row">' +
+        '<span class="openai-endpoint-label">' + esc(endpoint.label) + '</span>' +
+        '<span class="openai-endpoint-status openai-endpoint-' + escAttr(endpoint.status) + '">' + esc(endpoint.statusLabel) + '</span>' +
+        detail +
+      '</div>';
+    }).join('');
+    var body = '<div class="openai-endpoint-list">' + rows + '</div>' +
+      '<p class="openai-section-note">Status of the three unofficial analytics endpoints. A failed endpoint never affects the Codex or Claude dashboards.</p>';
+    return renderOpenAiSection('Coverage', 'Per-endpoint result for the last analytics fetch.', body);
+  }
+
+  function bindOpenAiAnalyticsControls(analytics) {
+    var rangeButtons = document.querySelectorAll('.openai-range-btn');
+    Array.prototype.forEach.call(rangeButtons, function(button) {
+      button.addEventListener('click', function() {
+        var days = Number(button.getAttribute('data-openai-days'));
+        if (!days || days === (analytics.rangeDays || 7)) { return; }
+        setUsageLoading(true);
+        setUsageRefreshStatus('Refreshing OpenAI analytics…');
+        vscode.postMessage({ command: 'refreshOpenAiAnalytics', days: days });
+      });
+    });
+
+    var daySelect = byId('openaiAttributionDay');
+    if (daySelect) {
+      daySelect.addEventListener('change', function() {
+        var index = Number(daySelect.value);
+        var day = analytics.attributionSection.days[index];
+        var target = byId('openaiAttributionBody');
+        if (day && target) {
+          target.innerHTML = renderOpenAiAttributionBreakdowns(day.breakdowns);
+        }
+      });
+    }
   }
 
   // Init

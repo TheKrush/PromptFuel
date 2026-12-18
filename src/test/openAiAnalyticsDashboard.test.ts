@@ -1,0 +1,319 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildOpenAiAnalyticsDashboard } from '../panel/dashboard/openAiAnalyticsDashboard';
+import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
+import type { OpenAiAnalyticsSnapshot } from '../providers/openAiAnalytics';
+import type { ProviderUsageState } from '../types';
+
+const now = Date.now();
+const resetEpoch = Math.floor((now + 90 * 60 * 1000) / 1000);
+
+function providerState(provider: 'claude' | 'codex'): ProviderUsageState {
+  return {
+    provider,
+    fiveHour: { usedPercentage: 30, resetsAtEpochSeconds: resetEpoch },
+    sevenDay: { usedPercentage: 40, resetsAtEpochSeconds: resetEpoch },
+    source: 'test snapshot',
+    lastUpdatedEpochMs: now,
+    stale: false
+  };
+}
+
+function makeSnapshot(overrides: Partial<OpenAiAnalyticsSnapshot> = {}): OpenAiAnalyticsSnapshot {
+  return {
+    fetchedAtEpochMs: now,
+    range: { startDate: '2026-12-11', endDate: '2026-12-17', days: 7 },
+    account: { label: 'ChatGPT account' },
+    currentAllowance: {
+      fiveHour: { usedPercent: 42.5, resetsAtEpochSeconds: resetEpoch },
+      weekly: { usedPercent: 120, resetsAtEpochSeconds: resetEpoch }
+    },
+    allowanceHistory: {
+      days: 7,
+      windows: [
+        { windowMinutes: 300, label: '5h', usedPercent: 42.5, resetsAtEpochSeconds: resetEpoch, observedDateKey: '2026-12-17' },
+        { windowMinutes: 10080, label: 'weekly', usedPercent: 120, resetsAtEpochSeconds: resetEpoch, observedDateKey: '2026-12-17', credits: 250 },
+        { windowMinutes: 300, label: '5h', usedPercent: 10, resetsAtEpochSeconds: resetEpoch, observedDateKey: '2026-12-16' }
+      ]
+    },
+    dailyByClient: [
+      {
+        dateKey: '2026-12-16',
+        totalTokens: 1500,
+        clients: [
+          { client: 'cli', label: 'Codex CLI', totalTokens: 1000, inputTokens: 800, outputTokens: 200, cachedInputTokens: 500, uncachedInputTokens: 300 },
+          { client: 'work_web', label: 'ChatGPT Work Web', totalTokens: 500 }
+        ]
+      },
+      {
+        dateKey: '2026-12-17',
+        totalTokens: 2500,
+        clients: [
+          { client: 'cli', label: 'Codex CLI', totalTokens: 2000, inputTokens: 1600, outputTokens: 400, cachedInputTokens: 1000, uncachedInputTokens: 600 },
+          { client: 'work_web', label: 'ChatGPT Work Web', totalTokens: 500 }
+        ]
+      }
+    ],
+    workspaceDaily: [
+      {
+        dateKey: '2026-12-17',
+        totalTokens: 900,
+        clients: [{ client: 'work_mobile', label: 'ChatGPT Work Mobile', totalTokens: 900 }]
+      }
+    ],
+    dailyAttribution: [
+      {
+        dateKey: '2026-12-16',
+        breakdowns: [
+          {
+            dimension: 'surface',
+            label: 'Surface',
+            denominatorVerified: false,
+            entries: [
+              { id: 'cli', label: 'Codex CLI', percent: 60 },
+              { id: 'work_web', label: 'ChatGPT Work Web', percent: 40 }
+            ]
+          },
+          {
+            dimension: 'thread_source',
+            label: 'Thread source',
+            denominatorVerified: false,
+            entries: [
+              { id: 'direct', label: 'Direct', percent: 55 },
+              { id: 'subagent', label: 'Subagent', percent: 45 }
+            ]
+          }
+        ]
+      },
+      {
+        dateKey: '2026-12-17',
+        breakdowns: [
+          {
+            dimension: 'surface',
+            label: 'Surface',
+            denominatorVerified: false,
+            entries: [{ id: 'cli', label: 'Codex CLI', percent: 120 }]
+          }
+        ]
+      }
+    ],
+    endpoints: {
+      planLimitHistory: { status: 'ok', httpStatus: 200 },
+      dailyTokenUsage: { status: 'ok', httpStatus: 200 },
+      workspaceUsage: { status: 'ok', httpStatus: 200 }
+    },
+    freshness: 'live',
+    accountingComplete: false,
+    approximate: true,
+    ...overrides
+  };
+}
+
+describe('buildOpenAiAnalyticsDashboard', () => {
+  it('is unavailable until analytics load', () => {
+    const model = buildOpenAiAnalyticsDashboard(undefined, { codexEnabled: true });
+    assert.equal(model.available, false);
+    assert.match(model.unavailableReason ?? '', /not been loaded/);
+    assert.equal(model.freshnessLabel, 'Unavailable');
+  });
+
+  it('is unavailable when the Codex source that owns the auth is disabled', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: false });
+    assert.equal(model.available, false);
+    assert.match(model.unavailableReason ?? '', /Codex source is disabled/);
+  });
+
+  it('builds allowance, usage, daily, attribution, and coverage views from a snapshot', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    assert.equal(model.available, true);
+    assert.equal(model.freshnessLabel, 'Live');
+    assert.equal(model.accountLabel, 'ChatGPT account');
+    assert.equal(model.rangeDays, 7);
+    assert.ok(model.rangeLabel);
+
+    const byKey = new Map(model.cards.map(card => [card.key, card]));
+    const fiveHour = byKey.get('openAiAllowance5h');
+    assert.ok(fiveHour);
+    assert.equal(fiveHour.available, true);
+    assert.equal(fiveHour.value, '42.5% used');
+    const weekly = byKey.get('openAiAllowanceWeekly');
+    assert.equal(weekly?.value, '120% used', 'overage above 100% renders as reported');
+
+    const usage = byKey.get('openAiTotalUsage');
+    assert.ok(usage);
+    assert.equal(usage.available, true);
+    assert.equal(usage.value, '900', 'range total sources from the authoritative workspace usage endpoint');
+    assert.match(usage.detail ?? '', /separately from local Codex session totals/);
+    assert.match(usage.detail ?? '', /workspace usage endpoint/);
+
+    const cost = byKey.get('openAiCostEstimate');
+    assert.ok(cost);
+    assert.equal(cost.available, false, 'no API-equivalent estimate without model-attributed token categories');
+    assert.match(cost.detail ?? '', /not attributed to models/);
+  });
+
+  it('sources absolute metrics from the workspace endpoint and keeps endpoint-2 rows separate', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+
+    // clientsSection (and the total card) now source from daily-workspace-usage-counts.
+    assert.equal(model.clientsSection.available, true);
+    assert.equal(model.clientsSection.unit, 'tokens');
+    const mobile = model.clientsSection.rows.find(row => row.client === 'work_mobile');
+    assert.equal(mobile?.total, '900', 'workspace rows drive the primary client section');
+    assert.equal(model.clientsSection.totalLabel, '900');
+
+    // Endpoint-2 absolute rows (when reported) render as their own section and are never merged.
+    assert.ok(model.dailyByClientSection, 'endpoint-2 rows stay visible as their own section');
+    const cli = model.dailyByClientSection?.rows.find(row => row.client === 'cli');
+    assert.equal(cli?.total, '3.0K', 'cli rows across both days are summed within the endpoint-2 section');
+    assert.equal(cli?.uncached, '900');
+    assert.equal(model.dailyByClientSection?.totalLabel, '4.0K');
+    assert.notEqual(
+      model.clientsSection.totalLabel,
+      model.dailyByClientSection?.totalLabel,
+      'workspace totals are never merged with daily-token-usage-breakdown totals'
+    );
+  });
+
+  it('renders daily points from the workspace endpoint totals', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    assert.equal(model.dailySection.available, true);
+    assert.deepEqual(model.dailySection.points.map(point => point.dateKey), ['2026-12-17']);
+    assert.deepEqual(model.dailySection.points.map(point => point.value), [900]);
+    assert.equal(model.dailySection.maxValue, 900);
+    assert.equal(model.dailySection.totalLabel, '900');
+    assert.equal(model.dailySection.activeDays, 1);
+  });
+
+  it('keeps allowance windows distinct and labels credits as credits', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    assert.equal(model.allowanceSection.available, true);
+    assert.equal(model.allowanceSection.windows.length, 3, 'every observed window entry is kept');
+    const weekly = model.allowanceSection.windows.find(window => window.label === 'weekly');
+    assert.equal(weekly?.usedLabel, '120%');
+    assert.equal(weekly?.creditsLabel, '250 credits');
+    assert.equal((weekly?.creditsLabel ?? '').includes('$'), false, 'credits are never presented as money');
+  });
+
+  it('carries attribution per dimension with the never-sum note and overage preserved', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    const section = model.attributionSection;
+    assert.equal(section.available, true);
+    assert.match(section.note, /never summed/);
+    assert.match(section.note, /not absolute tokens/);
+    assert.deepEqual(section.days.map(day => day.dateKey), ['2026-12-16', '2026-12-17']);
+
+    const latest = section.days[section.days.length - 1];
+    const surface = latest.breakdowns.find(breakdown => breakdown.dimension === 'surface');
+    assert.equal(surface?.entries[0].percent, 120, 'reported percent is preserved');
+    assert.equal(surface?.entries[0].percentLabel, '120%');
+    assert.equal(surface?.entries[0].barPercent, 100, 'visual bar width is capped while the label shows the real value');
+    assert.equal(surface?.denominatorVerified, false);
+
+    const firstDay = section.days[0];
+    const threadSource = firstDay.breakdowns.find(breakdown => breakdown.dimension === 'thread_source');
+    assert.ok(threadSource, 'direct-vs-subagent attribution survives into the view model');
+    assert.deepEqual(threadSource.entries.map(entry => entry.label), ['Direct', 'Subagent']);
+  });
+
+  it('preserves provider metadata flags and per-endpoint statuses', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot({ endpoints: {
+      planLimitHistory: { status: 'ok', httpStatus: 200 },
+      dailyTokenUsage: { status: 'ok', httpStatus: 200 },
+      workspaceUsage: { status: 'empty', httpStatus: 200, message: 'No workspace rows.' }
+    } }), { codexEnabled: true });
+    assert.ok(model.metadataLines.some(line => /accounting: flagged incomplete/i.test(line)));
+    assert.ok(model.metadataLines.some(line => /approximate/i.test(line)));
+
+    assert.equal(model.endpoints.length, 3);
+    const workspace = model.endpoints.find(endpoint => endpoint.key === 'workspaceUsage');
+    assert.equal(workspace?.statusLabel, 'No data');
+    assert.equal(workspace?.message, 'No workspace rows.');
+    const plan = model.endpoints.find(endpoint => endpoint.key === 'planLimitHistory');
+    assert.equal(plan?.statusLabel, 'OK');
+  });
+
+  it('degrades individual sections without dropping the rest', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot({
+      allowanceHistory: undefined,
+      currentAllowance: undefined,
+      dailyByClient: undefined,
+      workspaceDaily: undefined,
+      dailyAttribution: undefined,
+      endpoints: {
+        planLimitHistory: { status: 'http_error', httpStatus: 500, message: 'HTTP 500' },
+        dailyTokenUsage: { status: 'auth_expired', httpStatus: 401, message: 'HTTP 401' },
+        workspaceUsage: { status: 'network_error', message: 'Network request failed.' }
+      }
+    }), { codexEnabled: true });
+
+    assert.equal(model.available, true, 'the tab still renders when sections are empty');
+    assert.equal(model.allowanceSection.available, false);
+    assert.match(model.allowanceSection.reason ?? '', /HTTP 500/);
+    assert.equal(model.clientsSection.available, false);
+    assert.match(model.clientsSection.reason ?? '', /Network request failed/);
+    assert.equal(model.dailyByClientSection, undefined, 'no endpoint-2 rows means no extra section');
+    assert.equal(model.dailySection.available, false);
+    assert.equal(model.attributionSection.available, false);
+    assert.equal(model.cards.find(card => card.key === 'openAiAllowance5h')?.available, false);
+    assert.equal(model.endpoints.find(endpoint => endpoint.key === 'dailyTokenUsage')?.statusLabel, 'Auth expired');
+    assert.ok(model.unavailableReason, 'no recognizable analytics in any section is explained honestly');
+  });
+
+  it('never carries auth-shaped material into the view model', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    const serialized = JSON.stringify(model);
+    for (const forbidden of ['access_token', 'Authorization', 'Bearer ', 'account_id']) {
+      assert.equal(serialized.includes(forbidden), false, `view model must not contain ${forbidden}`);
+    }
+  });
+});
+
+describe('OpenAI Analytics dashboard tab', () => {
+  it('adds the OpenAI Analytics tab only when the view model is present', () => {
+    const analytics = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+
+    const withAnalytics = buildUsageDashboardModel({
+      states: [providerState('claude'), providerState('codex')],
+      openaiAnalytics: analytics
+    });
+    const tab = withAnalytics.tabs.find(entry => entry.key === 'openai');
+    assert.ok(tab, 'the OpenAI Analytics tab exists when analytics are wired in');
+    assert.equal(tab.label, 'OpenAI Analytics');
+    assert.equal(tab.provider, undefined, 'the tab is not a claude/codex provider tab');
+    assert.equal(withAnalytics.openaiAnalytics, analytics);
+
+    const withoutAnalytics = buildUsageDashboardModel({
+      states: [providerState('claude'), providerState('codex')]
+    });
+    assert.equal(withoutAnalytics.tabs.some(entry => entry.key === 'openai'), false, 'existing models without analytics keep their exact tab set');
+    assert.equal(withoutAnalytics.openaiAnalytics, undefined);
+  });
+
+  it('keeps existing provider accounting untouched by the analytics view model', () => {
+    const analytics = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    const withAnalytics = buildUsageDashboardModel({
+      states: [providerState('claude'), providerState('codex')],
+      openaiAnalytics: analytics
+    });
+    const withoutAnalytics = buildUsageDashboardModel({
+      states: [providerState('claude'), providerState('codex')]
+    });
+    assert.deepEqual(
+      withAnalytics.providers.map(provider => provider.provider),
+      withoutAnalytics.providers.map(provider => provider.provider),
+      'provider rows are identical with and without analytics'
+    );
+    assert.deepEqual(withAnalytics.details.cards, withoutAnalytics.details.cards, 'detail cards are identical with and without analytics');
+  });
+
+  it('omits the tab from provider-scoped models', () => {
+    const analytics = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    const scoped = buildUsageDashboardModel({
+      states: [providerState('claude'), providerState('codex')],
+      scopedToProvider: 'codex',
+      openaiAnalytics: analytics
+    });
+    assert.equal(scoped.tabs.some(entry => entry.key === 'openai'), false);
+  });
+});

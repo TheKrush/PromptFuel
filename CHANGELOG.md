@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.28
+
+**Included in this release:**
+
+* Added an **OpenAI Analytics** dashboard tab that shows provider-reported usage from three unofficial ChatGPT analytics endpoints, read with the existing Codex `~/.codex/auth.json` bearer token: `usage/plan_limit_history` (current and historical 5h/weekly allowance), `usage/daily-token-usage-breakdown` (relative attribution percentages by surface, model, feature, thread source, and turn trigger), and `analytics/daily-workspace-usage-counts` (the authoritative source for absolute token counts by reported client per day).
+* The tab reports the current 5h/weekly allowance, total provider text tokens with uncached/cached/output breakdown, ChatGPT Web/Mobile Work vs Codex consumption by reported client, daily history, historical allowance windows, and relative attribution by surface, model, feature, thread source (direct vs subagent), and turn trigger where the provider reports it. 7, 14, and 30 day ranges are selectable, with explicit freshness, coverage, empty, loading, and unavailable states.
+* Provider-reported analytics are a separate data source: shown only in their own tab and never added to the locally scanned Codex session totals. Overlapping attribution dimensions (surface, model, feature, thread source, turn trigger) are never summed, and daily attribution percentages are never presented as absolute tokens. Basis-point values are converted to percentage points; reported values above 100% render as reported and are never clamped.
+* Analytics fetches are read-only and throttled to at most one every 10 minutes (an explicit date-range change bypasses the throttle); results are cached to a sanitized local file. Each endpoint parses defensively and degrades independently to a status row, so a failed or reshaped analytics response never affects the Codex or Claude dashboards.
+
+**Scope notes:**
+
+* No new settings or commands, and no credential collection: the tab reuses the existing Codex auth file in memory only. No token, authorization header, or account identifier reaches the view model, cache, logs, or tests; the account renders under a generic "ChatGPT account" label.
+* No API-equivalent cost estimate is shown for these totals: the endpoints do not attribute absolute tokens to models with token categories, so that card stays unavailable with an explanation instead of manufacturing model-level counts. `credits` values are provider-reported credits, not currency.
+* The three endpoints are unofficial and undocumented and may change without notice; each payload is parsed defensively against known shapes, and unrecognized responses surface as parse-error statuses rather than raw payloads.
+
 ## 1.0.27
 
 **Included in this release:**

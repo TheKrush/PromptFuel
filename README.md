@@ -14,7 +14,7 @@ Track AI coding assistant usage history and live quota status from the VS Code s
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
-- **Dashboard tabs** - the dashboard includes Overview, Claude, and Codex tabs.
+- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, and OpenAI Analytics tabs. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source (which owns the reused auth) for data and shows an unavailable state otherwise.
 - **Combined dashboard usage by default** - Overview uses local history plus compatible machine snapshots when snapshot reading is enabled.
 - **Range-driven history** - the History range controls the chart, summary cards, usage distribution, and model distribution below it.
 - **Machine snapshots** - write a sanitized machine snapshot locally, optionally copy it to a shared snapshot folder, and read compatible snapshots from that folder.
@@ -66,10 +66,14 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 
 - Reads: `~/.codex/auth.json`
 - Contacts: `chatgpt.com/backend-api/wham/usage`
+- Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes):
+  - `chatgpt.com/backend-api/wham/usage/plan_limit_history?days=N`
+  - `chatgpt.com/backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day`
+  - `chatgpt.com/backend-api/wham/analytics/daily-workspace-usage-counts?start_date=…&end_date=…&group_by=day&workspace_user=true`
 
-PromptFuel sends each provider's own bearer token only to that provider's endpoint — no credentials are forwarded to any third party. The token is not persisted; only sanitized quota fields (window usage counts and reset times) are written to the extension's local cache.
+PromptFuel sends each provider's own bearer token only to that provider's endpoint — no credentials are forwarded to any third party. The token is not persisted; only sanitized quota fields (window usage counts and reset times) are written to the extension's local cache, and the OpenAI Analytics cache stores only sanitized provider-reported usage fields (percentages, token counts, dates, statuses) — never the token or account identifier. Analytics results are shown in their own dashboard tab and are never added to the locally scanned Codex session totals.
 
-These are unofficial, undocumented usage endpoints. They are not part of any public API contract and may change, be rate-limited, or become unavailable without notice. PromptFuel treats a failed quota read as a non-error and falls back to cached or local-history values.
+These are unofficial, undocumented usage endpoints. They are not part of any public API contract and may change, be rate-limited, or become unavailable without notice. PromptFuel treats a failed quota read as a non-error and falls back to cached or local-history values; a failed analytics endpoint degrades only its own dashboard section and never affects the Codex or Claude dashboards.
 
 ## Commands
 
