@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
+import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
 
 // Provider-reported OpenAI usage analytics for the OpenAI Analytics dashboard tab.
 //
@@ -11,10 +11,12 @@ import * as path from 'node:path';
 //   GET /backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day
 //   GET /backend-api/wham/analytics/daily-workspace-usage-counts?start_date=…&end_date=…&group_by=day&workspace_user=true
 //
-// They reuse the existing Codex auth (~/.codex/auth.json) with the same read-only
-// request pattern as the live quota fetch. Auth material is used in memory only for
-// the request itself and never reaches the returned snapshot, cache, logs, or
-// dashboard model — only allowlisted analytics fields survive into the cache.
+// They reuse the existing Codex auth (the resolved Codex home's auth.json:
+// $CODEX_HOME/auth.json when set, otherwise ~/.codex/auth.json) with the same
+// read-only request pattern as the live quota fetch. Auth material is used in
+// memory only for the request itself and never reaches the returned snapshot,
+// cache, logs, or dashboard model — only allowlisted analytics fields survive
+// into the cache.
 //
 // Provider payloads are untrusted and unstable: every parser here is bounded and
 // defensive, accepts several known field aliases, and returns undefined rather than
@@ -117,12 +119,6 @@ export interface OpenAiAnalyticsAllowanceHistory {
   days: number;
 }
 
-/** Current 5h/weekly allowance derived from plan_limit_history (latest entry). */
-export interface OpenAiAnalyticsCurrentAllowance {
-  fiveHour?: { usedPercent?: number; resetsAtEpochSeconds?: number };
-  weekly?: { usedPercent?: number; resetsAtEpochSeconds?: number };
-}
-
 export interface OpenAiAnalyticsAccount {
   /** Safe generic account label — never a raw account identifier. */
   label: string;
@@ -162,7 +158,11 @@ export interface OpenAiAnalyticsSnapshot {
   fetchedAtEpochMs: number;
   range?: OpenAiAnalyticsRange;
   account?: OpenAiAnalyticsAccount;
-  currentAllowance?: OpenAiAnalyticsCurrentAllowance;
+  /**
+   * Historical 5h/weekly allowance periods from plan_limit_history. These are history,
+   * not the current allowance: the newest period is not necessarily the active window,
+   * so current consumption is sourced from PromptFuel's live quota status instead.
+   */
   allowanceHistory?: OpenAiAnalyticsAllowanceHistory;
   /** Absolute usage by client per day when daily-token-usage-breakdown reports any (secondary source; never summed with workspaceDaily). */
   dailyByClient?: OpenAiAnalyticsDayRow[];
@@ -249,24 +249,29 @@ const DIMENSION_LABELS: Record<OpenAiAnalyticsAttributionDimension, string> = {
   turn_trigger: 'Turn trigger'
 };
 
+/** Own-property lookup so ids like `constructor` or `__proto__` never resolve to inherited members. */
+function knownLabel(table: Record<string, string>, id: string): string {
+  return Object.prototype.hasOwnProperty.call(table, id) ? table[id] : id;
+}
+
 /** Map a known surface identifier to a readable label; unknown identifiers keep their original identity. */
 export function surfaceLabel(id: string): string {
-  return SURFACE_LABELS[id] ?? id;
+  return knownLabel(SURFACE_LABELS, id);
 }
 
 /** Map a known model identifier to a readable label; unknown models keep their original identity. */
 export function modelLabel(id: string): string {
-  return MODEL_LABELS[id] ?? id;
+  return knownLabel(MODEL_LABELS, id);
 }
 
 /** Map a known thread_source identifier to a readable label. */
 export function threadSourceLabel(id: string): string {
-  return THREAD_SOURCE_LABELS[id] ?? id;
+  return knownLabel(THREAD_SOURCE_LABELS, id);
 }
 
 /** Map a known turn_trigger identifier to a readable label. */
 export function turnTriggerLabel(id: string): string {
-  return TURN_TRIGGER_LABELS[id] ?? id;
+  return knownLabel(TURN_TRIGGER_LABELS, id);
 }
 
 /** Resolve a readable label for an attribution dimension value. */
@@ -516,48 +521,6 @@ function firstDefined(record: Record<string, unknown>, keys: string[]): unknown 
   return undefined;
 }
 
-/**
- * Derive current 5h/weekly allowance from plan_limit_history.
- *
- * The window with the latest reset timestamp wins per window length, so the
- * result does not depend on array order (the live payload is newest-first).
- * Entries without a reset timestamp fall back to last-seen-wins, which keeps
- * chronological (oldest-first) inputs correct.
- */
-export function deriveCurrentAllowance(history: OpenAiAnalyticsAllowanceHistory): OpenAiAnalyticsCurrentAllowance {
-  const result: OpenAiAnalyticsCurrentAllowance = {};
-  const byMinutes = new Map<number, OpenAiAnalyticsAllowanceWindow>();
-  for (const w of history.windows) {
-    const existing = byMinutes.get(w.windowMinutes);
-    if (!existing) {
-      byMinutes.set(w.windowMinutes, w);
-      continue;
-    }
-    const wReset = w.resetsAtEpochSeconds;
-    const eReset = existing.resetsAtEpochSeconds;
-    if (wReset !== undefined && (eReset === undefined || wReset > eReset)) {
-      byMinutes.set(w.windowMinutes, w);
-    } else if (wReset === undefined && eReset === undefined) {
-      byMinutes.set(w.windowMinutes, w);
-    }
-  }
-  const fiveHour = byMinutes.get(300);
-  if (fiveHour) {
-    result.fiveHour = {
-      ...(fiveHour.usedPercent !== undefined ? { usedPercent: fiveHour.usedPercent } : {}),
-      ...(fiveHour.resetsAtEpochSeconds !== undefined ? { resetsAtEpochSeconds: fiveHour.resetsAtEpochSeconds } : {})
-    };
-  }
-  const weekly = byMinutes.get(10080);
-  if (weekly) {
-    result.weekly = {
-      ...(weekly.usedPercent !== undefined ? { usedPercent: weekly.usedPercent } : {}),
-      ...(weekly.resetsAtEpochSeconds !== undefined ? { resetsAtEpochSeconds: weekly.resetsAtEpochSeconds } : {})
-    };
-  }
-  return result;
-}
-
 const CLIENT_TOKEN_KEYS = ['total_tokens', 'totalTokens', 'text_total_tokens', 'tokens', 'token_count', 'tokenCount'];
 const CLIENT_INPUT_KEYS = ['input_tokens', 'inputTokens', 'text_input_tokens', 'prompt_tokens', 'promptTokens'];
 const CLIENT_OUTPUT_KEYS = ['output_tokens', 'outputTokens', 'text_output_tokens', 'completion_tokens', 'completionTokens'];
@@ -567,12 +530,17 @@ const CLIENT_COUNT_KEYS = ['count', 'counts', 'messages', 'events', 'turns', 're
 const DAY_CLIENT_ARRAY_KEYS = ['clients', 'by_client', 'client_usage', 'surfaces', 'clients_usage', 'usage_by_client'];
 const DAY_ROW_KEYS = ['days', 'data', 'rows', 'breakdown', 'daily'];
 
+const SAFE_CLIENT_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+
 function parseClientRow(raw: unknown): OpenAiAnalyticsClientRow | undefined {
   const client = asRecord(raw);
   if (!client) { return undefined; }
 
   const clientId = asString(client.client ?? client.client_id ?? client.surface ?? client.name ?? client.id ?? client.key);
-  if (!clientId) { return undefined; }
+  // Client rows identify a surface (for example CODEX_IDE_VSCODE). Anything shaped like a
+  // person-level identifier (an email, a free-form name) is dropped rather than persisted
+  // or rendered, because the workspace endpoint is requested with workspace_user=true.
+  if (!clientId || !SAFE_CLIENT_ID.test(clientId)) { return undefined; }
 
   const totalTokens = parsePositiveCount(firstDefined(client, CLIENT_TOKEN_KEYS));
   const declaredInputTokens = parsePositiveCount(firstDefined(client, CLIENT_INPUT_KEYS));
@@ -1058,7 +1026,7 @@ function failureResult(status: OpenAiAnalyticsEndpointStatus, message: string, h
 // ---------------------------------------------------------------------------
 
 export interface FetchOpenAiAnalyticsOptions {
-  /** Override auth path (for tests). Defaults to ~/.codex/auth.json. */
+  /** Override auth path (for tests). Defaults to the resolved Codex home's auth.json ($CODEX_HOME or ~/.codex). */
   authPath?: string;
   /** Range length in days; drives both daily endpoints and plan_limit_history. Defaults to 7. */
   days?: number;
@@ -1090,12 +1058,15 @@ function normalizeDays(value: unknown): number {
  * nothing here throws to the caller.
  */
 export async function fetchOpenAiAnalytics(options: FetchOpenAiAnalyticsOptions = {}): Promise<OpenAiAnalyticsSnapshot> {
-  const authPath = options.authPath ?? path.join(os.homedir(), '.codex', 'auth.json');
+  const authPath = options.authPath ?? resolveCodexAuthPath();
   const now = Date.now();
   const days = normalizeDays(options.days);
 
-  const endDate = options.endDate ?? formatDateKey(new Date(now));
-  const startDate = options.startDate ?? formatDateKey(new Date(now - (days - 1) * 86_400_000));
+  const defaultEnd = formatDateKey(new Date(now));
+  const defaultStart = formatDateKey(new Date(now - (days - 1) * 86_400_000));
+  // Explicit range overrides are interpolated into query strings; accept dates only.
+  const endDate = parseDateKey(options.endDate) ?? defaultEnd;
+  const startDate = parseDateKey(options.startDate) ?? defaultStart;
 
   const snapshot: OpenAiAnalyticsSnapshot = {
     fetchedAtEpochMs: now,
@@ -1127,14 +1098,13 @@ export async function fetchOpenAiAnalytics(options: FetchOpenAiAnalyticsOptions 
     snapshot.account = { label: 'ChatGPT account' };
   }
 
-  // 1. plan_limit_history — current and historical 5h/weekly allowance.
+  // 1. plan_limit_history — historical 5h/weekly allowance periods (never the live allowance).
   const planLimitUrl = `${ANALYTICS_BASE}/usage/plan_limit_history?days=${days}`;
   const planLimitRes = await request(planLimitUrl, headers);
   if (planLimitRes.ok) {
     const history = parsePlanLimitHistory(planLimitRes.body, days);
     if (history) {
       snapshot.allowanceHistory = history;
-      snapshot.currentAllowance = deriveCurrentAllowance(history);
       snapshot.endpoints.planLimitHistory = { status: 'ok', httpStatus: planLimitRes.statusCode };
     } else if (recognizedEmptyArray(planLimitRes.body, ['periods', 'history', 'entries', 'windows', 'days'])) {
       snapshot.endpoints.planLimitHistory = failureResult(
@@ -1275,7 +1245,9 @@ const ANALYTICS_CACHE_FILE = 'openai-analytics-cache.json';
 /**
  * Write the analytics cache. The snapshot type is an allowlist by construction:
  * there is no field for tokens, headers, account identifiers, or raw payloads, so
- * the serialized cache can only contain sanitized analytics fields.
+ * the serialized cache can only contain sanitized analytics fields. The file is
+ * additionally stamped with a non-reversible fingerprint of the selected Codex
+ * home so it is never reused for a different home.
  */
 export async function writeAnalyticsCache(
   stateDirectory: string,
@@ -1284,23 +1256,53 @@ export async function writeAnalyticsCache(
   await fs.mkdir(stateDirectory, { recursive: true });
   await fs.writeFile(
     path.join(stateDirectory, ANALYTICS_CACHE_FILE),
-    JSON.stringify(snapshot, undefined, 2),
+    JSON.stringify({ ...snapshot, codexHomeId: codexHomeFingerprint() }, undefined, 2),
     'utf8'
   );
 }
 
 const ANALYTICS_STALE_MS = 20 * 60 * 1000;
 
-/** Read a cached analytics snapshot; returns undefined on any failure. */
+const ANALYTICS_ENDPOINT_KEYS = ['planLimitHistory', 'dailyTokenUsage', 'workspaceUsage'] as const;
+const ANALYTICS_ARRAY_FIELDS = ['dailyByClient', 'workspaceDaily', 'dailyAttribution', 'rangeAttribution'] as const;
+
+/** Cheap structural guard: a corrupt or foreign cache file must not reach the view-model builder. */
+function isPlausibleAnalyticsSnapshot(value: unknown): value is OpenAiAnalyticsSnapshot {
+  const record = asRecord(value);
+  if (!record || typeof record.fetchedAtEpochMs !== 'number' || !Number.isFinite(record.fetchedAtEpochMs)) {
+    return false;
+  }
+  const endpoints = asRecord(record.endpoints);
+  if (!endpoints || !ANALYTICS_ENDPOINT_KEYS.every(key => typeof asRecord(endpoints[key])?.status === 'string')) {
+    return false;
+  }
+  if (!ANALYTICS_ARRAY_FIELDS.every(key => record[key] === undefined || Array.isArray(record[key]))) {
+    return false;
+  }
+  const history = record.allowanceHistory;
+  if (history !== undefined && !Array.isArray(asRecord(history)?.windows)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Read a cached analytics snapshot; returns undefined on any failure, on a
+ * structurally invalid file, or when the cache was written for a different Codex home.
+ */
 export async function readAnalyticsCache(stateDirectory: string): Promise<OpenAiAnalyticsSnapshot | undefined> {
   try {
     const raw = await fs.readFile(path.join(stateDirectory, ANALYTICS_CACHE_FILE), 'utf8');
-    const parsed = JSON.parse(raw) as OpenAiAnalyticsSnapshot;
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.fetchedAtEpochMs !== 'number') {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlausibleAnalyticsSnapshot(parsed)) {
       return undefined;
     }
-    const stale = Date.now() - parsed.fetchedAtEpochMs > ANALYTICS_STALE_MS;
-    return { ...parsed, freshness: stale ? 'stale' : 'cached' };
+    const { codexHomeId, ...snapshot } = parsed as OpenAiAnalyticsSnapshot & { codexHomeId?: unknown };
+    if (!cacheMatchesCodexHome(codexHomeId)) {
+      return undefined;
+    }
+    const stale = Date.now() - snapshot.fetchedAtEpochMs > ANALYTICS_STALE_MS;
+    return { ...snapshot, freshness: stale ? 'stale' : 'cached' };
   } catch {
     return undefined;
   }

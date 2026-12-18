@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOpenAiAnalyticsDashboard } from '../panel/dashboard/openAiAnalyticsDashboard';
+import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from '../panel/dashboard/openAiAnalyticsDashboard';
 import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
 import type { OpenAiAnalyticsSnapshot } from '../providers/openAiAnalytics';
 import type { ProviderUsageState } from '../types';
@@ -24,10 +24,6 @@ function makeSnapshot(overrides: Partial<OpenAiAnalyticsSnapshot> = {}): OpenAiA
     fetchedAtEpochMs: now,
     range: { startDate: '2026-12-11', endDate: '2026-12-17', days: 7 },
     account: { label: 'ChatGPT account' },
-    currentAllowance: {
-      fiveHour: { usedPercent: 42.5, resetsAtEpochSeconds: resetEpoch },
-      weekly: { usedPercent: 120, resetsAtEpochSeconds: resetEpoch }
-    },
     allowanceHistory: {
       days: 7,
       windows: [
@@ -124,7 +120,13 @@ describe('buildOpenAiAnalyticsDashboard', () => {
   });
 
   it('builds allowance, usage, daily, attribution, and coverage views from a snapshot', () => {
-    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), {
+      codexEnabled: true,
+      liveQuota: {
+        fiveHour: { usedPercentage: 42.5, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' },
+        sevenDay: { usedPercentage: 120, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' }
+      }
+    });
     assert.equal(model.available, true);
     assert.equal(model.freshnessLabel, 'Live');
     assert.equal(model.accountLabel, 'ChatGPT account');
@@ -138,6 +140,7 @@ describe('buildOpenAiAnalyticsDashboard', () => {
     assert.equal(fiveHour.value, '42.5% used');
     const weekly = byKey.get('openAiAllowanceWeekly');
     assert.equal(weekly?.value, '120% used', 'overage above 100% renders as reported');
+    assert.match(fiveHour.detail ?? '', /^Live quota/);
 
     const usage = byKey.get('openAiTotalUsage');
     assert.ok(usage);
@@ -233,10 +236,80 @@ describe('buildOpenAiAnalyticsDashboard', () => {
     assert.equal(plan?.statusLabel, 'OK');
   });
 
+  it('sources the current allowance cards from live quota, never from allowance history', () => {
+    // The history fixture ends with a weekly period at 120%; the live quota says 7%.
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), {
+      codexEnabled: true,
+      liveQuota: {
+        fiveHour: { usedPercentage: 31, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' },
+        sevenDay: { usedPercentage: 7, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' }
+      }
+    });
+    const byKey = new Map(model.cards.map(card => [card.key, card]));
+    assert.equal(byKey.get('openAiAllowanceWeekly')?.value, '7% used');
+    assert.equal(byKey.get('openAiAllowance5h')?.value, '31% used');
+    assert.ok(
+      model.allowanceSection.windows.some(window => window.label === 'weekly' && window.usedLabel === '120%'),
+      'historical overage stays visible in the allowance history'
+    );
+  });
+
+  it('does not present historical allowance as current when live quota is unavailable', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true });
+    for (const key of ['openAiAllowance5h', 'openAiAllowanceWeekly']) {
+      const card = model.cards.find(entry => entry.key === key);
+      assert.equal(card?.available, false);
+      assert.equal(card?.value, 'Unavailable');
+      assert.match(card?.detail ?? '', /historical/i);
+    }
+    assert.equal(model.allowanceSection.available, true, 'history is still shown as history');
+  });
+
+  it('labels non-live quota sources instead of calling them live', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot(), {
+      codexEnabled: true,
+      liveQuota: {
+        fiveHour: { usedPercentage: 12, sourceKind: 'stale' },
+        sevenDay: { usedPercentage: 9, sourceKind: 'localSession' }
+      }
+    });
+    const byKey = new Map(model.cards.map(card => [card.key, card]));
+    assert.match(byKey.get('openAiAllowance5h')?.detail ?? '', /Cached quota \(not live\)/);
+    assert.match(byKey.get('openAiAllowanceWeekly')?.detail ?? '', /Local estimate/);
+  });
+
+  it('keeps distinct allowance periods that start on the same day', () => {
+    const model = buildOpenAiAnalyticsDashboard(makeSnapshot({
+      allowanceHistory: {
+        days: 7,
+        windows: [
+          { windowMinutes: 300, label: '5h', usedPercent: 40, resetsAtEpochSeconds: resetEpoch, observedDateKey: '2026-12-17' },
+          { windowMinutes: 300, label: '5h', usedPercent: 15, resetsAtEpochSeconds: resetEpoch - 5 * 3600, observedDateKey: '2026-12-17' },
+          { windowMinutes: 300, label: '5h', usedPercent: 15, resetsAtEpochSeconds: resetEpoch - 5 * 3600, observedDateKey: '2026-12-17' }
+        ]
+      }
+    }), { codexEnabled: true });
+    assert.equal(model.allowanceSection.windows.length, 2, 'same-day periods with different ends are separate; exact repeats collapse');
+  });
+
+  it('extracts Codex quota windows from provider states only', () => {
+    const quota = liveQuotaFromProviderStates([providerState('claude'), providerState('codex')]);
+    assert.equal(quota?.fiveHour?.usedPercentage, 30);
+    assert.equal(quota?.sevenDay?.usedPercentage, 40);
+    assert.equal(liveQuotaFromProviderStates([providerState('claude')]), undefined);
+    assert.equal(liveQuotaFromProviderStates(undefined), undefined);
+  });
+
+  it('degrades to an unavailable tab instead of throwing on a malformed snapshot', () => {
+    const malformed = makeSnapshot({ workspaceDaily: [{ dateKey: '2026-12-17', clients: null } as never] });
+    const model = buildOpenAiAnalyticsDashboard(malformed, { codexEnabled: true });
+    assert.equal(model.available, false);
+    assert.match(model.unavailableReason ?? '', /could not be displayed/);
+  });
+
   it('degrades individual sections without dropping the rest', () => {
     const model = buildOpenAiAnalyticsDashboard(makeSnapshot({
       allowanceHistory: undefined,
-      currentAllowance: undefined,
       dailyByClient: undefined,
       workspaceDaily: undefined,
       dailyAttribution: undefined,

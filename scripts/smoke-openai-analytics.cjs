@@ -52,10 +52,6 @@ function main() {
     fetchedAtEpochMs: Date.now(),
     range: { startDate: '2026-12-11', endDate: '2026-12-17', days: 7 },
     account: { label: 'ChatGPT account' },
-    currentAllowance: {
-      fiveHour: { usedPercent: 42.5, resetsAtEpochSeconds: resetEpoch },
-      weekly: { usedPercent: 120, resetsAtEpochSeconds: resetEpoch }
-    },
     allowanceHistory: {
       days: 7,
       windows: [
@@ -144,7 +140,13 @@ function main() {
     approximate: true
   };
 
-  const analytics = buildOpenAiAnalyticsDashboard(snapshot, { codexEnabled: true });
+  const analytics = buildOpenAiAnalyticsDashboard(snapshot, {
+    codexEnabled: true,
+    liveQuota: {
+      fiveHour: { usedPercentage: 42.5, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' },
+      sevenDay: { usedPercentage: 120, resetsAtEpochSeconds: resetEpoch, sourceKind: 'authenticated' }
+    }
+  });
   assert.equal(analytics.available, true, 'fixture snapshot produces an available view model');
 
   const withAnalytics = buildUsageDashboardModel({

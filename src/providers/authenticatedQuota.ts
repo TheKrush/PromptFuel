@@ -13,6 +13,7 @@ import {
   UsageMeter,
   UsageMeterScope
 } from '../types';
+import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
 import { isStale } from '../usageTime';
 import { USER_AGENT } from '../version';
 
@@ -61,8 +62,10 @@ export async function readAuthenticatedQuotaCache(stateDirectory: string): Promi
   const file = path.join(stateDirectory, CACHE_FILE);
   try {
     const raw = await fs.readFile(file, 'utf8');
-    const parsed = JSON.parse(raw) as { providers?: ProviderUsageState[] };
+    const parsed = JSON.parse(raw) as { providers?: ProviderUsageState[]; codexHomeId?: unknown };
     const result: Partial<Record<ProviderName, ProviderUsageState>> = {};
+    // Codex quota cached for a different CODEX_HOME must not be shown as this home's quota.
+    const codexCacheMatchesHome = cacheMatchesCodexHome(parsed.codexHomeId);
     for (const state of parsed.providers ?? []) {
       if (state.provider === 'claude') {
         const { authenticatedWindows: _authenticatedWindows, ...legacyClaudeState } = state;
@@ -75,7 +78,7 @@ export async function readAuthenticatedQuotaCache(stateDirectory: string): Promi
         continue;
       }
 
-      if (state.provider === 'codex') {
+      if (state.provider === 'codex' && codexCacheMatchesHome) {
         const authenticatedWindows = cachedAuthenticatedWindowStates(state);
         const stale = isStale(state.lastUpdatedEpochMs ?? state.lastAuthenticatedRefreshEpochMs);
         result[state.provider] = {
@@ -105,14 +108,34 @@ export async function writeAuthenticatedQuotaCache(
     .map(sanitizeAuthenticatedState);
 
   await fs.mkdir(stateDirectory, { recursive: true });
-  await fs.writeFile(path.join(stateDirectory, CACHE_FILE), JSON.stringify({ providers }, undefined, 2), 'utf8');
+  await fs.writeFile(path.join(stateDirectory, CACHE_FILE), JSON.stringify({ codexHomeId: codexHomeFingerprint(), providers }, undefined, 2), 'utf8');
 }
 
-export async function fetchAuthenticatedQuota(provider: ProviderName): Promise<AuthenticatedQuotaFetchOutcome> {
+export async function fetchAuthenticatedQuota(
+  provider: ProviderName,
+  options: FetchCodexQuotaOptions = {}
+): Promise<AuthenticatedQuotaFetchOutcome> {
   if (provider === 'claude') {
     return fetchClaudeQuota();
   }
-  return fetchCodexQuota();
+  return fetchCodexQuota(options);
+}
+
+/**
+ * Test seams for the Codex quota fetch: an explicit auth path overrides the
+ * resolved Codex home's auth.json, and an injected request keeps tests off the
+ * network. Production callers pass nothing and get CODEX_HOME-aware defaults.
+ */
+export interface FetchCodexQuotaOptions {
+  /** Override auth path (for tests). Defaults to the resolved Codex home's auth.json. */
+  authPath?: string;
+  /** Test seam: replaces the HTTPS JSON request so tests never touch the network. */
+  requestImpl?: (endpoint: string, headers: Record<string, string>) => Promise<{
+    ok: boolean;
+    statusCode?: number;
+    body?: unknown;
+    retryAfterSeconds?: number;
+  }>;
 }
 
 async function fetchClaudeQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
@@ -150,9 +173,9 @@ async function fetchClaudeQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
   return buildAuthenticatedQuotaSuccessOutcome(provider, quota, response.statusCode);
 }
 
-async function fetchCodexQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
+async function fetchCodexQuota(options: FetchCodexQuotaOptions = {}): Promise<AuthenticatedQuotaFetchOutcome> {
   const provider: ProviderName = 'codex';
-  const authPath = path.join(os.homedir(), '.codex', 'auth.json');
+  const authPath = options.authPath ?? resolveCodexAuthPath();
   const auth = await readJsonObject(authPath);
   const tokens = asRecord(auth?.tokens);
   const token = asString(tokens?.access_token);
@@ -173,7 +196,8 @@ async function fetchCodexQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
     headers['ChatGPT-Account-Id'] = accountId;
   }
 
-  const response = await requestJson('https://chatgpt.com/backend-api/wham/usage', headers);
+  const request = options.requestImpl ?? requestJson;
+  const response = await request('https://chatgpt.com/backend-api/wham/usage', headers);
 
   if (!response.ok) {
     return httpFailure(provider, response);

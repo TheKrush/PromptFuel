@@ -2571,12 +2571,12 @@
         '</tr>';
       }).join('');
       body = '<div class="openai-table-wrap"><table class="openai-table">' +
-        '<thead><tr><th scope="col">Window</th><th scope="col">Used</th><th scope="col">Resets</th><th scope="col">Observed</th><th scope="col">Credits</th></tr></thead>' +
+        '<thead><tr><th scope="col">Window</th><th scope="col">Used</th><th scope="col">Period ends</th><th scope="col">Period starts</th><th scope="col">Credits</th></tr></thead>' +
         '<tbody>' + rows + '</tbody>' +
       '</table></div>' +
       '<p class="openai-section-note">Historical 5h and weekly allowance as reported by the provider. Percentages can exceed 100% when the provider reports overage. Credits are provider-reported credits, not currency.</p>';
     }
-    return renderOpenAiSection('Allowance history', 'Current and historical 5h/weekly allowance windows.', body);
+    return renderOpenAiSection('Allowance history', 'Historical 5h/weekly allowance periods as reported by the provider. These are not the current allowance; see the allowance cards above.', body);
   }
 
   function renderOpenAiAttributionBreakdowns(breakdowns) {

@@ -6,7 +6,7 @@ import { buildUsageMeterDiscoveryItems, UsageMeterDiscoveryItem } from './displa
 import { disposePromptFuelLogger, logPromptFuel } from './logger';
 import { registerPromptFuelPanelCommands } from './panel/promptFuelPanel';
 import { buildUsageDashboardModel } from './panel/usageDashboardModel';
-import { buildOpenAiAnalyticsDashboard } from './panel/dashboard/openAiAnalyticsDashboard';
+import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import {
   loadOpenAiAnalyticsCache,
   refreshOpenAiAnalytics,
@@ -83,10 +83,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerPromptFuelPanelCommands(context, {
     refreshNow: () => refreshNow({ allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
-    refreshOpenAiAnalytics: (days?: number) => refreshOpenAiAnalytics(
-      getConfig().stateDirectory,
-      days !== undefined ? { days, force: true } : {}
-    ),
+    refreshOpenAiAnalytics: (days?: number) => {
+      const cfg = getConfig();
+      // Analytics reuse the Codex auth, so they follow the Codex source: a Codex-disabled
+      // environment never reads Codex credentials or contacts the analytics endpoints.
+      return refreshOpenAiAnalytics(cfg.stateDirectory, {
+        enabled: cfg.enabledProviders.includes('codex'),
+        ...(days !== undefined ? { days, force: true } : {})
+      });
+    },
     getUsageDashboardModel: () => {
       const cfg = getConfig();
       const state = getLatestUsageState();
@@ -105,7 +110,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         historyProgress: state.historyProgress,
         meterVisibility: cfg.meterVisibility,
         openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-          codexEnabled: cfg.enabledProviders.includes('codex')
+          codexEnabled: cfg.enabledProviders.includes('codex'),
+          liveQuota: liveQuotaFromProviderStates(state.providerStates)
         })
       });
     }

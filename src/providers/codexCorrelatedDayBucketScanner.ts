@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { resolveCodexSessionsPath } from '../codexHome';
 
 export interface CodexCorrelatedDayBucket {
   available: boolean;
@@ -119,7 +119,7 @@ interface HistoryAccumulator {
 }
 
 export function defaultCodexSessionsPath(): string {
-  return path.join(os.homedir(), '.codex', 'sessions');
+  return resolveCodexSessionsPath();
 }
 
 export async function readCodexCorrelatedTodayBucket(

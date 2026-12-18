@@ -64,9 +64,9 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 
 #### Codex
 
-- Reads: `~/.codex/auth.json`
+- Reads: `~/.codex/auth.json`, or `$CODEX_HOME/auth.json` when the `CODEX_HOME` environment variable is set to a non-empty value (the same selected home provides the `sessions/` tree scanned for local Codex history)
 - Contacts: `chatgpt.com/backend-api/wham/usage`
-- Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes):
+- Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes; choosing a different date range fetches immediately, and re-requesting the same range is limited to once every 30 seconds):
   - `chatgpt.com/backend-api/wham/usage/plan_limit_history?days=N`
   - `chatgpt.com/backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day`
   - `chatgpt.com/backend-api/wham/analytics/daily-workspace-usage-counts?start_date=…&end_date=…&group_by=day&workspace_user=true`
@@ -74,6 +74,17 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 PromptFuel sends each provider's own bearer token only to that provider's endpoint — no credentials are forwarded to any third party. The token is not persisted; only sanitized quota fields (window usage counts and reset times) are written to the extension's local cache, and the OpenAI Analytics cache stores only sanitized provider-reported usage fields (percentages, token counts, dates, statuses) — never the token or account identifier. Analytics results are shown in their own dashboard tab and are never added to the locally scanned Codex session totals.
 
 These are unofficial, undocumented usage endpoints. They are not part of any public API contract and may change, be rate-limited, or become unavailable without notice. PromptFuel treats a failed quota read as a non-error and falls back to cached or local-history values; a failed analytics endpoint degrades only its own dashboard section and never affects the Codex or Claude dashboards.
+
+#### Isolated VS Code environments and `CODEX_HOME`
+
+PromptFuel resolves the Codex home from the `CODEX_HOME` environment variable when it is set to a non-empty value; otherwise the historical `~/.codex` default applies, so existing installs behave exactly as before. The selected home consistently drives Codex session scanning, correlated day-bucket accounting, session file watchers, authenticated Codex quota, and OpenAI Analytics authentication. A configured home that is missing or unreadable degrades to a safe not-configured state — PromptFuel never silently falls back to another environment's default home.
+
+To run two independent Codex environments on one machine (for example a primary VS Code install and an isolated secondary install):
+
+- Give each VS Code environment its own `CODEX_HOME`, set by that environment's launcher before VS Code starts, and its own VS Code user-data directory. Each PromptFuel instance then scans and authenticates against its own Codex home while its state, caches, and archives stay in that instance's own storage.
+- Set a distinct `promptFuel.snapshot.machineLabel` on each environment when snapshot writing is enabled. The label is the logical machine identity; hostnames are never used. Different Codex homes are different accounts: keep their quota separate, and do not fold one into the other — `promptFuel.snapshot.foldedMachines` is for machines that share the same accounts.
+- Optionally point both environments at the same `promptFuel.snapshot.path` folder to view the two labeled sources side by side, or leave it unset for fully independent views. Snapshot aggregation is unchanged: each label stays its own source unless an explicit fold says otherwise.
+- If an environment should monitor only Codex, configure `promptFuel.sources` accordingly. A non-empty object is the complete source set, so omitting or disabling `claude` means PromptFuel does not scan Claude history, watch Claude session files, read Claude credentials, or publish Claude usage in that environment.
 
 ## Commands
 

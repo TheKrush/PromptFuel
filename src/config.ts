@@ -1,6 +1,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { resolveCodexSessionsPath } from './codexHome';
 import { DisplayMode, ProviderName, SourceConfigEntry } from './types';
 import {
   resolveConfiguredSourcesFromInspection,
@@ -85,7 +86,7 @@ export function getConfig(): PromptFuelConfig {
       providers: authenticatedProviders,
       refreshIntervalMinutes
     },
-    codexSessionsPath: path.join(os.homedir(), '.codex', 'sessions'),
+    codexSessionsPath: resolveCodexSessionsPath(),
     displayMode,
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,

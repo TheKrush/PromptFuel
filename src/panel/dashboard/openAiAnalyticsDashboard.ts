@@ -7,6 +7,7 @@ import type {
   OpenAiAnalyticsFreshness,
   OpenAiAnalyticsSnapshot
 } from '../../providers/openAiAnalytics';
+import type { LimitWindow, ProviderUsageState } from '../../types';
 import { formatCount } from './format';
 import { formatAgeLabel, formatEpochSecondsToIso } from '../../usageTime';
 
@@ -143,9 +144,36 @@ export interface OpenAiAnalyticsDashboardModel {
   endpoints: OpenAiAnalyticsEndpointView[];
 }
 
+/**
+ * PromptFuel's own Codex quota status (the authenticated live quota endpoint, or
+ * its cached/local fallbacks). This — not plan_limit_history — is the source of
+ * the current 5h/weekly allowance cards: the newest historical period is not
+ * necessarily the active allowance window.
+ */
+export interface OpenAiAnalyticsLiveQuota {
+  fiveHour?: LimitWindow;
+  sevenDay?: LimitWindow;
+}
+
 export interface BuildOpenAiAnalyticsDashboardOptions {
   /** Whether the Codex source (owner of the reused auth) is enabled. */
   codexEnabled: boolean;
+  /** Current Codex quota status; when absent the current-allowance cards read Unavailable. */
+  liveQuota?: OpenAiAnalyticsLiveQuota;
+}
+
+/** Extract the Codex current-quota windows from PromptFuel's provider states. */
+export function liveQuotaFromProviderStates(
+  states: ReadonlyArray<ProviderUsageState> | undefined
+): OpenAiAnalyticsLiveQuota | undefined {
+  const codex = states?.find(state => state.provider === 'codex');
+  if (!codex || (!codex.fiveHour && !codex.sevenDay)) {
+    return undefined;
+  }
+  return {
+    ...(codex.fiveHour ? { fiveHour: codex.fiveHour } : {}),
+    ...(codex.sevenDay ? { sevenDay: codex.sevenDay } : {})
+  };
 }
 
 const FRESHNESS_LABELS: Record<OpenAiAnalyticsFreshness, string> = {
@@ -304,8 +332,9 @@ function buildAllowanceSection(snapshot: OpenAiAnalyticsSnapshot): OpenAiAnalyti
   const seen = new Set<string>();
   const windows: OpenAiAnalyticsAllowanceWindowView[] = [];
   for (const window of history.windows) {
-    const observed = window.observedDateKey ?? '';
-    const key = `${window.windowMinutes}:${observed}`;
+    // Several 5h periods start on the same day; only a repeated period (same length,
+    // start day, end, and value) is a duplicate.
+    const key = `${window.windowMinutes}:${window.observedDateKey ?? ''}:${window.resetsAtEpochSeconds ?? ''}:${window.usedPercent ?? ''}`;
     if (seen.has(key)) { continue; }
     seen.add(key);
     windows.push({
@@ -396,29 +425,44 @@ function buildMetadataLines(snapshot: OpenAiAnalyticsSnapshot): string[] {
   return lines;
 }
 
-function buildCards(snapshot: OpenAiAnalyticsSnapshot, clientsSection: OpenAiAnalyticsUsageSectionView): OpenAiAnalyticsMetricCard[] {
+function liveAllowanceCard(
+  key: string,
+  label: string,
+  window: LimitWindow | undefined
+): OpenAiAnalyticsMetricCard {
+  const used = window?.usedPercentage;
+  if (window === undefined || used === undefined || !Number.isFinite(used)) {
+    return {
+      key,
+      label,
+      value: 'Unavailable',
+      detail: 'Current allowance comes from PromptFuel live quota status, which is not available. The allowance history below is historical and is not the current allowance.',
+      available: false
+    };
+  }
+  const source = window.sourceKind === 'authenticated'
+    ? 'Live quota'
+    : window.sourceKind === 'cache' || window.sourceKind === 'stale'
+      ? 'Cached quota (not live)'
+      : 'Local estimate (not provider live)';
+  const reset = formatResetLabel(window.resetsAtEpochSeconds);
+  return {
+    key,
+    label,
+    value: `${formatPercentLabel(used)} used`,
+    detail: `${source}${reset ? ` · Resets ${reset}` : ''}`,
+    available: true
+  };
+}
+
+function buildCards(
+  clientsSection: OpenAiAnalyticsUsageSectionView,
+  liveQuota: OpenAiAnalyticsLiveQuota | undefined
+): OpenAiAnalyticsMetricCard[] {
   const cards: OpenAiAnalyticsMetricCard[] = [];
-  const allowance = snapshot.currentAllowance;
 
-  cards.push({
-    key: 'openAiAllowance5h',
-    label: '5h allowance',
-    value: allowance?.fiveHour?.usedPercent !== undefined ? `${formatPercentLabel(allowance.fiveHour.usedPercent)} used` : 'Unavailable',
-    detail: formatResetLabel(allowance?.fiveHour?.resetsAtEpochSeconds)
-      ? `Resets ${formatResetLabel(allowance?.fiveHour?.resetsAtEpochSeconds)}`
-      : 'Provider-reported 5-hour window utilization.',
-    available: allowance?.fiveHour?.usedPercent !== undefined
-  });
-
-  cards.push({
-    key: 'openAiAllowanceWeekly',
-    label: 'Weekly allowance',
-    value: allowance?.weekly?.usedPercent !== undefined ? `${formatPercentLabel(allowance.weekly.usedPercent)} used` : 'Unavailable',
-    detail: formatResetLabel(allowance?.weekly?.resetsAtEpochSeconds)
-      ? `Resets ${formatResetLabel(allowance?.weekly?.resetsAtEpochSeconds)}`
-      : 'Provider-reported weekly window utilization.',
-    available: allowance?.weekly?.usedPercent !== undefined
-  });
+  cards.push(liveAllowanceCard('openAiAllowance5h', '5h allowance', liveQuota?.fiveHour));
+  cards.push(liveAllowanceCard('openAiAllowanceWeekly', 'Weekly allowance', liveQuota?.sevenDay));
 
   const usageLabel = clientsSection.unit === 'tokens' ? 'Provider text tokens' : 'Provider usage counts';
   cards.push({
@@ -450,6 +494,19 @@ function buildCards(snapshot: OpenAiAnalyticsSnapshot, clientsSection: OpenAiAna
  * always render an honest state instead of empty boxes.
  */
 export function buildOpenAiAnalyticsDashboard(
+  snapshot: OpenAiAnalyticsSnapshot | undefined,
+  options: BuildOpenAiAnalyticsDashboardOptions
+): OpenAiAnalyticsDashboardModel {
+  try {
+    return buildOpenAiAnalyticsDashboardModel(snapshot, options);
+  } catch {
+    // A malformed cached or provider-derived snapshot must degrade this tab only,
+    // never the Codex/Claude dashboards that are built alongside it.
+    return unavailableModel('OpenAI analytics could not be displayed. Use Refresh Usage to fetch them again.');
+  }
+}
+
+function buildOpenAiAnalyticsDashboardModel(
   snapshot: OpenAiAnalyticsSnapshot | undefined,
   options: BuildOpenAiAnalyticsDashboardOptions
 ): OpenAiAnalyticsDashboardModel {
@@ -495,7 +552,7 @@ export function buildOpenAiAnalyticsDashboard(
     ...(rangeLabel ? { rangeLabel } : {}),
     ...(snapshot.range ? { rangeDays: snapshot.range.days } : {}),
     metadataLines: buildMetadataLines(snapshot),
-    cards: buildCards(snapshot, clientsSection),
+    cards: buildCards(clientsSection, options.liveQuota),
     clientsSection,
     ...(dailyByClientSection ? { dailyByClientSection } : {}),
     dailySection,

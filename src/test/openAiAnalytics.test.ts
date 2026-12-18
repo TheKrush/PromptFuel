@@ -6,7 +6,6 @@ import * as path from 'node:path';
 import {
   allowanceWindowLabel,
   attributionLabel,
-  deriveCurrentAllowance,
   fetchOpenAiAnalytics,
   formatDateKey,
   modelLabel,
@@ -239,20 +238,26 @@ describe('parsePlanLimitHistory', () => {
   });
 });
 
-describe('deriveCurrentAllowance', () => {
-  it('takes the latest entry per window length', () => {
-    const history = parsePlanLimitHistory({
-      history: [
-        { window_minutes: 300, used_percent: 80, resets_at: 1_770_000_000 },
-        { window_minutes: 10080, used_percent: 55, resets_at: 1_770_500_000 },
-        { window_minutes: 300, used_percent: 12, resets_at: 1_770_003_600 }
-      ]
+describe('provider identifier hardening', () => {
+  it('drops person-shaped client identifiers and keeps surface ids', () => {
+    const rows = parseDailyUsageRows({
+      data: [{
+        date: '2026-12-17',
+        clients: [
+          { client_id: 'CODEX_IDE_VSCODE', text_total_tokens: 100 },
+          { client_id: 'someone@example.com', text_total_tokens: 50 }
+        ]
+      }]
     });
-    assert.ok(history);
-    const current = deriveCurrentAllowance(history);
-    assert.equal(current.fiveHour?.usedPercent, 12);
-    assert.equal(current.weekly?.usedPercent, 55);
-    assert.equal(current.fiveHour?.resetsAtEpochSeconds, 1_770_003_600);
+    assert.deepEqual(rows?.[0].clients.map(c => c.client), ['CODEX_IDE_VSCODE']);
+  });
+
+  it('does not resolve inherited object members as known labels', () => {
+    for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      assert.equal(surfaceLabel(id), id);
+      assert.equal(modelLabel(id), id);
+      assert.equal(attributionLabel('turn_trigger', id), id);
+    }
   });
 });
 
@@ -490,6 +495,102 @@ describe('analytics refresh controller', () => {
     assert.equal(fetchCount, 1);
   });
 
+  it('does nothing when the Codex source is disabled', async () => {
+    let fetchCount = 0;
+    await refreshOpenAiAnalytics(tempDir, {
+      enabled: false,
+      force: true,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return makeSnapshot();
+      }
+    });
+    assert.equal(fetchCount, 0, 'a disabled Codex source never reads credentials or contacts the endpoints');
+    assert.equal(getOpenAiAnalyticsSnapshot(), undefined);
+  });
+
+  it('runs a forced range change that arrives while another range is still in flight', async () => {
+    const seenDays: Array<number | undefined> = [];
+    const fetchImpl = async (options: { days?: number }) => {
+      seenDays.push(options.days);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return makeSnapshot();
+    };
+    await Promise.all([
+      refreshOpenAiAnalytics(tempDir, { days: 7, force: true, fetchImpl }),
+      refreshOpenAiAnalytics(tempDir, { days: 30, force: true, fetchImpl })
+    ]);
+    assert.deepEqual(seenDays, [7, 30], 'the later range is fetched after the running one instead of being dropped');
+    assert.equal(getOpenAiAnalyticsDays(), 30);
+  });
+
+  it('keeps last-good data, marked stale, when a fetch acquires nothing for a non-auth reason', async () => {
+    const good = makeSnapshot({
+      freshness: 'live',
+      workspaceDaily: [{ dateKey: '2026-12-17', totalTokens: 900, clients: [{ client: 'cli', label: 'Codex CLI', totalTokens: 900 }] }]
+    });
+    await refreshOpenAiAnalytics(tempDir, { fetchImpl: async () => good, nowImpl: () => 1_000_000 });
+    const offline = makeSnapshot({
+      freshness: 'unavailable',
+      allowanceHistory: undefined,
+      workspaceDaily: undefined,
+      endpoints: {
+        planLimitHistory: { status: 'network_error', message: 'Network request failed.' },
+        dailyTokenUsage: { status: 'network_error', message: 'Network request failed.' },
+        workspaceUsage: { status: 'network_error', message: 'Network request failed.' }
+      }
+    });
+    await refreshOpenAiAnalytics(tempDir, { force: true, fetchImpl: async () => offline, nowImpl: () => 1_100_000 });
+    const kept = getOpenAiAnalyticsSnapshot();
+    assert.equal(kept?.freshness, 'stale');
+    assert.ok(kept?.workspaceDaily, 'the last good rows survive an offline refresh');
+    assert.equal(kept?.endpoints.workspaceUsage.status, 'network_error', 'the new failure stays visible');
+    assert.ok((await readAnalyticsCache(tempDir))?.workspaceDaily, 'the good cache is not destroyed');
+  });
+
+  it('drops previous data when authentication fails, since the account may have changed', async () => {
+    const good = makeSnapshot({
+      freshness: 'live',
+      workspaceDaily: [{ dateKey: '2026-12-17', totalTokens: 900, clients: [{ client: 'cli', label: 'Codex CLI', totalTokens: 900 }] }]
+    });
+    await refreshOpenAiAnalytics(tempDir, { fetchImpl: async () => good, nowImpl: () => 1_000_000 });
+    const authFailed = makeSnapshot({
+      freshness: 'unavailable',
+      workspaceDaily: undefined,
+      allowanceHistory: undefined,
+      dailyByClient: undefined,
+      dailyAttribution: undefined,
+      endpoints: {
+        planLimitHistory: { status: 'auth_expired', message: 'x' },
+        dailyTokenUsage: { status: 'auth_expired', message: 'x' },
+        workspaceUsage: { status: 'auth_expired', message: 'x' }
+      }
+    });
+    await refreshOpenAiAnalytics(tempDir, { force: true, fetchImpl: async () => authFailed, nowImpl: () => 1_100_000 });
+    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'unavailable');
+    assert.equal(getOpenAiAnalyticsSnapshot()?.workspaceDaily, undefined);
+  });
+
+  it('never leaves a fetch stuck in flight when the fetch implementation throws synchronously', async () => {
+    const throwing = (() => { throw new Error('sync failure'); }) as unknown as () => Promise<OpenAiAnalyticsSnapshot>;
+    await refreshOpenAiAnalytics(tempDir, { force: true, fetchImpl: throwing });
+    let fetched = 0;
+    await refreshOpenAiAnalytics(tempDir, { force: true, days: 14, fetchImpl: async () => { fetched += 1; return makeSnapshot(); } });
+    assert.equal(fetched, 1, 'a later refresh still runs instead of waiting on a stuck in-flight fetch');
+  });
+
+  it('limits repeated forced refreshes of the range already shown', async () => {
+    let fetchCount = 0;
+    const fetchImpl = async () => { fetchCount += 1; return makeSnapshot(); };
+    await refreshOpenAiAnalytics(tempDir, { fetchImpl, nowImpl: () => 1_000_000 });
+    await refreshOpenAiAnalytics(tempDir, { force: true, fetchImpl, nowImpl: () => 1_005_000 });
+    assert.equal(fetchCount, 1, 'a same-range forced refresh inside the floor is skipped');
+    await refreshOpenAiAnalytics(tempDir, { force: true, days: 14, fetchImpl, nowImpl: () => 1_006_000 });
+    assert.equal(fetchCount, 2, 'a different range is never delayed');
+    await refreshOpenAiAnalytics(tempDir, { force: true, days: 14, fetchImpl, nowImpl: () => 1_100_000 });
+    assert.equal(fetchCount, 3, 'the same range may be forced again after the floor');
+  });
+
   it('keeps the previous snapshot when a fetch fails', async () => {
     await refreshOpenAiAnalytics(tempDir, { fetchImpl: async () => makeSnapshot() });
     const before = getOpenAiAnalyticsSnapshot();
@@ -546,36 +647,21 @@ describe('live-shaped plan_limit_history regression', () => {
     assert.equal(history.days, 7, 'days fall back to the requested range');
   });
 
-  it('keeps historical allowance windows separate from the current allowance', () => {
+  it('keeps every historical allowance period and never derives a current allowance from them', () => {
     const history = parsePlanLimitHistory(livePlanLimitBody, 7);
     assert.ok(history);
-    const current = deriveCurrentAllowance(history);
-    approxEqual(current.fiveHour?.usedPercent, 17.10541728, 'current 5h is the newest window, not the oldest');
-    assert.notEqual(
-      current.fiveHour?.usedPercent,
-      102.7740735,
-      'the older overage window is history, not the current allowance'
-    );
-    approxEqual(current.weekly?.usedPercent, 3.39007504, 'current weekly allowance');
     assert.equal(
       history.windows.filter(window => window.windowMinutes === 300).length,
       2,
       'history retains every 5h window, including past ones'
     );
+    const overage = history.windows.find(window => window.windowMinutes === 300 && (window.usedPercent ?? 0) > 100);
+    approxEqual(overage?.usedPercent, 102.7740735, 'historical overage is preserved as reported');
     assert.equal(
-      current.fiveHour?.resetsAtEpochSeconds,
-      Math.floor(Date.parse('2026-12-17T02:00:00.000000Z') / 1000),
-      'the current allowance carries the newest reset'
+      'currentAllowance' in history,
+      false,
+      'plan_limit_history is historical; the newest period is not necessarily the active window'
     );
-  });
-
-  it('derives the current allowance independent of period order', () => {
-    const reversed = { ...livePlanLimitBody, periods: [...livePlanLimitBody.periods].reverse() };
-    const history = parsePlanLimitHistory(reversed, 7);
-    assert.ok(history);
-    const current = deriveCurrentAllowance(history);
-    approxEqual(current.fiveHour?.usedPercent, 17.10541728, 'newest-reset-wins is order independent');
-    approxEqual(current.weekly?.usedPercent, 3.39007504, 'weekly derivation is order independent');
   });
 });
 
@@ -763,8 +849,7 @@ describe('fetchOpenAiAnalytics against live-shaped responses', () => {
 
     assert.ok(snapshot.allowanceHistory);
     assert.equal(snapshot.allowanceHistory.windows.length, 3);
-    approxEqual(snapshot.currentAllowance?.fiveHour?.usedPercent, 17.10541728, 'current allowance is the newest 5h window');
-    approxEqual(snapshot.currentAllowance?.weekly?.usedPercent, 3.39007504, 'current weekly allowance');
+    assert.equal('currentAllowance' in snapshot, false, 'the snapshot carries history only, never a derived current allowance');
     const historicalOverage = snapshot.allowanceHistory.windows.find(
       window => window.windowMinutes === 300 && (window.usedPercent ?? 0) > 100
     );
@@ -840,7 +925,6 @@ describe('fetchOpenAiAnalytics against live-shaped responses', () => {
     assert.equal(snapshot.endpoints.workspaceUsage.httpStatus, undefined);
     assert.equal(snapshot.freshness, 'live', 'one healthy endpoint keeps the snapshot live');
     assert.ok(snapshot.allowanceHistory, 'the healthy endpoint keeps its data');
-    assert.ok(snapshot.currentAllowance, 'current allowance survives alongside the failures');
     assert.equal(snapshot.workspaceDaily, undefined, 'the failed endpoint contributes nothing');
   });
 

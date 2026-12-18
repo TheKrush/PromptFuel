@@ -27,7 +27,7 @@ import { calculateAuthenticatedBackoffSeconds, getAuthenticatedRefreshGate } fro
 import { getNextResetRefreshPlan, type ResetRefreshPlan } from './quota/resetRefresh';
 import { isUsageDashboardOpen, postUsageDashboardRefreshIfOpen } from './panel/promptFuelPanel';
 import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
-import { buildOpenAiAnalyticsDashboard } from './panel/dashboard/openAiAnalyticsDashboard';
+import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import { getOpenAiAnalyticsSnapshot } from './providers/openAiAnalyticsController';
 import {
   buildRemoteProvidersFromSnapshots,
@@ -661,7 +661,8 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
       historyProgress: currentHistoryProgress(),
       meterVisibility: cfg.meterVisibility,
       openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-        codexEnabled: effectiveProviders.includes('codex')
+        codexEnabled: effectiveProviders.includes('codex'),
+        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
       })
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
@@ -841,7 +842,8 @@ function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHist
       historyProgress: latest.historyProgress,
       meterVisibility: cfg.meterVisibility,
       openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-        codexEnabled: cfg.enabledProviders.includes('codex')
+        codexEnabled: cfg.enabledProviders.includes('codex'),
+        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
       })
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
