@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -30,6 +30,13 @@ const FIVE_HOUR_S = 18_000;
 const SEVEN_DAY_S = 604_800;
 
 describe('authenticated quota parsing', () => {
+  // Legacy unstamped cache fixtures represent the historical default home.
+  const inheritedCodexHome = process.env.CODEX_HOME;
+  before(() => { delete process.env.CODEX_HOME; });
+  after(() => {
+    if (inheritedCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = inheritedCodexHome;
+  });
   it('normalizes fractional and raw percentages', () => {
     assert.equal(normalizePercent(undefined), undefined);
     assert.equal(normalizePercent(0), 0);

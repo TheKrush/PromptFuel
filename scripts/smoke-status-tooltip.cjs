@@ -43,6 +43,36 @@ function assertDefaultStatusBarBackground(label) {
 }
 
 function main() {
+  {
+    const Module = require('node:module');
+    const originalLoad = Module._load;
+    const originalHome = process.env.CODEX_HOME;
+    class MarkdownString {
+      constructor(value) { this.value = value; this.text = []; }
+      appendMarkdown(value) { this.value += value; }
+      appendText(value) { this.text.push(value); }
+    }
+    try {
+      Module._load = function (request, ...args) {
+        return request === 'vscode' ? { MarkdownString } : originalLoad.call(this, request, ...args);
+      };
+      const { applyStatusBarItem } = require('../out/statusBar.js');
+      process.env.CODEX_HOME = 'synthetic/<unsafe>[home]';
+      const item = { show() {} };
+      applyStatusBarItem(item, 'status', 'tooltip', true);
+      assert.deepEqual(item.tooltip.text, ['Codex home (CODEX_HOME): synthetic/<unsafe>[home]']);
+      assert.ok(!item.tooltip.value.includes('<unsafe>'), 'home is passed as text, not Markdown');
+      applyStatusBarItem(item, 'status', 'tooltip', false);
+      assert.deepEqual(item.tooltip.text, [], 'disabled Codex omits the diagnostic');
+      delete process.env.CODEX_HOME;
+      applyStatusBarItem(item, 'status', 'tooltip', true);
+      assert.match(item.tooltip.text[0], /^Codex home \(default\): /);
+    } finally {
+      Module._load = originalLoad;
+      if (originalHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = originalHome;
+    }
+  }
   const now = Date.now();
   const sevenDayReset = Math.floor((now + ((2 * 24 + 8) * 60 * 60 * 1000)) / 1000);
   const fiveHourReset = Math.floor((now + ((2 * 60 + 30) * 60 * 1000)) / 1000);

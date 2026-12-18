@@ -3,11 +3,34 @@ param(
     [switch]$SkipSmoke,
     [switch]$SkipInstall,
     [switch]$SkipCompile,
-    [string]$VsixOut
+    [string]$VsixOut,
+    [string]$UserDataDir,
+    [string]$ExtensionsDir,
+    [switch]$ValidateTargetOnly
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+$hasUserData = $PSBoundParameters.ContainsKey('UserDataDir')
+$hasExtensions = $PSBoundParameters.ContainsKey('ExtensionsDir')
+if ($hasUserData -ne $hasExtensions) { throw 'Specify both -UserDataDir and -ExtensionsDir for an isolated installation.' }
+$targetArgs = @()
+if ($hasUserData) {
+    foreach ($directory in @($UserDataDir, $ExtensionsDir)) {
+        if ([string]::IsNullOrWhiteSpace($directory) -or -not (Test-Path -LiteralPath $directory -PathType Container)) {
+            throw 'Explicit VS Code target directories must already exist and be accessible.'
+        }
+    }
+    $UserDataDir = (Resolve-Path -LiteralPath $UserDataDir -ErrorAction Stop).ProviderPath
+    $ExtensionsDir = (Resolve-Path -LiteralPath $ExtensionsDir -ErrorAction Stop).ProviderPath
+    $targetArgs = @('--user-data-dir', $UserDataDir, '--extensions-dir', $ExtensionsDir)
+    Write-Host "VS Code user data: $UserDataDir"
+    Write-Host "VS Code extensions: $ExtensionsDir"
+} else {
+    Write-Host 'VS Code destination: default instance'
+}
+if ($ValidateTargetOnly) { return }
 
 function Invoke-Step {
     param(
@@ -114,14 +137,14 @@ if (-not $SkipInstall) {
         if (Test-Path $fallbackCodePath) {
             $codeCommandPath = $fallbackCodePath
         } else {
-            throw "Could not find code.cmd. Install manually with: code.cmd --install-extension $VsixOut --force"
+            throw 'Could not find code.cmd. No installation was attempted; check the VS Code CLI and rerun with the same target parameters.'
         }
     } else {
         $codeCommandPath = $codeCommand.Source
     }
 
     Invoke-Step "Install VSIX into VS Code" {
-        & $codeCommandPath --install-extension $VsixOut --force
+        & $codeCommandPath @targetArgs --install-extension $VsixOut --force
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 

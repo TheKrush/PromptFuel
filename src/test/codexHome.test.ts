@@ -7,10 +7,20 @@ import {
   cacheMatchesCodexHome,
   codexHomeFingerprint,
   defaultCodexHome,
+  describeCodexHome,
   resolveCodexAuthPath,
   resolveCodexHome,
   resolveCodexSessionsPath
 } from '../codexHome';
+
+describe('local Codex home diagnostic', () => {
+  it('reports the resolver value and selection source', () => {
+    assert.deepEqual(describeCodexHome({}), { home: defaultCodexHome(), selection: 'default' });
+    assert.deepEqual(describeCodexHome({ CODEX_HOME: '  ' }), { home: defaultCodexHome(), selection: 'default' });
+    const env = { CODEX_HOME: path.join('synthetic', 'isolated-home') };
+    assert.deepEqual(describeCodexHome(env), { home: resolveCodexHome(env), selection: 'environment' });
+  });
+});
 import { getEnabledProvidersFromSources, resolveSourcesFromRaw } from '../configSources';
 import {
   fetchAuthenticatedQuota,
@@ -204,10 +214,11 @@ describe('Codex home environment isolation', () => {
       try {
         assert.equal(defaultCodexSessionsPath(), path.join(homeA, 'sessions'));
         assert.equal(defaultCodexSessionsPath(), resolveCodexSessionsPath());
+        setCodexHome(undefined);
+        assert.equal(defaultCodexSessionsPath(), path.join(defaultCodexHome(), 'sessions'));
       } finally {
         setCodexHome(originalCodexHome);
       }
-      assert.equal(defaultCodexSessionsPath(), path.join(defaultCodexHome(), 'sessions'));
     });
   });
 

@@ -3,7 +3,7 @@
 'use strict';
 
 // Smoke test for the OpenAI Analytics dashboard tab:
-// - the tab button exists in the panel view
+// - the dormant analytics tab is absent from the live panel view
 // - the webview renderer emits the toolbar, metric cards, client/daily-by-client/
 //   daily/allowance/attribution/coverage sections for a loaded snapshot
 // - absolute metrics render from the workspace endpoint rows, endpoint-2 rows stay
@@ -21,16 +21,30 @@ const vm = require('node:vm');
 
 function main() {
   const repoRoot = path.resolve(__dirname, '..');
+  // Production entry points must not reach the dormant analytics implementation.
+  const pending = [path.join(repoRoot, 'out', 'extension.js')];
+  const visited = new Set();
+  while (pending.length) {
+    const file = pending.pop();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const source = fs.readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/require\(["'](\.[^"']+)["']\)/g)) {
+      const dependency = require.resolve(path.resolve(path.dirname(file), match[1]));
+      assert.doesNotMatch(dependency, /openAiAnalytics(?:Controller|Dashboard)?\.js$/i, 'production must not load analytics or its controller');
+      if (dependency.endsWith('.js')) pending.push(dependency);
+    }
+  }
   const { buildUsageDashboardModel } = require(path.join(repoRoot, 'out', 'panel', 'usageDashboardModel.js'));
   const { buildOpenAiAnalyticsDashboard } = require(path.join(repoRoot, 'out', 'panel', 'dashboard', 'openAiAnalyticsDashboard.js'));
 
   // --- Static source guards -------------------------------------------------
 
   const viewSource = fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'promptFuelPanelView.ts'), 'utf8');
-  assert.match(
+  assert.doesNotMatch(
     viewSource,
     /data-provider-tab="openai"[\s\S]*?>OpenAI Analytics<\/button>/,
-    'panel view renders the OpenAI Analytics tab button'
+    'panel view omits the disabled OpenAI Analytics tab button'
   );
 
   const webviewScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');

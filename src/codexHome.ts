@@ -34,6 +34,14 @@ export function resolveCodexHome(env: NodeJS.ProcessEnv = process.env): string {
   return defaultCodexHome();
 }
 
+/** Local-only description for the status tooltip. */
+export function describeCodexHome(env: NodeJS.ProcessEnv = process.env): { home: string; selection: 'environment' | 'default' } {
+  return {
+    home: resolveCodexHome(env),
+    selection: typeof env.CODEX_HOME === 'string' && env.CODEX_HOME.trim().length > 0 ? 'environment' : 'default'
+  };
+}
+
 /** `<resolved home>/sessions` — the tree scanned for local Codex history. */
 export function resolveCodexSessionsPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(resolveCodexHome(env), 'sessions');

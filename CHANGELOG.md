@@ -2,8 +2,11 @@
 
 ## 1.0.28
 
+**Development build:** OpenAI Analytics is temporarily disabled pending privacy corrections. Its existing cache is left untouched; normal provider monitoring remains available.
+
 **Included in this release:**
 
+* The status tooltip shows the locally selected Codex home and whether it came from `CODEX_HOME` or the default, to help verify isolated environments.
 * Added an **OpenAI Analytics** dashboard tab that shows provider-reported usage from three unofficial ChatGPT analytics endpoints, read with the existing Codex `~/.codex/auth.json` bearer token: `usage/plan_limit_history` (historical 5h/weekly allowance periods), `usage/daily-token-usage-breakdown` (relative attribution percentages by surface, model, feature, thread source, and turn trigger), and `analytics/daily-workspace-usage-counts` (the authoritative source for absolute token counts by reported client per day).
 * The tab reports the current 5h/weekly allowance (from PromptFuel's own live Codex quota status, labeled Live, Cached, or Local by source, and Unavailable when none exists), total provider text tokens with uncached/cached/output breakdown, ChatGPT Web/Mobile Work vs Codex consumption by reported client, daily history, historical allowance periods (including provider-reported overage above 100%, shown as history only and never as the current allowance), and relative attribution by surface, model, feature, thread source (direct vs subagent), and turn trigger where the provider reports it. 7, 14, and 30 day ranges are selectable, with explicit freshness, coverage, empty, loading, and unavailable states.
 * Provider-reported analytics are a separate data source: shown only in their own tab and never added to the locally scanned Codex session totals. Overlapping attribution dimensions (surface, model, feature, thread source, turn trigger) are never summed, and daily attribution percentages are never presented as absolute tokens. Basis-point values are converted to percentage points; reported values above 100% render as reported and are never clamped.
