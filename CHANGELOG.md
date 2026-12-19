@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.29
 
 **Included in this release:**
 
