@@ -180,14 +180,18 @@ function main() {
   const fakeElements = {};
   const fakeElementForId = id => {
     if (!fakeElements[id]) {
+      let html = '';
       fakeElements[id] = {
         value: '',
         className: '',
         disabled: false,
         hidden: false,
         textContent: '',
-        innerHTML: '',
-        addEventListener: () => undefined,
+        writes: 0,
+        listeners: {},
+        get innerHTML() { return html; },
+        set innerHTML(next) { html = next; this.writes += 1; },
+        addEventListener(type, listener) { (this.listeners[type] = this.listeners[type] || []).push(listener); },
         getAttribute: () => null,
         classList: { add: () => undefined, remove: () => undefined }
       };
@@ -293,6 +297,58 @@ function main() {
     'models without analytics render no OpenAI sections on any tab'
   );
   assert.equal(api.dashboardTabLabel(withoutAnalytics, 'openai'), 'OpenAI Analytics', 'tab label fallback stays readable');
+
+  // --- Day selection survives background updates ----------------------------
+
+  const day = (dateKey, percent) => ({
+    dateKey,
+    label: `label ${dateKey}`,
+    breakdowns: [{ label: 'Surface', entries: [{ id: 'cli', label: 'Codex CLI', barPercent: percent, percentLabel: `${percent}% on ${dateKey}` }] }]
+  });
+  const withDays = days => ({
+    ...withAnalytics,
+    openaiAnalytics: {
+      ...withAnalytics.openaiAnalytics,
+      attributionSection: { ...withAnalytics.openaiAnalytics.attributionSection, available: true, days }
+    }
+  });
+  const select = fakeElementForId('openaiAttributionDay');
+  const body = fakeElementForId('openaiAttributionBody');
+  const details = fakeElementForId('usageDetails');
+  const slot = fakeElementForId('openaiSlot-attribution');
+  const initialDays = [day('2027-03-16', 10), day('2027-03-17', 20), day('2027-03-18', 30)];
+
+  api.setProviderTab('openai');
+  select.listeners.change = [];
+  api.renderUsageDashboardSections(withDays(initialDays));
+  assert.equal(select.value, '2027-03-18', 'initial load selects the latest day');
+
+  select.value = '2027-03-16';
+  select.listeners.change.forEach(listener => listener());
+  assert.match(body.innerHTML, /10% on 2027-03-16/, 'choosing a day shows it');
+
+  const writes = () => [details.writes, slot.writes, select.writes];
+  const before = writes();
+  api.renderUsageDashboardSections(withDays(initialDays));
+  api.renderUsageDashboardSections(withDays([day('2027-03-16', 15), ...initialDays.slice(1)]));
+  assert.deepEqual(writes(), before, 'an update never rebuilds the view or the Day control');
+  assert.equal(select.value, '2027-03-16');
+  assert.match(body.innerHTML, /15% on 2027-03-16/, 'the selected day shows its new data');
+
+  api.renderUsageDashboardSections(withDays([...initialDays, day('2027-03-19', 40)]));
+  assert.equal(select.value, '2027-03-16', 'a newer day does not steal the selection');
+  assert.match(select.innerHTML, /2027-03-19/, 'the new day is offered');
+  assert.equal(slot.writes, before[1], 'the control is updated in place');
+  assert.equal(select.listeners.change.length, 1, 'listeners are not stacked');
+
+  api.setProviderTab('overview');
+  api.renderUsageDashboardSections(withoutAnalytics);
+  api.setProviderTab('openai');
+  api.renderUsageDashboardSections(withDays(initialDays));
+  assert.equal(select.value, '2027-03-16', 'the selection survives leaving the tab');
+
+  api.renderUsageDashboardSections(withDays(initialDays.slice(1)));
+  assert.equal(select.value, '2027-03-18', 'a day that disappears falls back to the latest');
 
   console.log('smoke-openai-analytics: OK');
 }

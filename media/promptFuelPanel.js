@@ -104,6 +104,7 @@
   }
 
   function renderUsageDetails(details, providers) {
+    openAiRendered = null;
     var el = byId('usageDetails');
     if (!el) {
       return;
@@ -2398,6 +2399,10 @@
   // OpenAI Analytics tab (provider-reported analytics; separate data source)
   // ---------------------------------------------------------------------------
 
+  var openAiRendered = null;
+  var openAiAttributionDayKey = '';
+  var openAiAttributionDays = [];
+
   function renderOpenAiAnalyticsTab(model) {
     var analytics = model && model.openaiAnalytics;
     var unavailableReason = (analytics && analytics.unavailableReason) || 'OpenAI analytics are unavailable.';
@@ -2416,31 +2421,73 @@
     if (progressNote) { progressNote.hidden = true; }
     hideHistoryTooltip();
 
+    var available = Boolean(analytics && analytics.available);
+    var unavailableHtml = '<div class="usage-empty">' + esc(unavailableReason) + '</div>';
     var cards = byId('usageDashboardCards');
-    if (cards) {
-      cards.className = 'openai-analytics-cards';
-      if (!analytics || !analytics.available) {
-        cards.innerHTML = '<div class="usage-empty">' + esc(unavailableReason) + '</div>';
-      } else {
-        cards.innerHTML = renderOpenAiToolbar(analytics) + renderMetricGrid(analytics.cards, 'No analytics cards available.');
-      }
-    }
-
     var details = byId('usageDetails');
-    if (!details) { return; }
-    if (!analytics || !analytics.available) {
-      details.innerHTML = '<div class="usage-empty">' + esc(unavailableReason) + '</div>';
+    if (!available) {
+      openAiRendered = null;
+      if (cards) {
+        cards.className = 'openai-analytics-cards';
+        cards.innerHTML = unavailableHtml;
+      }
+      if (details) { details.innerHTML = unavailableHtml; }
       return;
     }
 
-    details.innerHTML =
-      renderOpenAiClientsSection(analytics) +
-      renderOpenAiDailyByClientSection(analytics) +
-      renderOpenAiDailySection(analytics) +
-      renderOpenAiAllowanceSection(analytics) +
-      renderOpenAiAttributionSection(analytics) +
-      renderOpenAiCoverageSection(analytics);
-    bindOpenAiAnalyticsControls(analytics);
+    // Data updates arrive in the background, so only what changed is rewritten: rebuilding the whole
+    // view would close an open dropdown and lose what the user picked.
+    var previous = openAiRendered;
+    var attribution = openAiAttributionParts(analytics.attributionSection);
+    var next = {
+      cards: renderOpenAiToolbar(analytics) + renderMetricGrid(analytics.cards, 'No analytics cards available.'),
+      slots: {
+        clients: renderOpenAiClientsSection(analytics),
+        dailyByClient: renderOpenAiDailyByClientSection(analytics),
+        daily: renderOpenAiDailySection(analytics),
+        allowance: renderOpenAiAllowanceSection(analytics),
+        attribution: renderOpenAiAttributionSection(analytics, attribution),
+        coverage: renderOpenAiCoverageSection(analytics)
+      },
+      attribution: attribution
+    };
+    openAiAttributionDays = analytics.attributionSection.days || [];
+
+    if (cards) {
+      cards.className = 'openai-analytics-cards';
+      if (!previous || previous.cards !== next.cards) {
+        cards.innerHTML = next.cards;
+        bindOpenAiRangeButtons(analytics);
+      }
+    }
+    if (!details) { return; }
+    openAiRendered = next;
+
+    if (!previous) {
+      details.innerHTML = Object.keys(next.slots).map(function(key) {
+        return '<div class="openai-analytics-slot" id="openaiSlot-' + key + '">' + next.slots[key] + '</div>';
+      }).join('');
+      bindOpenAiDaySelect();
+      return;
+    }
+
+    Object.keys(next.slots).forEach(function(key) {
+      if (previous.slots[key] === next.slots[key]) { return; }
+      if (key === 'attribution' && patchOpenAiAttribution(previous.attribution, next.attribution)) { return; }
+      replaceOpenAiSlot(byId('openaiSlot-' + key), next.slots[key]);
+      if (key === 'attribution') { bindOpenAiDaySelect(); }
+    });
+  }
+
+  function replaceOpenAiSlot(slot, html) {
+    if (!slot) { return; }
+    var disclosure = slot.querySelector && slot.querySelector('details');
+    var wasOpen = Boolean(disclosure && disclosure.open);
+    slot.innerHTML = html;
+    if (wasOpen) {
+      disclosure = slot.querySelector('details');
+      if (disclosure) { disclosure.open = true; }
+    }
   }
 
   function renderOpenAiSection(title, copy, bodyHtml) {
@@ -2615,35 +2662,73 @@
     }).join('');
   }
 
-  function renderOpenAiAttributionSection(analytics) {
+  // The pieces of the attribution section that change with data. The selected day is kept across
+  // updates; the latest day is chosen only on first display or once the selected one is gone.
+  function openAiAttributionParts(section) {
+    var days = (section && section.available && section.days) || [];
+    if (!days.length) {
+      return { days: 0, options: '', body: '', range: '' };
+    }
+    var selected = openAiAttributionDay(days, openAiAttributionDayKey) || days[days.length - 1];
+    openAiAttributionDayKey = selected.dateKey;
+    var options = '';
+    for (var i = days.length - 1; i >= 0; i -= 1) {
+      options += '<option value="' + escAttr(days[i].dateKey) + '">' + esc(days[i].label) + '</option>';
+    }
+    return {
+      days: days.length,
+      options: options,
+      body: renderOpenAiAttributionBreakdowns(selected.breakdowns),
+      range: ''
+    };
+  }
+
+  function openAiAttributionDay(days, dateKey) {
+    return days.filter(function(day) { return day.dateKey === dateKey; })[0];
+  }
+
+  function renderOpenAiAttributionSection(analytics, parts) {
     var section = analytics.attributionSection;
     if (!section.available) {
       return renderOpenAiSection('Attribution', 'Relative usage attribution as reported by the provider.',
         '<div class="usage-empty">' + esc(section.reason || 'No attribution breakdowns were reported for this range.') + '</div>');
     }
 
+    parts.range = section.rangeBreakdowns.length
+      ? '<div class="openai-attribution-range"><div class="openai-attribution-dimension-title">Range</div>' +
+        renderOpenAiAttributionBreakdowns(section.rangeBreakdowns) + '</div>'
+      : '';
+
     var body = '';
-    if (section.days.length > 1) {
-      var optionsHtml = '';
-      for (var i = section.days.length - 1; i >= 0; i -= 1) {
-        optionsHtml += '<option value="' + i + '"' + (i === section.days.length - 1 ? ' selected' : '') + '>' + esc(section.days[i].label) + '</option>';
-      }
+    if (parts.days > 1) {
       body += '<div class="openai-attribution-day-controls">' +
         '<label for="openaiAttributionDay">Day</label>' +
-        '<select id="openaiAttributionDay">' + optionsHtml + '</select>' +
+        '<select id="openaiAttributionDay">' + parts.options + '</select>' +
       '</div>';
     }
-
-    var activeDay = section.days.length ? section.days[section.days.length - 1] : undefined;
-    if (activeDay) {
-      body += '<div id="openaiAttributionBody">' + renderOpenAiAttributionBreakdowns(activeDay.breakdowns) + '</div>';
+    if (parts.days) {
+      body += '<div id="openaiAttributionBody">' + parts.body + '</div>';
     }
-    if (section.rangeBreakdowns.length) {
-      body += '<div class="openai-attribution-range"><div class="openai-attribution-dimension-title">Range</div>' +
-        renderOpenAiAttributionBreakdowns(section.rangeBreakdowns) + '</div>';
-    }
+    body += '<div id="openaiAttributionRange">' + parts.range + '</div>';
     body += '<p class="openai-section-note">' + esc(section.note) + ' Daily percentages cannot be combined into range shares without a verified common denominator.</p>';
     return renderOpenAiSection('Attribution', 'Relative attribution by surface, model, feature, thread source, and turn trigger.', body);
+  }
+
+  // Updates the attribution section around its existing Day control. Returns false when the control
+  // itself has to appear or disappear, which needs the whole section.
+  function patchOpenAiAttribution(previous, next) {
+    if (previous.days < 2 || next.days < 2) { return false; }
+    var select = byId('openaiAttributionDay');
+    var body = byId('openaiAttributionBody');
+    var range = byId('openaiAttributionRange');
+    if (!select || !body || !range) { return false; }
+    if (previous.options !== next.options) {
+      select.innerHTML = next.options;
+      select.value = openAiAttributionDayKey;
+    }
+    if (previous.body !== next.body) { body.innerHTML = next.body; }
+    if (previous.range !== next.range) { range.innerHTML = next.range; }
+    return true;
   }
 
   function renderOpenAiCoverageSection(analytics) {
@@ -2662,7 +2747,7 @@
     return renderOpenAiSection('Coverage', 'Per-endpoint result for the last analytics fetch.', body);
   }
 
-  function bindOpenAiAnalyticsControls(analytics) {
+  function bindOpenAiRangeButtons(analytics) {
     var rangeButtons = document.querySelectorAll('.openai-range-btn');
     Array.prototype.forEach.call(rangeButtons, function(button) {
       button.addEventListener('click', function() {
@@ -2673,18 +2758,21 @@
         vscode.postMessage({ command: 'refreshOpenAiAnalytics', days: days });
       });
     });
+  }
 
+  // The control outlives data updates, so its handler reads the current days rather than closing over them.
+  function bindOpenAiDaySelect() {
     var daySelect = byId('openaiAttributionDay');
-    if (daySelect) {
-      daySelect.addEventListener('change', function() {
-        var index = Number(daySelect.value);
-        var day = analytics.attributionSection.days[index];
-        var target = byId('openaiAttributionBody');
-        if (day && target) {
-          target.innerHTML = renderOpenAiAttributionBreakdowns(day.breakdowns);
-        }
-      });
-    }
+    if (!daySelect) { return; }
+    daySelect.value = openAiAttributionDayKey;
+    daySelect.addEventListener('change', function() {
+      var day = openAiAttributionDay(openAiAttributionDays, daySelect.value);
+      var target = byId('openaiAttributionBody');
+      if (day && target) {
+        openAiAttributionDayKey = day.dateKey;
+        target.innerHTML = renderOpenAiAttributionBreakdowns(day.breakdowns);
+      }
+    });
   }
 
   // Init

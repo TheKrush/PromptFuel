@@ -1588,3 +1588,4 @@ code{font-family:var(--vscode-editor-font-family,monospace);font-size:.9em}
   border-color:var(--vscode-charts-red,#f85149)
 }
 .openai-endpoint-message{font-size:11px;color:var(--vscode-descriptionForeground)}
+.openai-analytics-slot{display:contents}
