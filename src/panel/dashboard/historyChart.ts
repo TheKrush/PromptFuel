@@ -265,7 +265,7 @@ export function buildClaudeHistoryChart(
       assistantMessages: day.assistantMessages,
       models: mapModelUsageToHistory(day.modelUsage, shortenClaudeModel, 'claude', providerLabel),
       source: 'local' as const,
-      sourceLabel: 'Local'
+      sourceLabel: providerLabel
     }))
     : [];
 
@@ -340,7 +340,7 @@ export function buildCodexHistoryChart(
       assistantMessages: day.correlatedTurns,
       models: mapModelUsageToHistory(day.modelUsage, shortenCodexModel, 'codex', providerLabel),
       source: 'local' as const,
-      sourceLabel: 'Local'
+      sourceLabel: providerLabel
     }))
     : [];
 

@@ -25,6 +25,7 @@ import { buildClaudeHistoryChart, buildCodexHistoryChart, buildCombinedHistoryCh
 import { buildClaudeModelDistribution, buildCodexModelDistribution } from './dashboard/modelDistribution';
 import { annotateSourceConfidence } from './dashboard/sourceConfidence';
 import type { OpenAiAnalyticsDashboardModel } from './dashboard/openAiAnalyticsDashboard';
+import { quotaWindowIsFresh } from '../quota/windowFreshness';
 import { formatHistoryProgressNote, type ProviderHistoryProgress } from '../providers/progressiveHistory';
 
 export interface UsageDashboardTab {
@@ -551,12 +552,11 @@ function dashboardWindowFreshness(
     if (isStale(lastLiveEpochMs)) {
       return 'stale';
     }
-    if (window?.sourceKind === 'authenticated'
-        && authenticatedWindow.observation === 'valid'
-        && state?.authenticatedStatus === 'success') {
+    if (state && (quotaWindowIsFresh(state, 'fiveHour', window) && state.fiveHour === window
+        || quotaWindowIsFresh(state, 'sevenDay', window) && state.sevenDay === window)) {
       return 'live';
     }
-    return authenticatedWindow.availability === 'live' ? 'live' : 'cached';
+    return 'cached';
   }
   return authenticatedWindow.observation === 'valid' ? 'stale' : authenticatedWindow.availability;
 }
@@ -643,30 +643,32 @@ function buildDetails(
 
   const modelDistribution = claudeEnabled ? buildClaudeModelDistribution(claudeUsageHistory, remoteClaudeModels, claudeLabel) : undefined;
   const codexModelDistribution = codexEnabled ? buildCodexModelDistribution(codexCorrelatedHistory, remoteCodexModels, codexLabel) : undefined;
+  const localClaudeModels = claudeEnabled && claudeUsageHistory?.available ? buildClaudeModelDistribution(claudeUsageHistory, undefined, claudeLabel) : undefined;
+  const localCodexModels = codexEnabled && codexCorrelatedHistory?.available ? buildCodexModelDistribution(codexCorrelatedHistory, undefined, codexLabel) : undefined;
 
   const claudeHistorySectionLabel = claudeEnabled && (historyChart?.available || claudeHistRemote)
-    ? buildSectionLabel(['Claude'], claudeHistRemote ?? [], 'claude', aliasMap)
+    ? buildSectionLabel(claudeUsageHistory?.available ? [claudeLabel] : [], claudeHistRemote ?? [], 'claude', aliasMap, normalizedSources)
     : undefined;
   const codexHistorySectionLabel = codexEnabled && (codexHistoryChart?.available || codexHistRemote)
-    ? buildSectionLabel(['Codex'], codexHistRemote ?? [], 'codex', aliasMap)
+    ? buildSectionLabel(codexCorrelatedHistory?.available ? [codexLabel] : [], codexHistRemote ?? [], 'codex', aliasMap, normalizedSources)
     : undefined;
   const claudeModelDistributionSectionLabel = claudeEnabled && (modelDistribution?.available || claudeModelRemote)
-    ? buildSectionLabel(['Claude'], claudeModelRemote ?? [], 'claude', aliasMap)
+    ? buildSectionLabel(localClaudeModels?.available ? [claudeLabel] : [], claudeModelRemote ?? [], 'claude', aliasMap, normalizedSources)
     : undefined;
   const codexModelDistributionSectionLabel = codexEnabled && (codexModelDistribution?.available || codexModelRemote)
-    ? buildSectionLabel(['Codex'], codexModelRemote ?? [], 'codex', aliasMap)
+    ? buildSectionLabel(localCodexModels?.available ? [codexLabel] : [], codexModelRemote ?? [], 'codex', aliasMap, normalizedSources)
     : undefined;
   const claudeSourceHistoryPanels = claudeEnabled
-    ? buildSourceHistoryPanels(claudeLabel, 'claude', claudeUsageHistory?.available ? buildClaudeHistoryChart(claudeUsageHistory, undefined, undefined, undefined, claudeLabel) : undefined, remoteClaudeHistPoints?.length ? buildClaudeHistoryChart(undefined, remoteClaudeHistPoints, aliasMap, claudeHistRemote, claudeLabel) : undefined, claudeHistRemote, aliasMap)
+    ? buildSourceHistoryPanels(claudeLabel, 'claude', claudeUsageHistory?.available ? buildClaudeHistoryChart(claudeUsageHistory, undefined, undefined, undefined, claudeLabel) : undefined, remoteClaudeHistPoints?.length ? buildClaudeHistoryChart(undefined, remoteClaudeHistPoints, aliasMap, claudeHistRemote, claudeLabel) : undefined, claudeHistRemote, aliasMap, normalizedSources)
     : undefined;
   const codexSourceHistoryPanels = codexEnabled
-    ? buildSourceHistoryPanels(codexLabel, 'codex', codexCorrelatedHistory?.available ? buildCodexHistoryChart(codexCorrelatedHistory, undefined, undefined, undefined, codexLabel) : undefined, remoteCodexHistPoints?.length ? buildCodexHistoryChart(undefined, remoteCodexHistPoints, aliasMap, codexHistRemote, codexLabel) : undefined, codexHistRemote, aliasMap)
+    ? buildSourceHistoryPanels(codexLabel, 'codex', codexCorrelatedHistory?.available ? buildCodexHistoryChart(codexCorrelatedHistory, undefined, undefined, undefined, codexLabel) : undefined, remoteCodexHistPoints?.length ? buildCodexHistoryChart(undefined, remoteCodexHistPoints, aliasMap, codexHistRemote, codexLabel) : undefined, codexHistRemote, aliasMap, normalizedSources)
     : undefined;
   const claudeSourceModelDistributionPanels = claudeEnabled
-    ? buildSourceModelDistributionPanels(claudeLabel, 'claude', claudeUsageHistory?.available ? buildClaudeModelDistribution(claudeUsageHistory, undefined, claudeLabel) : undefined, claudeSourceHistoryPanels?.find(panel => panel.label === claudeLabel)?.chart, remoteClaudeModels?.length ? buildClaudeModelDistribution(undefined, remoteClaudeModels, claudeLabel) : undefined, claudeSourceHistoryPanels?.find(panel => panel.label !== claudeLabel)?.chart, claudeModelRemote, aliasMap)
+    ? buildSourceModelDistributionPanels(claudeLabel, 'claude', localClaudeModels, claudeSourceHistoryPanels?.[0]?.chart, remoteClaudeModels?.length ? buildClaudeModelDistribution(undefined, remoteClaudeModels, claudeLabel) : undefined, claudeSourceHistoryPanels?.[1]?.chart, claudeModelRemote, aliasMap, normalizedSources)
     : undefined;
   const codexSourceModelDistributionPanels = codexEnabled
-    ? buildSourceModelDistributionPanels(codexLabel, 'codex', codexCorrelatedHistory?.available ? buildCodexModelDistribution(codexCorrelatedHistory, undefined, codexLabel) : undefined, codexSourceHistoryPanels?.find(panel => panel.label === codexLabel)?.chart, remoteCodexModels?.length ? buildCodexModelDistribution(undefined, remoteCodexModels, codexLabel) : undefined, codexSourceHistoryPanels?.find(panel => panel.label !== codexLabel)?.chart, codexModelRemote, aliasMap)
+    ? buildSourceModelDistributionPanels(codexLabel, 'codex', localCodexModels, codexSourceHistoryPanels?.[0]?.chart, remoteCodexModels?.length ? buildCodexModelDistribution(undefined, remoteCodexModels, codexLabel) : undefined, codexSourceHistoryPanels?.[1]?.chart, codexModelRemote, aliasMap, normalizedSources)
     : undefined;
 
   function buildCombinedSectionLabel(
@@ -683,26 +685,30 @@ function buildDetails(
     if (claudeRemoteLabels) {
       for (const ml of claudeRemoteLabels) {
         const alias = aliasMap?.[ml] ?? ml;
-        const label = `Claude ${alias}`;
+        const label = normalizedSources?.[`${ml}/claude`]?.label || `Claude ${alias}`;
         if (!seen.has(label)) { seen.add(label); parts.push(label); }
       }
     }
     if (codexRemoteLabels) {
       for (const ml of codexRemoteLabels) {
         const alias = aliasMap?.[ml] ?? ml;
-        const label = `Codex ${alias}`;
+        const label = normalizedSources?.[`${ml}/codex`]?.label || `Codex ${alias}`;
         if (!seen.has(label)) { seen.add(label); parts.push(label); }
       }
     }
     return parts.join(' + ');
   }
 
-  const combinedBase = [claudeEnabled ? 'Claude' : '', codexEnabled ? 'Codex' : ''].filter(Boolean);
-  const combinedHistorySectionLabel = combinedBase.length >= 2
+  const combinedBase = [claudeEnabled && claudeUsageHistory?.available ? claudeLabel : '', codexEnabled && codexCorrelatedHistory?.available ? codexLabel : ''].filter(Boolean);
+  const combinedModelBase = [
+    localClaudeModels?.available ? claudeLabel : '',
+    localCodexModels?.available ? codexLabel : ''
+  ].filter(Boolean);
+  const combinedHistorySectionLabel = claudeEnabled && codexEnabled
     ? buildCombinedSectionLabel(combinedBase, claudeHistRemote, codexHistRemote, aliasMap)
     : undefined;
-  const combinedModelDistributionSectionLabel = combinedBase.length >= 2
-    ? buildCombinedSectionLabel(combinedBase, claudeModelRemote, codexModelRemote, aliasMap)
+  const combinedModelDistributionSectionLabel = claudeEnabled && codexEnabled
+    ? buildCombinedSectionLabel(combinedModelBase, claudeModelRemote, codexModelRemote, aliasMap)
     : undefined;
 
   return {
@@ -734,7 +740,8 @@ function buildSourceHistoryPanels(
   localChart: UsageDashboardHistoryChart | undefined,
   remoteChart: UsageDashboardHistoryChart | undefined,
   remoteMachineLabels: string[] | undefined,
-  aliasMap?: Record<string, string>
+  aliasMap?: Record<string, string>,
+  normalizedSources?: Record<string, SourceConfigEntry>
 ): { label: string; chart: UsageDashboardHistoryChart }[] | undefined {
   const panels: { label: string; chart: UsageDashboardHistoryChart }[] = [];
   if (localChart?.available) {
@@ -742,7 +749,7 @@ function buildSourceHistoryPanels(
   }
   if (remoteChart?.available) {
     panels.push({
-      label: buildRemoteOnlySectionLabel(localLabel, provider, remoteMachineLabels, aliasMap),
+      label: buildRemoteOnlySectionLabel(localLabel, provider, remoteMachineLabels, aliasMap, normalizedSources),
       chart: remoteChart
     });
   }
@@ -757,7 +764,8 @@ function buildSourceModelDistributionPanels(
   remoteDistribution: UsageDashboardModelDistributionChart | undefined,
   remoteHistoryChart: UsageDashboardHistoryChart | undefined,
   remoteMachineLabels: string[] | undefined,
-  aliasMap?: Record<string, string>
+  aliasMap?: Record<string, string>,
+  normalizedSources?: Record<string, SourceConfigEntry>
 ): { label: string; distribution: UsageDashboardModelDistributionChart; historyChart?: UsageDashboardHistoryChart }[] | undefined {
   const panels: { label: string; distribution: UsageDashboardModelDistributionChart; historyChart?: UsageDashboardHistoryChart }[] = [];
   if (localDistribution?.available) {
@@ -765,7 +773,7 @@ function buildSourceModelDistributionPanels(
   }
   if (remoteDistribution?.available) {
     panels.push({
-      label: buildRemoteOnlySectionLabel(localLabel, provider, remoteMachineLabels, aliasMap),
+      label: buildRemoteOnlySectionLabel(localLabel, provider, remoteMachineLabels, aliasMap, normalizedSources),
       distribution: remoteDistribution,
       ...(remoteHistoryChart ? { historyChart: remoteHistoryChart } : {})
     });
@@ -777,9 +785,10 @@ function buildRemoteOnlySectionLabel(
   localLabel: string,
   provider: 'claude' | 'codex',
   remoteMachineLabels: string[] | undefined,
-  aliasMap?: Record<string, string>
+  aliasMap?: Record<string, string>,
+  normalizedSources?: Record<string, SourceConfigEntry>
 ): string {
-  const label = buildSectionLabel([], remoteMachineLabels ?? [], provider, aliasMap);
+  const label = buildSectionLabel([], remoteMachineLabels ?? [], provider, aliasMap, normalizedSources);
   return label || `${localLabel} snapshot`;
 }
 
@@ -787,7 +796,8 @@ function buildSectionLabel(
   baseLabels: string[],
   remoteMachineLabels: string[],
   provider: 'claude' | 'codex',
-  aliasMap?: Record<string, string>
+  aliasMap?: Record<string, string>,
+  normalizedSources?: Record<string, SourceConfigEntry>
 ): string {
   if (remoteMachineLabels.length === 0) {
     return baseLabels.join(' + ');
@@ -797,7 +807,7 @@ function buildSectionLabel(
   const parts = [...baseLabels];
   for (const ml of remoteMachineLabels) {
     const alias = aliasMap?.[ml] ?? ml;
-    const label = `${providerLabel} ${alias}`;
+    const label = normalizedSources?.[`${ml}/${provider}`]?.label || `${providerLabel} ${alias}`;
     if (!seen.has(label)) {
       seen.add(label);
       parts.push(label);

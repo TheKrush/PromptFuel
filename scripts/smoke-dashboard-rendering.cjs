@@ -538,6 +538,8 @@ function main() {
       source: 'local Codex session snapshot',
       stale: false,
       lastUpdatedEpochMs: Date.now(),
+      authenticatedStatus: 'success',
+      nextAuthenticatedRefreshEpochMs: Date.now() + 300_000,
       fiveHour: {
         usedPercentage: 30,
         resetsAtEpochSeconds: Math.floor(Date.now() / 1000) + 3600,
@@ -617,6 +619,7 @@ function main() {
       source: 'live authenticated refresh',
       stale: true,
       authenticatedStatus: 'success',
+      nextAuthenticatedRefreshEpochMs: Date.now() + 300_000,
       sevenDay: { usedPercentage: 66, sourceKind: 'authenticated' },
       authenticatedWindows: {
         sevenDay: { observation: 'valid', availability: 'cached', lastLiveEpochMs: Date.now() },
@@ -1044,7 +1047,7 @@ function main() {
     claudeLocalOneDayDetails.historyChart,
     '1D'
   );
-  assertDetailLineLabels(metricCardByKey(claudeLocalOneDayCards, 'historyTokens'), ['Local'], 'Claude 1D local-only token card has source detailLines');
+  assertDetailLineLabels(metricCardByKey(claudeLocalOneDayCards, 'historyTokens'), ['Claude'], 'Claude 1D local-only token card has source detailLines');
   const claudeLocalOneDayApi = firstApiEstimateStrip(claudeLocalOneDayHtml, '1D API-equivalent');
   assert.match(claudeLocalOneDayApi, /usage-api-estimate-strip/, 'Claude 1D local-only API footer renders structurally');
   assertDetailLineLabels(metricCardByKey(claudeLocalOneDayCards, 'historyApiEquivalent'), ['Claude'], 'Claude 1D local-only API card keeps its prepared provider contribution detailLine');
@@ -1059,7 +1062,7 @@ function main() {
     claudeLocalOneMonthDetails.historyChart,
     '1M'
   );
-  assertDetailLineLabels(metricCardByKey(claudeLocalOneMonthCards, 'historyTokens'), ['Local'], 'Claude 1M local-only token card has source detailLines');
+  assertDetailLineLabels(metricCardByKey(claudeLocalOneMonthCards, 'historyTokens'), ['Claude'], 'Claude 1M local-only token card has source detailLines');
   const claudeLocalOneMonthApi = firstApiEstimateStrip(claudeLocalOneMonthHtml, '1M API-equivalent');
   assert.match(claudeLocalOneMonthApi, /usage-api-estimate-strip/, 'Claude 1M local-only API footer renders structurally');
   assertDetailLineLabels(metricCardByKey(claudeLocalOneMonthCards, 'historyApiEquivalent'), ['Claude'], 'Claude 1M local-only API card keeps its prepared provider contribution detailLine');
@@ -1145,7 +1148,7 @@ function main() {
     codexRemoteOneDayDetails.codexHistoryChart,
     '1D'
   );
-  assertDetailLineLabels(metricCardByKey(codexRemoteOneDayCards, 'codexHistoryTokens'), ['Local', 'WATCHER'], 'Codex 1D token card uses source labels with configured alias');
+  assertDetailLineLabels(metricCardByKey(codexRemoteOneDayCards, 'codexHistoryTokens'), ['Codex', 'WATCHER'], 'Codex 1D token card uses source labels with configured alias');
   const codexRemoteOneDayApi = firstApiEstimateStrip(codexRemoteOneDayHtml, '1D API-equivalent');
   assert.match(codexRemoteOneDayApi, /usage-api-estimate-strip/, 'Codex 1D local+remote API footer renders structurally');
   assertDetailLineLabels(metricCardByKey(codexRemoteOneDayCards, 'codexHistoryApiEquivalent'), ['Codex'], 'Codex 1D API card uses the prepared provider contribution detailLine');
@@ -1163,7 +1166,7 @@ function main() {
     codexRemoteOneMonthDetails.codexHistoryChart,
     '1M'
   );
-  assertDetailLineLabels(metricCardByKey(codexRemoteOneMonthCards, 'codexHistoryTokens'), ['Local', 'WATCHER'], 'Codex 1M token card uses source labels with configured alias');
+  assertDetailLineLabels(metricCardByKey(codexRemoteOneMonthCards, 'codexHistoryTokens'), ['Codex', 'WATCHER'], 'Codex 1M token card uses source labels with configured alias');
   const codexRemoteOneMonthApi = firstApiEstimateStrip(codexRemoteOneMonthHtml, '1M API-equivalent');
   assert.match(codexRemoteOneMonthApi, /usage-api-estimate-strip/, 'Codex 1M local+remote API footer renders structurally');
   assertDetailLineLabels(metricCardByKey(codexRemoteOneMonthCards, 'codexHistoryApiEquivalent'), ['Codex'], 'Codex 1M API card uses the prepared provider contribution detailLine');
@@ -1175,7 +1178,7 @@ function main() {
       if (card && card.key && card.key.indexOf('ApiEquivalent') < 0) {
         assert.ok(Array.isArray(card.detailLines), 'Claude ' + rk + ' ' + card.key + ' has source detailLines');
         assert.ok(card.detailLines.length >= 1, 'Claude ' + rk + ' ' + card.key + ' has at least one source detailLine');
-        assert.equal(String(card.detailLines[0]).split(':')[0], 'Local', 'Claude ' + rk + ' ' + card.key + ' first detailLine is Local source');
+        assert.equal(String(card.detailLines[0]).split(':')[0], 'Claude', 'Claude ' + rk + ' ' + card.key + ' first detailLine is the configured local source');
       }
     });
     var codexCards = sandbox.__combinedDashboardTest.selectCodexHistoryMetricCardsRange(
@@ -1184,7 +1187,7 @@ function main() {
       if (card && card.key && card.key.indexOf('ApiEquivalent') < 0) {
         assert.ok(Array.isArray(card.detailLines), 'Codex ' + rk + ' ' + card.key + ' has source detailLines');
         assert.ok(card.detailLines.length >= 1, 'Codex ' + rk + ' ' + card.key + ' has at least one source detailLine');
-        assert.equal(String(card.detailLines[0]).split(':')[0], 'Local', 'Codex ' + rk + ' ' + card.key + ' first detailLine is Local source');
+        assert.equal(String(card.detailLines[0]).split(':')[0], 'Codex', 'Codex ' + rk + ' ' + card.key + ' first detailLine is the configured local source');
       }
     });
   });

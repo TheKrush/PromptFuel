@@ -149,10 +149,7 @@ describe('buildOpenAiAnalyticsDashboard', () => {
     assert.match(usage.detail ?? '', /separately from local Codex session totals/);
     assert.match(usage.detail ?? '', /workspace usage endpoint/);
 
-    const cost = byKey.get('openAiCostEstimate');
-    assert.ok(cost);
-    assert.equal(cost.available, false, 'no API-equivalent estimate without model-attributed token categories');
-    assert.match(cost.detail ?? '', /not attributed to models/);
+    assert.deepEqual([...byKey.keys()], ['openAiAllowance5h', 'openAiAllowanceWeekly', 'openAiTotalUsage']);
   });
 
   it('sources absolute metrics from the workspace endpoint and keeps endpoint-2 rows separate', () => {
@@ -186,6 +183,22 @@ describe('buildOpenAiAnalyticsDashboard', () => {
     assert.equal(model.dailySection.maxValue, 900);
     assert.equal(model.dailySection.totalLabel, '900');
     assert.equal(model.dailySection.activeDays, 1);
+  });
+
+  it('only charts complete, consistent absolute client and composition data', () => {
+    const snapshot = makeSnapshot({ workspaceDaily: [{ dateKey: '2026-12-17', totalTokens: 100, clients: [
+      { client: 'cli', label: 'Codex CLI', totalTokens: 60, uncachedInputTokens: 30, cachedInputTokens: 20, outputTokens: 10 },
+      { client: 'work_web', label: 'ChatGPT Work Web', totalTokens: 40, uncachedInputTokens: 20, cachedInputTokens: 10, outputTokens: 10 }
+    ] }] });
+    const model = buildOpenAiAnalyticsDashboard(snapshot, { codexEnabled: true, accountLabel: 'Configured' });
+    assert.equal(model.accountLabel, 'Configured');
+    assert.deepEqual(model.dailySection.points[0].clients.map(client => client.value), [60, 40]);
+    assert.deepEqual(model.composition.map(item => item.value), [50, 30, 20]);
+    snapshot.workspaceDaily![0].clients[0].cachedInputTokens = undefined;
+    snapshot.workspaceDaily![0].totalTokens = 101;
+    const partial = buildOpenAiAnalyticsDashboard(snapshot, { codexEnabled: true });
+    assert.deepEqual(partial.composition, []);
+    assert.deepEqual(partial.dailySection.points[0].clients, []);
   });
 
   it('keeps allowance windows distinct and labels credits as credits', () => {
@@ -274,7 +287,7 @@ describe('buildOpenAiAnalyticsDashboard', () => {
       }
     });
     const byKey = new Map(model.cards.map(card => [card.key, card]));
-    assert.match(byKey.get('openAiAllowance5h')?.detail ?? '', /Cached quota \(not live\)/);
+    assert.match(byKey.get('openAiAllowance5h')?.detail ?? '', /Stale quota/);
     assert.match(byKey.get('openAiAllowanceWeekly')?.detail ?? '', /Local estimate/);
   });
 
@@ -298,6 +311,23 @@ describe('buildOpenAiAnalyticsDashboard', () => {
     assert.equal(quota?.sevenDay?.usedPercentage, 40);
     assert.equal(liveQuotaFromProviderStates([providerState('claude')]), undefined);
     assert.equal(liveQuotaFromProviderStates(undefined), undefined);
+  });
+
+  it('distinguishes fresh, cached and stale quota independently of Analytics freshness', () => {
+    const now = Date.now();
+    const state = providerState('codex');
+    state.fiveHour = { usedPercentage: 30, sourceKind: 'cache', sourceUpdatedEpochMs: now - 1000 };
+    state.authenticatedStatus = 'success';
+    state.nextAuthenticatedRefreshEpochMs = now + 60000;
+    state.authenticatedWindows = { fiveHour: { observation: 'valid', availability: 'cached', lastLiveEpochMs: now - 1000 } };
+    const detail = () => buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true, liveQuota: liveQuotaFromProviderStates([state]) }).cards.find(card => card.key === 'openAiAllowance5h')?.detail ?? '';
+    assert.match(detail(), /^Live quota/);
+    state.nextAuthenticatedRefreshEpochMs = now - 1;
+    assert.match(detail(), /^Cached quota/);
+    state.authenticatedWindows.fiveHour!.lastLiveEpochMs = now - 21 * 60000;
+    assert.match(detail(), /^Stale quota/);
+    state.fiveHour.sourceKind = 'authenticated';
+    assert.match(detail(), /^Stale quota/);
   });
 
   it('degrades to an unavailable tab instead of throwing on a malformed snapshot', () => {

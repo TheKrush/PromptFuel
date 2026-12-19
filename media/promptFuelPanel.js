@@ -2510,7 +2510,18 @@
     if (!section.available || !section.rows.length) {
       body = '<div class="usage-empty">' + esc(section.reason || 'No provider-reported usage rows for this range.') + '</div>';
     } else {
-      body = renderOpenAiUsageTable(section, 'Client') +
+      var maxClient = Math.max.apply(null, section.rows.map(function(row) { return row.chartValue || 0; }));
+      var distribution = maxClient > 0 ? section.rows.filter(function(row) { return row.chartValue !== undefined; }).map(function(row) {
+        return '<div class="openai-attribution-entry"><span class="openai-attribution-label">' + esc(row.label) + '</span>' +
+          '<span class="openai-attribution-bar" aria-hidden="true"><span class="openai-attribution-fill" style="width:' + Math.max(0, Math.min(100, row.chartValue / maxClient * 100)) + '%"></span></span>' +
+          '<span class="openai-attribution-value">' + esc(row.total) + '</span></div>';
+      }).join('') : '';
+      var composition = analytics.composition || [];
+      var compositionMax = Math.max.apply(null, composition.map(function(item) { return item.value; }).concat([0]));
+      var compositionHtml = compositionMax > 0 ? '<h4>Token composition</h4>' + composition.map(function(item) {
+        return '<div class="openai-attribution-entry"><span class="openai-attribution-label">' + esc(item.label) + '</span><span class="openai-attribution-bar" aria-hidden="true"><span class="openai-attribution-fill" style="width:' + (item.value / compositionMax * 100) + '%"></span></span><span class="openai-attribution-value">' + esc(item.valueLabel) + '</span></div>';
+      }).join('') : '';
+      body = distribution + compositionHtml + renderOpenAiUsageTable(section, 'Client') +
         '<p class="openai-section-note">Provider-reported absolute ' +
         (section.unit === 'tokens' ? 'token counts' : 'counts') +
         ' by reported client (ChatGPT Web/Mobile Work vs Codex and others), from the workspace usage endpoint. Shown separately from local Codex session totals — never added to them.</p>';
@@ -2538,17 +2549,26 @@
       body = '<div class="usage-empty">' + esc(section.reason || 'No provider-reported daily usage for this range.') + '</div>';
     } else {
       var max = section.maxValue || 0;
+      var clients = [];
+      section.points.forEach(function(point) { (point.clients || []).forEach(function(client) { if (!clients.some(function(c) { return c.client === client.client; })) { clients.push(client); } }); });
+      clients.sort(function(a, b) { return a.client.localeCompare(b.client); });
+      var colors = ['#4c9ed9', '#a779d1', '#48a888', '#d6a94d', '#d77878', '#73b9b6', '#b99774', '#9c9cbd'];
       var bars = section.points.map(function(point) {
         var height = point.isEmpty ? 0 : (max > 0 ? Math.max(2, Math.round((point.value / max) * 100)) : 3);
-        var tip = point.label + ': ' + point.valueLabel;
+        var tip = point.label + ': ' + point.valueLabel + (point.clients.length ? ' — ' + point.clients.map(function(c) { return c.label + ': ' + c.valueLabel; }).join(', ') : '');
+        var fill = point.clients.length && point.value > 0 ? point.clients.map(function(client) {
+          var index = clients.findIndex(function(c) { return c.client === client.client; });
+          return '<span style="display:block;height:' + (client.value / point.value * 100) + '%;background:' + colors[index % colors.length] + '"></span>';
+        }).join('') : '';
         return '<div class="openai-daily-bar' + (point.isEmpty ? ' empty' : '') + '" title="' + escAttr(tip) + '" aria-label="' + escAttr(tip) + '">' +
-          '<div class="openai-daily-fill" style="height:' + height + '%"></div>' +
+          '<div class="openai-daily-fill" style="height:' + height + '%">' + fill + '</div>' +
         '</div>';
       }).join('');
       var firstLabel = section.points[0].label;
       var lastLabel = section.points[section.points.length - 1].label;
       body = '<div class="openai-daily-chart" role="img" aria-label="Provider-reported daily usage chart">' + bars + '</div>' +
         '<div class="openai-daily-axis"><span>' + esc(firstLabel) + '</span><span>' + esc(lastLabel) + '</span></div>' +
+        (clients.length ? '<p class="openai-section-note">' + clients.map(function(client, index) { return '<span style="color:' + colors[index % colors.length] + '">■</span> ' + esc(client.label); }).join(' &nbsp; ') + '. Unattributed daily totals use the default bar color.</p>' : '') +
         '<p class="openai-section-note">Range total ' + esc(section.totalLabel) + ' across ' + section.activeDays + ' active day' + (section.activeDays === 1 ? '' : 's') + '.</p>';
     }
     return renderOpenAiSection('Daily usage', 'Provider-reported daily totals for the selected range.', body);
@@ -2570,10 +2590,10 @@
           '<td>' + credits + '</td>' +
         '</tr>';
       }).join('');
-      body = '<div class="openai-table-wrap"><table class="openai-table">' +
+      body = '<details><summary>Show ' + section.windows.length + ' historical periods</summary><div class="openai-table-wrap"><table class="openai-table">' +
         '<thead><tr><th scope="col">Window</th><th scope="col">Used</th><th scope="col">Period ends</th><th scope="col">Period starts</th><th scope="col">Credits</th></tr></thead>' +
         '<tbody>' + rows + '</tbody>' +
-      '</table></div>' +
+      '</table></div></details>' +
       '<p class="openai-section-note">Historical 5h and weekly allowance as reported by the provider. Percentages can exceed 100% when the provider reports overage. Credits are provider-reported credits, not currency.</p>';
     }
     return renderOpenAiSection('Allowance history', 'Historical 5h/weekly allowance periods as reported by the provider. These are not the current allowance; see the allowance cards above.', body);
@@ -2622,7 +2642,7 @@
       body += '<div class="openai-attribution-range"><div class="openai-attribution-dimension-title">Range</div>' +
         renderOpenAiAttributionBreakdowns(section.rangeBreakdowns) + '</div>';
     }
-    body += '<p class="openai-section-note">' + esc(section.note) + '</p>';
+    body += '<p class="openai-section-note">' + esc(section.note) + ' Daily percentages cannot be combined into range shares without a verified common denominator.</p>';
     return renderOpenAiSection('Attribution', 'Relative attribution by surface, model, feature, thread source, and turn trigger.', body);
   }
 

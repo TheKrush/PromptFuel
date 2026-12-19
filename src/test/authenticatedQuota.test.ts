@@ -413,6 +413,7 @@ describe('authenticated quota parsing', () => {
       assert.deepEqual(parsed.primaryWindowObservations, { fiveHour: 'absent', sevenDay: 'valid' });
 
       const outcome = buildAuthenticatedQuotaSuccessOutcome('codex', parsed, 200, now);
+      outcome.state.nextAuthenticatedRefreshEpochMs = now + 5 * 60_000;
       assert.equal(outcome.success, true);
       assert.equal(outcome.state.authenticatedStatus, 'success');
       assert.equal(outcome.state.sevenDay?.usedPercentage, 53);

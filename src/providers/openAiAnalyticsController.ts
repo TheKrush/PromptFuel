@@ -1,5 +1,7 @@
 import {
   fetchOpenAiAnalytics,
+  analyticsFreshness,
+  sanitizeSnapshot,
   readAnalyticsCache,
   writeAnalyticsCache,
   type FetchOpenAiAnalyticsOptions,
@@ -45,8 +47,10 @@ export interface RefreshOpenAiAnalyticsOptions {
 }
 
 /** Latest snapshot (live or cache-marked); undefined until first load/fetch. */
-export function getOpenAiAnalyticsSnapshot(): OpenAiAnalyticsSnapshot | undefined {
-  return latestSnapshot;
+export function getOpenAiAnalyticsSnapshot(now = Date.now()): OpenAiAnalyticsSnapshot | undefined {
+  if (!latestSnapshot) { return undefined; }
+  const freshness = analyticsFreshness(latestSnapshot, now);
+  return freshness === latestSnapshot.freshness ? latestSnapshot : { ...latestSnapshot, freshness };
 }
 
 /** Currently selected range length in days. */
@@ -64,6 +68,7 @@ export async function loadOpenAiAnalyticsCache(stateDirectory: string): Promise<
     const cached = await readAnalyticsCache(stateDirectory);
     if (cached && !latestSnapshot) {
       latestSnapshot = cached;
+      if (cached.range?.days) { selectedDays = normalizeDays(cached.range.days); }
     }
   } catch {
     // readAnalyticsCache already degrades to undefined; keep the tab on its
@@ -114,8 +119,9 @@ export async function refreshOpenAiAnalytics(
     // Yield first so `run` is assigned before any synchronous failure reaches `finally`.
     await Promise.resolve();
     try {
-      const fetched = await fetchImpl({ days });
+      const fetched = sanitizeSnapshot(await fetchImpl({ days }));
       const snapshot = retainLastGoodOnTransientFailure(latestSnapshot, fetched);
+      if (snapshot !== fetched && snapshot.range?.days) { selectedDays = normalizeDays(snapshot.range.days); }
       latestSnapshot = snapshot;
       try {
         await writeAnalyticsCache(stateDirectory, snapshot);
@@ -125,6 +131,11 @@ export async function refreshOpenAiAnalytics(
     } catch {
       // Unexpected fetch failure: keep the previous snapshot (or cache) so the
       // dashboard shows stale data instead of breaking.
+      if (latestSnapshot && latestSnapshot.freshness !== 'unavailable') {
+        latestSnapshot = { ...latestSnapshot, freshness: 'stale' };
+        if (latestSnapshot.range?.days) { selectedDays = normalizeDays(latestSnapshot.range.days); }
+        try { await writeAnalyticsCache(stateDirectory, latestSnapshot); } catch { /* Best-effort retention. */ }
+      }
     } finally {
       if (inFlight === run) {
         inFlight = undefined;

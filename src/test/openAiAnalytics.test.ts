@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   allowanceWindowLabel,
+  analyticsFreshness,
   attributionLabel,
   fetchOpenAiAnalytics,
   formatDateKey,
@@ -239,7 +240,7 @@ describe('parsePlanLimitHistory', () => {
 });
 
 describe('provider identifier hardening', () => {
-  it('drops person-shaped client identifiers and keeps surface ids', () => {
+  it('aggregates person-shaped client identifiers and keeps known surface ids', () => {
     const rows = parseDailyUsageRows({
       data: [{
         date: '2026-12-17',
@@ -249,14 +250,14 @@ describe('provider identifier hardening', () => {
         ]
       }]
     });
-    assert.deepEqual(rows?.[0].clients.map(c => c.client), ['CODEX_IDE_VSCODE']);
+    assert.deepEqual(rows?.[0].clients.map(c => c.client), ['CODEX_IDE_VSCODE', 'unknown']);
   });
 
   it('does not resolve inherited object members as known labels', () => {
     for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
-      assert.equal(surfaceLabel(id), id);
-      assert.equal(modelLabel(id), id);
-      assert.equal(attributionLabel('turn_trigger', id), id);
+      assert.equal(surfaceLabel(id), 'Unknown');
+      assert.equal(modelLabel(id), 'Unknown');
+      assert.equal(attributionLabel('turn_trigger', id), 'Unknown');
     }
   });
 });
@@ -340,7 +341,7 @@ describe('parseDailyAttribution', () => {
     assert.equal(surface?.entries[0].label, 'Codex CLI');
     const model = breakdowns.find(breakdown => breakdown.dimension === 'model');
     assert.equal(model?.entries.find(entry => entry.id === 'gpt-6-luna')?.label, 'GPT-6 Luna');
-    assert.equal(model?.entries.find(entry => entry.id === 'mystery-model')?.label, 'mystery-model', 'unknown model ids keep their original identity');
+    assert.equal(model?.entries.find(entry => entry.id === 'unknown')?.label, 'Unknown', 'unknown model ids are aggregated');
     const threadSource = breakdowns.find(breakdown => breakdown.dimension === 'thread_source');
     assert.equal(threadSource?.entries.find(entry => entry.id === 'subagent')?.label, 'Subagent', 'direct-vs-subagent is preserved');
     const trigger = breakdowns.find(breakdown => breakdown.dimension === 'turn_trigger');
@@ -371,14 +372,14 @@ describe('parseDailyAttribution', () => {
 });
 
 describe('labels', () => {
-  it('maps known identifiers and preserves unknown ones', () => {
+  it('maps known identifiers and aggregates unknown ones', () => {
     assert.equal(allowanceWindowLabel(300), '5h');
     assert.equal(allowanceWindowLabel(10080), 'weekly');
     assert.equal(allowanceWindowLabel(1440), '1d');
     assert.equal(allowanceWindowLabel(45), '45m');
     assert.equal(surfaceLabel('cli'), 'Codex CLI');
-    assert.equal(surfaceLabel('some_new_surface'), 'some_new_surface');
-    assert.equal(modelLabel('totally-unknown-model'), 'totally-unknown-model');
+    assert.equal(surfaceLabel('some_new_surface'), 'Unknown');
+    assert.equal(modelLabel('totally-unknown-model'), 'Unknown');
     assert.equal(attributionLabel('thread_source', 'subagent'), 'Subagent');
     assert.equal(attributionLabel('feature', 'code_review'), 'code_review');
   });
@@ -405,7 +406,7 @@ describe('analytics cache', () => {
     const read = await readAnalyticsCache(tempDir);
     assert.ok(read);
     assert.equal(read.fetchedAtEpochMs, snapshot.fetchedAtEpochMs);
-    assert.equal(read.freshness, 'cached', 'a fresh cache read is marked cached, not live');
+    assert.equal(read.freshness, 'live', 'freshness reflects acquisition age rather than storage');
     assert.deepEqual(read.range, snapshot.range);
   });
 
@@ -444,6 +445,16 @@ describe('analytics refresh controller', () => {
   afterEach(async () => {
     resetOpenAiAnalyticsStateForTests();
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  });
+
+  it('ages a successful acquisition independently of storage and preserves failures', () => {
+    const now = Date.now();
+    const snapshot = makeSnapshot({ fetchedAtEpochMs: now });
+    assert.equal(analyticsFreshness(snapshot, now + 10 * 60_000), 'live');
+    assert.equal(analyticsFreshness(snapshot, now + 10 * 60_000 + 1), 'cached');
+    assert.equal(analyticsFreshness(snapshot, now + 20 * 60_000 + 1), 'stale');
+    assert.equal(analyticsFreshness({ ...snapshot, freshness: 'stale' }, now), 'stale');
+    assert.equal(analyticsFreshness({ ...snapshot, freshness: 'unavailable' }, now), 'unavailable');
   });
 
   it('fetches once and serves later refreshes from the interval gate', async () => {
@@ -596,21 +607,45 @@ describe('analytics refresh controller', () => {
     const before = getOpenAiAnalyticsSnapshot();
     await refreshOpenAiAnalytics(tempDir, {
       force: true,
+      days: 14,
       fetchImpl: async () => {
         throw new Error('provider exploded');
       }
     });
-    assert.equal(getOpenAiAnalyticsSnapshot(), before, 'a failed fetch never clears or replaces good data');
+    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'stale', 'an unexpected failure marks retained data stale');
+    assert.equal(getOpenAiAnalyticsSnapshot()?.fetchedAtEpochMs, before?.fetchedAtEpochMs);
   });
 
   it('loads the disk cache once without clobbering a live snapshot', async () => {
     await writeAnalyticsCache(tempDir, makeSnapshot({ freshness: 'live', fetchedAtEpochMs: Date.now() - 60_000 }));
     await loadOpenAiAnalyticsCache(tempDir);
-    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'cached');
+    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'live');
 
     await refreshOpenAiAnalytics(tempDir, { fetchImpl: async () => makeSnapshot() });
     await loadOpenAiAnalyticsCache(tempDir);
     assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'live', 'cache load never overwrites newer data');
+  });
+
+  it('restores the cached range and persists a failed refresh as stale', async () => {
+    await writeAnalyticsCache(tempDir, makeSnapshot({ range: { startDate: '2026-11-18', endDate: '2026-12-17', days: 30 } }));
+    await loadOpenAiAnalyticsCache(tempDir);
+    assert.equal(getOpenAiAnalyticsDays(), 30);
+    await refreshOpenAiAnalytics(tempDir, { force: true, fetchImpl: async () => { throw new Error('failure'); } });
+    resetOpenAiAnalyticsStateForTests();
+    await loadOpenAiAnalyticsCache(tempDir);
+    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'stale');
+    assert.equal(getOpenAiAnalyticsDays(), 30);
+  });
+
+  it('retains the original range honestly after a failed range change', async () => {
+    await refreshOpenAiAnalytics(tempDir, { fetchImpl: async () => makeSnapshot() });
+    await refreshOpenAiAnalytics(tempDir, {
+      days: 30, force: true,
+      fetchImpl: async () => makeSnapshot({ range: { startDate: '2026-11-18', endDate: '2026-12-17', days: 30 }, freshness: 'unavailable' })
+    });
+    assert.equal(getOpenAiAnalyticsSnapshot()?.freshness, 'stale');
+    assert.equal(getOpenAiAnalyticsSnapshot()?.range?.days, 7);
+    assert.equal(getOpenAiAnalyticsDays(), 7);
   });
 });
 
@@ -674,27 +709,16 @@ describe('live-shaped daily-workspace-usage-counts regression', () => {
     assert.equal(day16.dateKey, '2026-12-16');
     assert.equal(day16.totalTokens, 240_000, "the provider's own day total is preferred over summing client rows");
     assert.equal(day16.credits, 3.25, 'credits come from the nested totals');
-    assert.equal(day16.clients.length, 2);
-    const [vscode, cli] = day16.clients;
-    assert.equal(vscode.client, 'vscode-ext-1');
-    assert.equal(vscode.label, 'vscode-ext-1', 'unknown client ids keep their original identity');
-    assert.equal(vscode.totalTokens, 190_000);
-    assert.equal(vscode.uncachedInputTokens, 100_000);
-    assert.equal(vscode.cachedInputTokens, 60_000);
-    assert.equal(vscode.outputTokens, 30_000);
-    assert.equal(vscode.inputTokens, 160_000, 'input is uncached + cached when no input total is declared');
-    assert.equal(
-      (vscode.uncachedInputTokens ?? 0) + (vscode.cachedInputTokens ?? 0) + (vscode.outputTokens ?? 0),
-      vscode.totalTokens,
-      'provider identity holds: uncached + cached + output = total'
-    );
-    assert.equal(cli.client, 'codex-cli-1');
-    assert.equal(cli.totalTokens, 50_000);
-    assert.equal(
-      day16.clients.reduce((sum, client) => sum + (client.totalTokens ?? 0), 0),
-      day16.totalTokens,
-      'client rows sum exactly to the reported day total'
-    );
+    assert.equal(day16.clients.length, 1);
+    const combined = day16.clients[0];
+    assert.equal(combined.client, 'unknown');
+    assert.equal(combined.label, 'Unknown');
+    assert.equal(combined.totalTokens, 240_000);
+    assert.equal(combined.uncachedInputTokens, 120_000);
+    assert.equal(combined.cachedInputTokens, 80_000);
+    assert.equal(combined.outputTokens, 40_000);
+    assert.equal(combined.inputTokens, 200_000);
+    assert.equal(combined.totalTokens, day16.totalTokens);
     assert.equal(day17.dateKey, '2026-12-17');
     assert.equal(day17.totalTokens, 20_000);
     assert.equal(day17.clients.length, 1);

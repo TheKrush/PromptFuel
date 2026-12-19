@@ -775,6 +775,8 @@ describe('snapshotReader', () => {
       const selected = buildSelectedRemoteSourceProviders(snapshots, new Set(['workstation/codex']), { workstation: 'Server' });
       assert.equal(selected.length, 1);
       assert.equal(selected[0].label, 'Codex Server');
+      const labeled = buildSelectedRemoteSourceProviders(snapshots, new Set(['workstation/codex']), { workstation: 'Server' }, undefined, { 'workstation/codex': { label: 'Remote Codex' } });
+      assert.equal(labeled[0].label, 'Remote Codex');
     });
   });
 

@@ -1278,6 +1278,9 @@ code{font-family:var(--vscode-editor-font-family,monospace);font-size:.9em}
   .usage-metric-grid{
     grid-template-columns:repeat(4,minmax(0,1fr))
   }
+  .openai-analytics-cards .usage-metric-grid{
+    grid-template-columns:repeat(3,minmax(0,1fr))
+  }
 }
 @container (max-width:639px){
   .usage-metric-grid{

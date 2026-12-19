@@ -30,9 +30,9 @@ import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } fro
 
 /** Absolute token or count usage by reported client, per day. */
 export interface OpenAiAnalyticsClientRow {
-  /** Original client/surface identifier from the provider (e.g. "cli", "work_web"). */
+  /** Normalized client/surface category (e.g. "cli", "work_web"). */
   client: string;
-  /** Readable label for known identifiers; falls back to the original identifier. */
+  /** Readable label for known identifiers; uses Unknown for unrecognized identifiers. */
   label: string;
   /** Absolute tokens when the provider reported a token field. */
   totalTokens?: number;
@@ -66,7 +66,7 @@ export interface OpenAiAnalyticsDayRow {
 export interface OpenAiAnalyticsAttributionEntry {
   /** Original identifier (e.g. "cli", "gpt-5-codex", "subagent"). */
   id: string;
-  /** Readable label for known identifiers; falls back to the original identifier. */
+  /** Readable label for known identifiers; uses Unknown for unrecognized identifiers. */
   label: string;
   /** Percentage as reported (basis points already converted; may exceed 100). */
   percent: number;
@@ -192,6 +192,7 @@ export interface OpenAiAnalyticsSnapshot {
 // ---------------------------------------------------------------------------
 
 const SURFACE_LABELS: Record<string, string> = {
+  CODEX_IDE_VSCODE: 'VS Code',
   cli: 'Codex CLI',
   codex_cli: 'Codex CLI',
   vscode: 'VS Code',
@@ -227,8 +228,11 @@ const MODEL_LABELS: Record<string, string> = {
   'gpt-5': 'GPT-5'
 };
 
+const FEATURE_LABELS: Record<string, string> = { code_review: 'code_review', unknown: 'Unknown' };
+
 const THREAD_SOURCE_LABELS: Record<string, string> = {
   direct: 'Direct',
+  thread_title: 'Thread title',
   user: 'Direct',
   subagent: 'Subagent',
   unknown: 'Unknown'
@@ -236,6 +240,8 @@ const THREAD_SOURCE_LABELS: Record<string, string> = {
 
 const TURN_TRIGGER_LABELS: Record<string, string> = {
   user: 'User message',
+  composer: 'Composer',
+  thread_title: 'Thread title',
   agent: 'Agent turn',
   auto: 'Automatic',
   unknown: 'Unknown'
@@ -251,15 +257,29 @@ const DIMENSION_LABELS: Record<OpenAiAnalyticsAttributionDimension, string> = {
 
 /** Own-property lookup so ids like `constructor` or `__proto__` never resolve to inherited members. */
 function knownLabel(table: Record<string, string>, id: string): string {
-  return Object.prototype.hasOwnProperty.call(table, id) ? table[id] : id;
+  return Object.prototype.hasOwnProperty.call(table, id) ? table[id] : 'Unknown';
 }
 
-/** Map a known surface identifier to a readable label; unknown identifiers keep their original identity. */
+function normalizedId(dimension: OpenAiAnalyticsAttributionDimension, id: string): string {
+  const table = dimension === 'surface' ? SURFACE_LABELS : dimension === 'model' ? MODEL_LABELS : dimension === 'thread_source' ? THREAD_SOURCE_LABELS : dimension === 'turn_trigger' ? TURN_TRIGGER_LABELS : FEATURE_LABELS;
+  return Object.prototype.hasOwnProperty.call(table, id) ? id : 'unknown';
+}
+
+function aggregateEntries(dimension: OpenAiAnalyticsAttributionDimension, entries: OpenAiAnalyticsAttributionEntry[]): OpenAiAnalyticsAttributionEntry[] {
+  const sums = new Map<string, number>();
+  for (const entry of entries) {
+    const id = normalizedId(dimension, entry.id);
+    sums.set(id, (sums.get(id) ?? 0) + entry.percent);
+  }
+  return [...sums].map(([id, percent]) => ({ id, label: attributionLabel(dimension, id), percent }));
+}
+
+/** Map a known surface identifier to a readable label; unknown identifiers use a safe label. */
 export function surfaceLabel(id: string): string {
   return knownLabel(SURFACE_LABELS, id);
 }
 
-/** Map a known model identifier to a readable label; unknown models keep their original identity. */
+/** Map a known model identifier to a readable label; unknown models use a safe label. */
 export function modelLabel(id: string): string {
   return knownLabel(MODEL_LABELS, id);
 }
@@ -279,10 +299,10 @@ export function attributionLabel(dimension: OpenAiAnalyticsAttributionDimension,
   switch (dimension) {
     case 'surface': return surfaceLabel(id);
     case 'model': return modelLabel(id);
-    case 'feature': return id;
+    case 'feature': return knownLabel(FEATURE_LABELS, id);
     case 'thread_source': return threadSourceLabel(id);
     case 'turn_trigger': return turnTriggerLabel(id);
-    default: return id;
+    default: return 'Unknown';
   }
 }
 
@@ -530,17 +550,15 @@ const CLIENT_COUNT_KEYS = ['count', 'counts', 'messages', 'events', 'turns', 're
 const DAY_CLIENT_ARRAY_KEYS = ['clients', 'by_client', 'client_usage', 'surfaces', 'clients_usage', 'usage_by_client'];
 const DAY_ROW_KEYS = ['days', 'data', 'rows', 'breakdown', 'daily'];
 
-const SAFE_CLIENT_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+
 
 function parseClientRow(raw: unknown): OpenAiAnalyticsClientRow | undefined {
   const client = asRecord(raw);
   if (!client) { return undefined; }
 
   const clientId = asString(client.client ?? client.client_id ?? client.surface ?? client.name ?? client.id ?? client.key);
-  // Client rows identify a surface (for example CODEX_IDE_VSCODE). Anything shaped like a
-  // person-level identifier (an email, a free-form name) is dropped rather than persisted
-  // or rendered, because the workspace endpoint is requested with workspace_user=true.
-  if (!clientId || !SAFE_CLIENT_ID.test(clientId)) { return undefined; }
+  // Only known surface categories survive; all other identifiers are aggregated.
+  const safeClientId = clientId === 'all' ? 'all' : normalizedId('surface', clientId ?? 'unknown');
 
   const totalTokens = parsePositiveCount(firstDefined(client, CLIENT_TOKEN_KEYS));
   const declaredInputTokens = parsePositiveCount(firstDefined(client, CLIENT_INPUT_KEYS));
@@ -563,8 +581,8 @@ function parseClientRow(raw: unknown): OpenAiAnalyticsClientRow | undefined {
   }
 
   return {
-    client: clientId,
-    label: surfaceLabel(clientId),
+    client: safeClientId,
+    label: safeClientId === 'all' ? 'All clients' : surfaceLabel(safeClientId),
     ...(totalTokens !== undefined ? { totalTokens } : {}),
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
@@ -606,6 +624,16 @@ function parseDayRow(raw: unknown): OpenAiAnalyticsDayRow | undefined {
   }
 
   if (clients.length === 0) { return undefined; }
+
+  const merged = new Map<string, OpenAiAnalyticsClientRow>();
+  for (const client of clients) {
+    const current = merged.get(client.client);
+    if (!current) { merged.set(client.client, { ...client }); continue; }
+    for (const key of ['totalTokens', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'uncachedInputTokens', 'count'] as const) {
+      if (client[key] !== undefined) { current[key] = (current[key] ?? 0) + client[key]!; }
+    }
+  }
+  clients.splice(0, clients.length, ...merged.values());
 
   // Prefer the provider's own day total over summing client rows; the sum is the
   // fallback when the payload reports no day-level total.
@@ -706,7 +734,7 @@ function parseAttributionEntries(
         entries.push({ id, label: attributionLabel(dimension, id), percent });
       }
     }
-    return entries;
+    return aggregateEntries(dimension, entries);
   }
 
   const obj = asRecord(source);
@@ -719,7 +747,7 @@ function parseAttributionEntries(
       }
     }
   }
-  return entries;
+  return aggregateEntries(dimension, entries);
 }
 
 function parseBreakdownsFromRecord(record: Record<string, unknown>): OpenAiAnalyticsAttributionBreakdown[] {
@@ -743,7 +771,7 @@ function parseBreakdownsFromRecord(record: Record<string, unknown>): OpenAiAnaly
           `${key}_percent`, `${key}_percentage`, `${key}_share`, `${key}_value`, `${key}_bps`
         ]);
         if (percent !== undefined) {
-          entries = [{ id, label: attributionLabel(dimension, id), percent }];
+          entries = aggregateEntries(dimension, [{ id, label: attributionLabel(dimension, id), percent }]);
         }
         break;
       }
@@ -825,7 +853,8 @@ function parseWideAttributionDay(
         const id = asString(entry[dimension]);
         const value = asNumber(entry.value);
         if (!id || value === undefined || value <= 0) { continue; }
-        sums.set(id, (sums.get(id) ?? 0) + value);
+        const safeId = normalizedId(dimension, id);
+        sums.set(safeId, (sums.get(safeId) ?? 0) + value);
       }
       if (sums.size > 0) {
         breakdowns.push({
@@ -854,7 +883,7 @@ function parseWideAttributionDay(
         breakdowns.push({
           dimension: 'surface',
           label: DIMENSION_LABELS.surface,
-          entries,
+          entries: aggregateEntries('surface', entries),
           denominatorVerified: false
         });
       }
@@ -1256,12 +1285,84 @@ export async function writeAnalyticsCache(
   await fs.mkdir(stateDirectory, { recursive: true });
   await fs.writeFile(
     path.join(stateDirectory, ANALYTICS_CACHE_FILE),
-    JSON.stringify({ ...snapshot, codexHomeId: codexHomeFingerprint() }, undefined, 2),
+    JSON.stringify({ ...sanitizeSnapshot(snapshot), codexHomeId: codexHomeFingerprint() }, undefined, 2),
     'utf8'
   );
 }
 
+/** Rebuild cached snapshots from known fields; provider strings never survive by copying. */
+export function sanitizeSnapshot(input: OpenAiAnalyticsSnapshot): OpenAiAnalyticsSnapshot {
+  const number = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const rows = (value: OpenAiAnalyticsDayRow[] | undefined): OpenAiAnalyticsDayRow[] | undefined => {
+    if (!Array.isArray(value)) { return undefined; }
+    return value.flatMap(day => {
+      if (!day || !parseDateKey(day.dateKey) || !Array.isArray(day.clients)) { return []; }
+      const clients = new Map<string, OpenAiAnalyticsClientRow>();
+      for (const row of day.clients) {
+        if (!row || typeof row.client !== 'string') { continue; }
+        const id = row.client === 'all' ? 'all' : normalizedId('surface', row.client);
+        const target = clients.get(id) ?? { client: id, label: id === 'all' ? 'All clients' : surfaceLabel(id) };
+        for (const key of ['totalTokens', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'uncachedInputTokens', 'count'] as const) {
+          const n = number(row[key]); if (n !== undefined) { target[key] = (target[key] ?? 0) + n; }
+        }
+        clients.set(id, target);
+      }
+      const result: OpenAiAnalyticsDayRow = { dateKey: day.dateKey, clients: [...clients.values()] };
+      for (const key of ['totalTokens', 'count', 'credits'] as const) { const n = number(day[key]); if (n !== undefined) { result[key] = n; } }
+      return [result];
+    });
+  };
+  const breakdowns = (value: OpenAiAnalyticsAttributionBreakdown[] | undefined): OpenAiAnalyticsAttributionBreakdown[] | undefined => {
+    if (!Array.isArray(value)) { return undefined; }
+    return value.flatMap(item => {
+      if (!item || !Object.prototype.hasOwnProperty.call(DIMENSION_LABELS, item.dimension) || !Array.isArray(item.entries)) { return []; }
+      const entries = item.entries.flatMap(entry => {
+        const percent = number(entry?.percent);
+        return typeof entry?.id === 'string' && percent !== undefined ? [{ id: entry.id, label: '', percent }] : [];
+      });
+      return [{ dimension: item.dimension, label: DIMENSION_LABELS[item.dimension], entries: aggregateEntries(item.dimension, entries), denominatorVerified: false }];
+    });
+  };
+  const statuses: OpenAiAnalyticsEndpointStatus[] = ['ok', 'empty', 'auth_expired', 'http_error', 'network_error', 'parse_error', 'disabled'];
+  const endpoint = (value: OpenAiAnalyticsEndpointResult): OpenAiAnalyticsEndpointResult => {
+    const status = statuses.includes(value?.status) ? value.status : 'parse_error';
+    const httpStatus = number(value?.httpStatus);
+    return { status, ...(httpStatus !== undefined ? { httpStatus } : {}) };
+  };
+  const out: OpenAiAnalyticsSnapshot = {
+    fetchedAtEpochMs: number(input.fetchedAtEpochMs) ?? 0,
+    endpoints: { planLimitHistory: endpoint(input.endpoints?.planLimitHistory), dailyTokenUsage: endpoint(input.endpoints?.dailyTokenUsage), workspaceUsage: endpoint(input.endpoints?.workspaceUsage) },
+    freshness: ['live', 'cached', 'stale', 'unavailable'].includes(input.freshness) ? input.freshness : 'unavailable'
+  };
+  if (input.account) { out.account = { label: 'ChatGPT account' }; }
+  if (input.range && parseDateKey(input.range.startDate) && parseDateKey(input.range.endDate) && number(input.range.days) !== undefined) { out.range = { startDate: input.range.startDate, endDate: input.range.endDate, days: input.range.days }; }
+  if (input.allowanceHistory && Array.isArray(input.allowanceHistory.windows)) {
+    out.allowanceHistory = { days: number(input.allowanceHistory.days) ?? 7, windows: input.allowanceHistory.windows.flatMap(window => {
+      const minutes = number(window?.windowMinutes); if (!minutes) { return []; }
+      const result: OpenAiAnalyticsAllowanceWindow = { windowMinutes: minutes, label: allowanceWindowLabel(minutes) };
+      for (const key of ['usedPercent', 'resetsAtEpochSeconds', 'credits'] as const) { const n = number(window[key]); if (n !== undefined) { result[key] = n; } }
+      if (parseDateKey(window.observedDateKey)) { result.observedDateKey = window.observedDateKey; }
+      return [result];
+    }) };
+  }
+  out.dailyByClient = rows(input.dailyByClient); out.workspaceDaily = rows(input.workspaceDaily);
+  out.rangeAttribution = breakdowns(input.rangeAttribution);
+  if (Array.isArray(input.dailyAttribution)) { out.dailyAttribution = input.dailyAttribution.flatMap(day => day && parseDateKey(day.dateKey) && Array.isArray(day.breakdowns) ? [{ dateKey: day.dateKey, breakdowns: breakdowns(day.breakdowns) ?? [] }] : []); }
+  for (const key of ['accountingComplete', 'approximate', 'coverage'] as const) { if (typeof input[key] === 'boolean') { out[key] = input[key]; } }
+  return out;
+}
+
 const ANALYTICS_STALE_MS = 20 * 60 * 1000;
+const ANALYTICS_FRESH_MS = 10 * 60 * 1000;
+
+/** Classify the last successful acquisition independently of where it is stored. */
+export function analyticsFreshness(snapshot: OpenAiAnalyticsSnapshot, now = Date.now()): OpenAiAnalyticsFreshness {
+  if (snapshot.freshness === 'unavailable' || snapshot.freshness === 'stale') { return snapshot.freshness; }
+  const age = Math.max(0, now - snapshot.fetchedAtEpochMs);
+  if (age > ANALYTICS_STALE_MS) { return 'stale'; }
+  if (age > ANALYTICS_FRESH_MS || snapshot.freshness === 'cached') { return 'cached'; }
+  return 'live';
+}
 
 const ANALYTICS_ENDPOINT_KEYS = ['planLimitHistory', 'dailyTokenUsage', 'workspaceUsage'] as const;
 const ANALYTICS_ARRAY_FIELDS = ['dailyByClient', 'workspaceDaily', 'dailyAttribution', 'rangeAttribution'] as const;
@@ -1301,8 +1402,8 @@ export async function readAnalyticsCache(stateDirectory: string): Promise<OpenAi
     if (!cacheMatchesCodexHome(codexHomeId)) {
       return undefined;
     }
-    const stale = Date.now() - snapshot.fetchedAtEpochMs > ANALYTICS_STALE_MS;
-    return { ...snapshot, freshness: stale ? 'stale' : 'cached' };
+    const sanitized = sanitizeSnapshot(snapshot);
+    return { ...sanitized, freshness: analyticsFreshness(sanitized) };
   } catch {
     return undefined;
   }

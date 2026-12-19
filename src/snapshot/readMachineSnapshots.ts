@@ -680,7 +680,8 @@ export function buildSelectedRemoteSourceProviders(
   snapshots: ValidatedSnapshot[],
   selectedSources: Set<string>,
   aliasMap: Record<string, string>,
-  meterVisibility?: MeterVisibilityPolicy
+  meterVisibility?: MeterVisibilityPolicy,
+  sourceLabels?: Record<string, { label: string }>
 ): UsageDashboardProvider[] {
   const providers: UsageDashboardProvider[] = [];
 
@@ -692,7 +693,7 @@ export function buildSelectedRemoteSourceProviders(
         continue;
       }
       const dp = snapshotProviderToDashboardProvider(sp, machineLabel, vs.stale, vs.snapshot.generatedAtEpochMs, meterVisibility);
-      dp.label = formatSourceLabel(sp.provider, machineLabel, aliasMap);
+      dp.label = sourceLabels?.[sourceId]?.label || formatSourceLabel(sp.provider, machineLabel, aliasMap);
       providers.push(dp);
     }
   }

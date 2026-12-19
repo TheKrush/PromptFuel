@@ -2,7 +2,7 @@
 
 ## 1.0.28
 
-**Development build:** OpenAI Analytics is temporarily disabled pending privacy corrections. Its existing cache is left untouched; normal provider monitoring remains available.
+**Development build:** OpenAI Analytics normalizes unrecognized provider identifiers into aggregate categories and rebuilds cached data before display.
 
 **Included in this release:**
 

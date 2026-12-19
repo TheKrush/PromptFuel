@@ -6,6 +6,12 @@ import { buildUsageMeterDiscoveryItems, UsageMeterDiscoveryItem } from './displa
 import { disposePromptFuelLogger, logPromptFuel } from './logger';
 import { registerPromptFuelPanelCommands } from './panel/promptFuelPanel';
 import { buildUsageDashboardModel } from './panel/usageDashboardModel';
+import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
+import {
+  loadOpenAiAnalyticsCache,
+  refreshOpenAiAnalytics,
+  getOpenAiAnalyticsSnapshot
+} from './providers/openAiAnalyticsController';
 import { readMachineSnapshots } from './snapshot/readMachineSnapshots';
 import { applyStatusBarItem, createStatusBarItem } from './statusBar';
 import { loadModelPricingCsv } from './modelPricing';
@@ -71,9 +77,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.upgradeSnapshotFiles', () => validateSnapshotFiles()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.showAvailableUsageMeters', () => showAvailableUsageMeters()));
 
-  // Analytics is temporarily disconnected until provider identifiers and old caches are safely handled.
+  // Seed the OpenAI Analytics tab from its sanitized disk cache; network fetches
+  // happen only through the throttled dashboard refresh paths.
+  void loadOpenAiAnalyticsCache(getConfig().stateDirectory)
+    .catch(error => logPromptFuel('Loading OpenAI analytics cache failed', error));
+
   registerPromptFuelPanelCommands(context, {
     refreshNow: () => refreshNow({ allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
+    refreshOpenAiAnalytics: (days?: number) => {
+      const cfg = getConfig();
+      // Analytics reuse the Codex auth, so they follow the Codex source: a Codex-disabled
+      // environment never reads Codex credentials or contacts the analytics endpoints.
+      return refreshOpenAiAnalytics(cfg.stateDirectory, {
+        enabled: cfg.enabledProviders.includes('codex'),
+        ...(days !== undefined ? { days, force: true } : {})
+      });
+    },
     getUsageDashboardModel: () => {
       const cfg = getConfig();
       const state = getLatestUsageState();
@@ -90,7 +109,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         normalizedSources: cfg.normalizedSources,
         weekStartsOn: cfg.weekStartsOn,
         historyProgress: state.historyProgress,
-        meterVisibility: cfg.meterVisibility
+        meterVisibility: cfg.meterVisibility,
+        openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
+          codexEnabled: cfg.enabledProviders.includes('codex'),
+          accountLabel: cfg.normalizedSources.codex?.label,
+          liveQuota: liveQuotaFromProviderStates(state.providerStates)
+        })
       });
     }
   });

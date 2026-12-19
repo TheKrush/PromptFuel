@@ -14,7 +14,7 @@ Track AI coding assistant usage history and live quota status from the VS Code s
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
-- **Dashboard tabs** - the dashboard includes Overview, Claude, and Codex tabs. OpenAI Analytics is temporarily disabled while its privacy handling is corrected; normal Codex and Claude monitoring remains available.
+- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, and OpenAI Analytics tabs. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source for data and shows an unavailable state otherwise.
 - **Combined dashboard usage by default** - Overview uses local history plus compatible machine snapshots when snapshot reading is enabled.
 - **Range-driven history** - the History range controls the chart, summary cards, usage distribution, and model distribution below it.
 - **Machine snapshots** - write a sanitized machine snapshot locally, optionally copy it to a shared snapshot folder, and read compatible snapshots from that folder.
@@ -66,13 +66,20 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 
 - Reads: `~/.codex/auth.json`, or `$CODEX_HOME/auth.json` when the `CODEX_HOME` environment variable is set to a non-empty value (the same selected home provides the `sessions/` tree scanned for local Codex history)
 - Contacts: `chatgpt.com/backend-api/wham/usage`
-PromptFuel sends each provider's own bearer token only to that provider's endpoint — no credentials are forwarded to any third party. The token is not persisted; only sanitized quota fields are written to the extension's local quota cache. The disabled Analytics feature makes no requests and does not read or write its previous cache; existing cache files are left untouched.
+- Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes; choosing a different date range fetches immediately, and re-requesting the same range is limited to once every 30 seconds):
+  - `chatgpt.com/backend-api/wham/usage/plan_limit_history?days=N`
+  - `chatgpt.com/backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day`
+  - `chatgpt.com/backend-api/wham/analytics/daily-workspace-usage-counts?start_date=…&end_date=…&group_by=day&workspace_user=true`
 
-These are unofficial, undocumented usage endpoints. They are not part of any public API contract and may change, be rate-limited, or become unavailable without notice. PromptFuel treats a failed quota read as a non-error and falls back to cached or local-history values.
+PromptFuel sends each provider's own bearer token only to that provider's endpoint — no credentials are forwarded to any third party. The token is not persisted; only sanitized quota fields (window usage counts and reset times) are written to the extension's local cache, and the OpenAI Analytics cache stores only sanitized provider-reported usage fields (percentages, token counts, dates, statuses) — never the token or account identifier. Analytics results are shown in their own dashboard tab and are never added to the locally scanned Codex session totals.
+
+OpenAI Analytics is local to the configured Codex account; existing shared snapshots do not publish Analytics, so they cannot supply a combined account view. Daily relative attribution percentages have an unverified denominator and are not combined into selected-range token shares. API-equivalent estimates for Analytics remain unavailable because absolute token categories by model are not established; provider credits are not verified as monetary costs, and coverage of ChatGPT Instant is unverified. These limitations do not affect separate estimates based on supported local history.
+
+These are unofficial, undocumented usage endpoints. They are not part of any public API contract and may change, be rate-limited, or become unavailable without notice. PromptFuel treats a failed quota read as a non-error and falls back to cached or local-history values; a failed analytics endpoint degrades only its own dashboard section and never affects the Codex or Claude dashboards.
 
 #### Isolated VS Code environments and `CODEX_HOME`
 
-PromptFuel resolves the Codex home from the `CODEX_HOME` environment variable when it is set to a non-empty value; otherwise the historical `~/.codex` default applies, so existing installs behave exactly as before. The selected home consistently drives Codex session scanning, correlated day-bucket accounting, session file watchers, and authenticated Codex quota. A configured home that is missing or unreadable degrades to a safe not-configured state — PromptFuel never silently falls back to another environment's default home.
+PromptFuel resolves the Codex home from the `CODEX_HOME` environment variable when it is set to a non-empty value; otherwise the historical `~/.codex` default applies, so existing installs behave exactly as before. The selected home consistently drives Codex session scanning, correlated day-bucket accounting, session file watchers, authenticated Codex quota, and OpenAI Analytics authentication. A configured home that is missing or unreadable degrades to a safe not-configured state — PromptFuel never silently falls back to another environment's default home.
 
 When Codex is enabled, the local status tooltip shows the selected home and whether it came from `CODEX_HOME` or the default. Check it after starting an isolated environment: if its launcher omits `CODEX_HOME`, PromptFuel cannot infer the intended home and will use the default. The displayed path is local and is not included in shared snapshots.
 
@@ -297,6 +304,10 @@ code --extensionDevelopmentPath=.
 ## Marketplace
 
 Marketplace publish is manual. Run `npm run package` and upload the generated `.vsix` to the VS Code Marketplace publisher dashboard.
+
+## Support
+
+PromptFuel is free and open source. If it's useful to you, you can support its development on [Patreon](https://www.patreon.com/TheKrush) or leave a one-time tip on [Ko-fi](https://ko-fi.com/thekrush).
 
 ## License
 

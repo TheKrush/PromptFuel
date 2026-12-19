@@ -1,4 +1,24 @@
 import { describe, it } from 'node:test';
+import { quotaWindowIsFresh } from '../quota/windowFreshness';
+
+describe('quota freshness independent of cache storage', () => {
+  it('uses the window observation, poll deadline and failure status independently', () => {
+    const now = Date.now();
+    const window = { sourceKind: 'cache' as const, sourceUpdatedEpochMs: now, usedPercentage: 12 };
+    const state = {
+      provider: 'codex' as const, fiveHour: window, authenticatedStatus: 'success' as const,
+      nextAuthenticatedRefreshEpochMs: now + 60_000,
+      authenticatedWindows: { fiveHour: { observation: 'valid' as const, availability: 'cached' as const, lastLiveEpochMs: now } }
+    };
+    assert.equal(quotaWindowIsFresh(state, 'fiveHour', window, now), true);
+    assert.equal(quotaWindowIsFresh(state, 'sevenDay', window, now), false);
+    assert.equal(quotaWindowIsFresh(state, 'fiveHour', window, now + 60_001), false);
+    assert.equal(quotaWindowIsFresh(state, 'fiveHour', { ...window, resetsAtEpochSeconds: Math.floor(now / 1000) }, now), false);
+    assert.equal(quotaWindowIsFresh(state, 'fiveHour', window, now - 1), false);
+    assert.equal(quotaWindowIsFresh({ ...state, authenticatedStatus: 'network_error' }, 'fiveHour', window, now), false);
+    assert.equal(quotaWindowIsFresh({ ...state, authenticatedWindows: { fiveHour: { observation: 'malformed', availability: 'cached', lastLiveEpochMs: now } } }, 'fiveHour', window, now), false);
+  });
+});
 import assert from 'node:assert/strict';
 import { derivePresentableQuotaWindowState, formatStatus, type FormatOptions } from '../display/format';
 import {
@@ -28,6 +48,7 @@ function liveState(provider: ProviderName = 'codex', overrides: Partial<Provider
     source: 'live authenticated refresh',
     lastUpdatedEpochMs: now,
     lastAuthenticatedRefreshEpochMs: now,
+    nextAuthenticatedRefreshEpochMs: now + 60_000,
     authenticatedStatus: 'success',
     stale: false,
     ...overrides
@@ -193,7 +214,7 @@ describe('quota fallback regression coverage', () => {
 
   it('does not relabel retained non-authenticated Codex windows as authenticated fallbacks', () => {
     for (const observation of ['absent', 'null', 'malformed', 'disabled', 'unsupported'] as const) {
-      const refreshEpochMs = now + 2_000;
+      const refreshEpochMs = now;
       const current = localState('codex', {
         fiveHour: {
           usedPercentage: 80,
@@ -645,12 +666,13 @@ describe('quota fallback regression coverage', () => {
       lastAuthenticatedRefreshEpochMs: now,
       authenticatedWindows: observedWindows('absent', 'disabled', now)
     }));
-    const recoveredAt = now + 1_000;
+    const recoveredAt = now;
     const recoveredFiveHour = mergeAuthenticatedQuotaSuccess(brokenBoth, liveState('codex', {
       fiveHour: { usedPercentage: 0, resetsAtEpochSeconds: fiveHourReset },
       sevenDay: undefined,
       lastUpdatedEpochMs: recoveredAt,
       lastAuthenticatedRefreshEpochMs: recoveredAt,
+      nextAuthenticatedRefreshEpochMs: now + 60_000,
       authenticatedWindows: observedWindows('valid', 'disabled', recoveredAt)
     }));
 
@@ -682,6 +704,7 @@ describe('quota fallback regression coverage', () => {
       fiveHour: undefined,
       lastUpdatedEpochMs: now,
       lastAuthenticatedRefreshEpochMs: now,
+      nextAuthenticatedRefreshEpochMs: now + 60_000,
       authenticatedWindows: observedWindows('unsupported', 'valid', now)
     }));
 

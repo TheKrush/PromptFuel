@@ -508,7 +508,7 @@ describe('Codex-derived caches are bound to the selected Codex home', () => {
     const dir = path.join(tmpDir, 'analytics-state');
     setCodexHome(homeA());
     await writeAnalyticsCache(dir, analyticsSnapshot());
-    assert.equal((await readAnalyticsCache(dir))?.freshness, 'cached');
+    assert.equal((await readAnalyticsCache(dir))?.freshness, 'live');
 
     setCodexHome(homeB());
     assert.equal(await readAnalyticsCache(dir), undefined);

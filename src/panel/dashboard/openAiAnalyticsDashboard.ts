@@ -9,7 +9,8 @@ import type {
 } from '../../providers/openAiAnalytics';
 import type { LimitWindow, ProviderUsageState } from '../../types';
 import { formatCount } from './format';
-import { formatAgeLabel, formatEpochSecondsToIso } from '../../usageTime';
+import { formatAgeLabel, formatEpochSecondsToIso, isStale } from '../../usageTime';
+import { quotaWindowIsFresh } from '../../quota/windowFreshness';
 
 // Builds the render-ready view model for the OpenAI Analytics dashboard tab from a
 // provider-reported snapshot. Everything here is presentation only: absolute counts,
@@ -38,6 +39,7 @@ export interface OpenAiAnalyticsClientRowView {
   output?: string;
   count?: string;
   hasTokens: boolean;
+  chartValue?: number;
 }
 
 export interface OpenAiAnalyticsDailyPointView {
@@ -47,6 +49,7 @@ export interface OpenAiAnalyticsDailyPointView {
   value: number;
   valueLabel: string;
   isEmpty: boolean;
+  clients: Array<{ client: string; label: string; value: number; valueLabel: string }>;
 }
 
 export interface OpenAiAnalyticsAllowanceWindowView {
@@ -123,6 +126,7 @@ export interface OpenAiAnalyticsAttributionSectionView {
 }
 
 export interface OpenAiAnalyticsDashboardModel {
+  composition: Array<{ label: string; value: number; valueLabel: string }>;
   available: boolean;
   unavailableReason?: string;
   freshness: OpenAiAnalyticsFreshness;
@@ -156,6 +160,7 @@ export interface OpenAiAnalyticsLiveQuota {
 }
 
 export interface BuildOpenAiAnalyticsDashboardOptions {
+  accountLabel?: string;
   /** Whether the Codex source (owner of the reused auth) is enabled. */
   codexEnabled: boolean;
   /** Current Codex quota status; when absent the current-allowance cards read Unavailable. */
@@ -170,9 +175,17 @@ export function liveQuotaFromProviderStates(
   if (!codex || (!codex.fiveHour && !codex.sevenDay)) {
     return undefined;
   }
+  const displayWindow = (key: 'fiveHour' | 'sevenDay', window: LimitWindow): LimitWindow => {
+    if (quotaWindowIsFresh(codex, key, window)) { return { ...window, sourceKind: 'authenticated' }; }
+    if (window.sourceKind === 'authenticated' || window.sourceKind === 'cache' || window.sourceKind === 'stale') {
+      const lastLive = codex.authenticatedWindows?.[key]?.lastLiveEpochMs ?? window.sourceUpdatedEpochMs;
+      return { ...window, sourceKind: window.sourceKind === 'stale' || isStale(lastLive) ? 'stale' : 'cache' };
+    }
+    return window;
+  };
   return {
-    ...(codex.fiveHour ? { fiveHour: codex.fiveHour } : {}),
-    ...(codex.sevenDay ? { sevenDay: codex.sevenDay } : {})
+    ...(codex.fiveHour ? { fiveHour: displayWindow('fiveHour', codex.fiveHour) } : {}),
+    ...(codex.sevenDay ? { sevenDay: displayWindow('sevenDay', codex.sevenDay) } : {})
   };
 }
 
@@ -235,6 +248,7 @@ function buildClientRowViews(rows: OpenAiAnalyticsClientRow[]): { views: OpenAiA
     client: row.client,
     label: row.label,
     hasTokens: unit === 'tokens',
+    ...(row.totalTokens !== undefined ? { chartValue: row.totalTokens } : {}),
     ...(row.totalTokens !== undefined ? { total: formatCount(row.totalTokens) } : {}),
     ...(row.inputTokens !== undefined ? { input: formatCount(row.inputTokens) } : {}),
     ...(row.uncachedInputTokens !== undefined ? { uncached: formatCount(row.uncachedInputTokens) } : {}),
@@ -305,7 +319,9 @@ function buildDailySection(rows: OpenAiAnalyticsDayRow[] | undefined, reason: st
       label: formatDayLabel(day.dateKey),
       value,
       valueLabel: formatCount(value),
-      isEmpty: value <= 0
+      isEmpty: value <= 0,
+      clients: unit === 'tokens' && day.totalTokens !== undefined && day.clients.every(row => row.totalTokens !== undefined) && day.clients.reduce((sum, row) => sum + (row.totalTokens ?? 0), 0) === value
+        ? day.clients.map(row => ({ client: row.client, label: row.label, value: row.totalTokens!, valueLabel: formatCount(row.totalTokens!) })) : []
     };
   });
 
@@ -442,8 +458,9 @@ function liveAllowanceCard(
   }
   const source = window.sourceKind === 'authenticated'
     ? 'Live quota'
-    : window.sourceKind === 'cache' || window.sourceKind === 'stale'
-      ? 'Cached quota (not live)'
+    : window.sourceKind === 'stale'
+      ? 'Stale quota'
+      : window.sourceKind === 'cache' ? 'Cached quota (not live)'
       : 'Local estimate (not provider live)';
   const reset = formatResetLabel(window.resetsAtEpochSeconds);
   return {
@@ -473,14 +490,6 @@ function buildCards(
       ? `Provider-reported absolute ${clientsSection.unit === 'tokens' ? 'token' : 'count'} totals from the workspace usage endpoint for the selected range, shown separately from local Codex session totals.`
       : (clientsSection.reason ?? 'No provider-reported usage rows for this range.'),
     available: clientsSection.available
-  });
-
-  cards.push({
-    key: 'openAiCostEstimate',
-    label: 'API-equivalent estimate',
-    value: 'Unavailable',
-    detail: 'Absolute usage from these endpoints is not attributed to models with token categories, so no safe API-equivalent cost estimate can be computed from them.',
-    available: false
   });
 
   return cards;
@@ -534,6 +543,12 @@ function buildOpenAiAnalyticsDashboardModel(
   );
   const allowanceSection = buildAllowanceSection(snapshot);
   const attributionSection = buildAttributionSection(snapshot);
+  const rows = (snapshot.workspaceDaily ?? []).flatMap(day => day.clients);
+  const complete = rows.length > 0 && (snapshot.workspaceDaily ?? []).every(day => day.totalTokens !== undefined && day.clients.reduce((sum, row) => sum + (row.totalTokens ?? 0), 0) === day.totalTokens) && rows.every(row => row.totalTokens !== undefined && row.uncachedInputTokens !== undefined && row.cachedInputTokens !== undefined && row.outputTokens !== undefined && row.totalTokens === row.uncachedInputTokens + row.cachedInputTokens + row.outputTokens);
+  const composition = complete ? ([['Uncached input', 'uncachedInputTokens'], ['Cached input', 'cachedInputTokens'], ['Output', 'outputTokens']] as const).map(([label, key]) => {
+    const value = rows.reduce((sum, row) => sum + row[key]!, 0);
+    return { label, value, valueLabel: formatCount(value) };
+  }) : [];
 
   const rangeLabel = snapshot.range
     ? `${formatDayLabel(snapshot.range.startDate)} – ${formatDayLabel(snapshot.range.endDate)}`
@@ -543,12 +558,13 @@ function buildOpenAiAnalyticsDashboardModel(
     || attributionSection.available || dailyByClientSection?.available === true;
 
   return {
+    composition,
     available: true,
     freshness: snapshot.freshness,
     freshnessLabel: FRESHNESS_LABELS[snapshot.freshness] ?? snapshot.freshness,
     updatedLabel: formatAgeLabel(snapshot.fetchedAtEpochMs, true),
     fetchedAtIso: new Date(snapshot.fetchedAtEpochMs).toISOString(),
-    ...(snapshot.account?.label ? { accountLabel: snapshot.account.label } : {}),
+    ...((options.accountLabel || snapshot.account?.label) ? { accountLabel: options.accountLabel || snapshot.account?.label } : {}),
     ...(rangeLabel ? { rangeLabel } : {}),
     ...(snapshot.range ? { rangeDays: snapshot.range.days } : {}),
     metadataLines: buildMetadataLines(snapshot),
@@ -565,6 +581,7 @@ function buildOpenAiAnalyticsDashboardModel(
 
 function unavailableModel(reason: string): OpenAiAnalyticsDashboardModel {
   return {
+    composition: [],
     available: false,
     unavailableReason: reason,
     freshness: 'unavailable',

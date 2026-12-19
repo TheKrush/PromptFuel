@@ -27,6 +27,8 @@ import { calculateAuthenticatedBackoffSeconds, getAuthenticatedRefreshGate } fro
 import { getNextResetRefreshPlan, type ResetRefreshPlan } from './quota/resetRefresh';
 import { isUsageDashboardOpen, postUsageDashboardRefreshIfOpen } from './panel/promptFuelPanel';
 import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
+import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
+import { getOpenAiAnalyticsSnapshot } from './providers/openAiAnalyticsController';
 import {
   buildRemoteProvidersFromSnapshots,
   buildSanitizedHistorySources,
@@ -586,7 +588,8 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     remoteSnapshots,
     selectedRemoteSourceSet,
     aliasMap,
-    cfg.meterVisibility
+    cfg.meterVisibility,
+    cfg.normalizedSources
   );
   latest.selectedRemoteProviders = selectedDashboardRemoteProviders;
   const remoteUsage = buildRemoteUsageProjection(
@@ -657,7 +660,12 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
       normalizedSources: cfg.normalizedSources,
       weekStartsOn: cfg.weekStartsOn,
       historyProgress: currentHistoryProgress(),
-      meterVisibility: cfg.meterVisibility
+      meterVisibility: cfg.meterVisibility,
+      openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
+        codexEnabled: effectiveProviders.includes('codex'),
+        accountLabel: cfg.normalizedSources.codex?.label,
+        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
+      })
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
   }
@@ -834,7 +842,12 @@ function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHist
       normalizedSources: cfg.normalizedSources,
       weekStartsOn: cfg.weekStartsOn,
       historyProgress: latest.historyProgress,
-      meterVisibility: cfg.meterVisibility
+      meterVisibility: cfg.meterVisibility,
+      openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
+        codexEnabled: cfg.enabledProviders.includes('codex'),
+        accountLabel: cfg.normalizedSources.codex?.label,
+        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
+      })
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
   }

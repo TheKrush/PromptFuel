@@ -321,11 +321,34 @@ function makeNonCurrentSource(overrides = {}) {
     states: [localState],
     codexCorrelatedHistory: localCodexHistory,
     enabledProviders: ['codex'],
-    remoteUsage: projection
+    remoteUsage: projection,
+    normalizedSources: {
+      codex: { enabled: true, label: 'Local Codex', shortLabel: 'L', statusBar: true },
+      'vm-source/codex': { enabled: true, label: 'Remote Codex', shortLabel: 'R', statusBar: true }
+    }
   });
   const segment = model.details.codexModelDistribution.segments.find(s => s.model === 'gpt-5-5');
   assert.equal(segment.totalTokens, 16000);
   assert.equal(model.details.codexModelDistribution.segments.length, 1);
+  assert.equal(model.details.codexHistorySectionLabel, 'Local Codex + Remote Codex');
+  assert.equal(model.details.codexModelDistributionSectionLabel, 'Local Codex + Remote Codex');
+  assert.deepEqual(model.details.codexSourceHistoryPanels.map(panel => panel.label), ['Local Codex', 'Remote Codex']);
+  assert.deepEqual(model.details.codexSourceModelDistributionPanels.map(panel => panel.label), ['Local Codex', 'Remote Codex']);
+  const equalLabels = buildUsageDashboardModel({
+    states: [localState], codexCorrelatedHistory: localCodexHistory, enabledProviders: ['codex'], remoteUsage: projection,
+    normalizedSources: {
+      codex: { enabled: true, label: 'Same', shortLabel: 'L', statusBar: true },
+      'vm-source/codex': { enabled: true, label: 'Same', shortLabel: 'R', statusBar: true }
+    }
+  });
+  assert.equal(equalLabels.details.codexSourceModelDistributionPanels[0].historyChart, equalLabels.details.codexSourceHistoryPanels[0].chart);
+  assert.equal(equalLabels.details.codexSourceModelDistributionPanels[1].historyChart, equalLabels.details.codexSourceHistoryPanels[1].chart);
+  const noLocalModels = { ...localCodexHistory, days: localCodexHistory.days.map(day => ({ ...day, modelUsage: [] })), modelUsage: [] };
+  const remoteModels = buildUsageDashboardModel({
+    states: [localState], codexCorrelatedHistory: noLocalModels, enabledProviders: ['codex'], remoteUsage: projection,
+    normalizedSources: { codex: { enabled: true, label: 'Local Codex', shortLabel: 'L', statusBar: true }, 'vm-source/codex': { enabled: true, label: 'Remote Codex', shortLabel: 'R', statusBar: true } }
+  });
+  assert.equal(remoteModels.details.codexModelDistributionSectionLabel, 'Remote Codex');
   console.log('model distribution merges local and bucket-derived remote model rows: PASS');
 }
 
