@@ -2618,7 +2618,7 @@
         (clients.length ? '<p class="openai-section-note">' + clients.map(function(client, index) { return '<span style="color:' + colors[index % colors.length] + '">■</span> ' + esc(client.label); }).join(' &nbsp; ') + '. Unattributed daily totals use the default bar color.</p>' : '') +
         '<p class="openai-section-note">Range total ' + esc(section.totalLabel) + ' across ' + section.activeDays + ' active day' + (section.activeDays === 1 ? '' : 's') + '.</p>';
     }
-    return renderOpenAiSection('Daily usage', 'Provider-reported daily totals for the selected range.', body);
+    return renderOpenAiSection('Daily tokens', "Provider-reported token totals for each day. Tokens don't map directly to allowance used, so these proportions can differ from Attribution below.", body);
   }
 
   function renderOpenAiAllowanceSection(analytics) {

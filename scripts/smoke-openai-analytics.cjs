@@ -240,7 +240,7 @@ function main() {
   assert.match(cardsHtml, /120% used/, 'weekly overage above 100% renders unclamped');
   assert.doesNotMatch(cardsHtml, /API-equivalent estimate|not attributed to models/i, 'unsupported cost estimate is omitted');
 
-  for (const heading of ['Usage by client', 'Daily token usage', 'Daily usage', 'Allowance history', 'Attribution', 'Coverage']) {
+  for (const heading of ['Usage by client', 'Daily token usage', 'Daily tokens', 'Allowance history', 'Attribution', 'Coverage']) {
     assert.match(detailsHtml, new RegExp(heading), `"${heading}" section renders`);
   }
   assert.equal(detailsHtml.includes('<span>Workspace usage</span>'), false, 'the redundant workspace section heading is gone');
