@@ -2710,7 +2710,8 @@
       body += '<div id="openaiAttributionBody">' + parts.body + '</div>';
     }
     body += '<div id="openaiAttributionRange">' + parts.range + '</div>';
-    body += '<p class="openai-section-note">' + esc(section.note) + ' Daily percentages cannot be combined into range shares without a verified common denominator.</p>';
+    var note = section.note + (parts.days ? ' Daily shares are not combined into range shares.' : '');
+    body += '<p class="openai-section-note">' + esc(note) + '</p>';
     return renderOpenAiSection('Attribution', 'Relative attribution by surface, model, feature, thread source, and turn trigger.', body);
   }
 
@@ -2770,7 +2771,13 @@
       var target = byId('openaiAttributionBody');
       if (day && target) {
         openAiAttributionDayKey = day.dateKey;
-        target.innerHTML = renderOpenAiAttributionBreakdowns(day.breakdowns);
+        var html = renderOpenAiAttributionBreakdowns(day.breakdowns);
+        target.innerHTML = html;
+        // Keep the record of what is on screen current, or the next update can be skipped as unchanged.
+        if (openAiRendered) {
+          openAiRendered.attribution.body = html;
+          openAiRendered.slots.attribution = null;
+        }
       }
     });
   }

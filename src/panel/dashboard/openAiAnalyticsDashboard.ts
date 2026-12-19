@@ -67,7 +67,7 @@ export interface OpenAiAnalyticsAttributionEntryView {
   label: string;
   percent: number;
   percentLabel: string;
-  /** Visual bar width capped at 100; the label always shows the reported value. */
+  /** Visual bar width, capped at 100. */
   barPercent: number;
 }
 
@@ -121,7 +121,7 @@ export interface OpenAiAnalyticsAttributionSectionView {
   reason?: string;
   days: OpenAiAnalyticsAttributionDayView[];
   rangeBreakdowns: OpenAiAnalyticsAttributionBreakdownView[];
-  /** Always shown: dimensions overlap, denominator unverified, never tokens. */
+  /** Always shown: dimensions overlap, never tokens. Mentions daily shares only when days are present. */
   note: string;
 }
 
@@ -213,8 +213,9 @@ const ENDPOINT_STATUS_LABELS: Record<string, string> = {
 };
 
 const ATTRIBUTION_NOTE =
-  'Percentages are provider-reported relative attribution with an unverified normalization denominator. ' +
   'Dimensions overlap and are never summed, and these values are not absolute tokens.';
+const DAILY_ATTRIBUTION_NOTE = `Daily values are shares of the selected day. ${ATTRIBUTION_NOTE}`;
+const REPORTED_ATTRIBUTION_NOTE = `Percentages are as reported by the provider. ${ATTRIBUTION_NOTE}`;
 
 const NONE_LABEL = '—';
 
@@ -383,6 +384,20 @@ function buildBreakdownViews(breakdowns: OpenAiAnalyticsAttributionBreakdown[]):
   }));
 }
 
+/**
+ * Rescale one day's reported values to shares of that day. The day's total is
+ * the largest dimension total, so a dimension with unlabelled usage shows less
+ * than 100% instead of being inflated. A day with no usage is left unchanged.
+ */
+function toDayShares(breakdowns: OpenAiAnalyticsAttributionBreakdown[]): OpenAiAnalyticsAttributionBreakdown[] {
+  const total = Math.max(0, ...breakdowns.map(breakdown => breakdown.entries.reduce((sum, entry) => sum + entry.percent, 0)));
+  if (total <= 0) { return breakdowns; }
+  return breakdowns.map(breakdown => ({
+    ...breakdown,
+    entries: breakdown.entries.map(entry => ({ ...entry, percent: (entry.percent / total) * 100 }))
+  }));
+}
+
 function buildAttributionSection(snapshot: OpenAiAnalyticsSnapshot): OpenAiAnalyticsAttributionSectionView {
   const days: OpenAiAnalyticsAttributionDayView[] = (snapshot.dailyAttribution ?? [])
     .slice()
@@ -390,7 +405,7 @@ function buildAttributionSection(snapshot: OpenAiAnalyticsSnapshot): OpenAiAnaly
     .map((day: OpenAiAnalyticsAttributionDay) => ({
       dateKey: day.dateKey,
       label: formatDayLabel(day.dateKey),
-      breakdowns: buildBreakdownViews(day.breakdowns)
+      breakdowns: buildBreakdownViews(toDayShares(day.breakdowns))
     }))
     .filter(day => day.breakdowns.length > 0);
 
@@ -407,7 +422,7 @@ function buildAttributionSection(snapshot: OpenAiAnalyticsSnapshot): OpenAiAnaly
     };
   }
 
-  return { available: true, days, rangeBreakdowns, note: ATTRIBUTION_NOTE };
+  return { available: true, days, rangeBreakdowns, note: days.length > 0 ? DAILY_ATTRIBUTION_NOTE : REPORTED_ATTRIBUTION_NOTE };
 }
 
 function buildEndpointViews(snapshot: OpenAiAnalyticsSnapshot): OpenAiAnalyticsEndpointView[] {

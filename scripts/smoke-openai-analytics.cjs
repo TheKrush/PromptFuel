@@ -253,8 +253,11 @@ function main() {
   assert.equal(/\$\s?\d/.test(detailsHtml), false, 'credits are never rendered as money');
   assert.match(detailsHtml, /openai-attribution-day-controls/, 'attribution day selector renders');
   assert.match(detailsHtml, /never summed/, 'attribution never-sum note renders');
-  assert.match(detailsHtml, /120%/, 'attribution overage percent label renders');
-  assert.match(detailsHtml, /Subagent/, 'direct-vs-subagent attribution renders');
+  const attributionHtml = detailsHtml.slice(detailsHtml.indexOf('openaiSlot-attribution'), detailsHtml.indexOf('openaiSlot-coverage'));
+  assert.match(attributionHtml, />45\.8%</, 'daily attribution renders as shares of the selected day');
+  assert.doesNotMatch(attributionHtml, />120%</, 'the reported daily value is not shown as a share');
+  assert.match(attributionHtml, /Daily shares are not combined/, 'daily note renders with daily shares');
+  assert.match(attributionHtml, /Subagent/, 'direct-vs-subagent attribution renders');
   assert.match(detailsHtml, /ChatGPT Work Mobile/, 'workspace endpoint rows drive the primary client section');
   assert.match(detailsHtml, /from the workspace usage endpoint/, 'client section names its authoritative source');
   assert.match(cardsHtml, /Live · just now/, 'freshness renders a readable age label');
@@ -349,6 +352,34 @@ function main() {
 
   api.renderUsageDashboardSections(withDays(initialDays.slice(1)));
   assert.equal(select.value, '2027-03-18', 'a day that disappears falls back to the latest');
+
+  // A picked day must still update when its new numbers render the same as the day shown before the pick.
+  const share = (dateKey, percent) => ({
+    dateKey,
+    label: `label ${dateKey}`,
+    breakdowns: [{ label: 'Surface', entries: [{ id: 'cli', label: 'Codex CLI', barPercent: percent, percentLabel: `${percent}%` }] }]
+  });
+  api.setProviderTab('overview');
+  api.renderUsageDashboardSections(withoutAnalytics);
+  api.setProviderTab('openai');
+  api.renderUsageDashboardSections(withDays([share('2027-03-16', 75), share('2027-03-18', 100)]));
+  select.value = '2027-03-18';
+  select.listeners.change.forEach(listener => listener());
+  api.renderUsageDashboardSections(withDays([share('2027-03-16', 75), share('2027-03-18', 100)]));
+  select.value = '2027-03-16';
+  select.listeners.change.forEach(listener => listener());
+  assert.match(body.innerHTML, />75%</, 'choosing the earlier day shows it');
+  api.renderUsageDashboardSections(withDays([share('2027-03-16', 100), share('2027-03-18', 100)]));
+  assert.equal(select.value, '2027-03-16', 'the same day stays selected');
+  assert.match(body.innerHTML, />100%</, 'the selected day shows its new numbers');
+
+  const rangeOnly = buildOpenAiAnalyticsDashboard(
+    { ...snapshot, dailyAttribution: undefined, rangeAttribution: snapshot.dailyAttribution[0].breakdowns },
+    { codexEnabled: true }
+  );
+  api.renderUsageDashboardSections({ ...withAnalytics, openaiAnalytics: rangeOnly });
+  assert.match(slot.innerHTML, /as reported by the provider/, 'range values are described as reported');
+  assert.doesNotMatch(slot.innerHTML, /Daily|selected day/, 'no daily-share note without daily shares');
 
   console.log('smoke-openai-analytics: OK');
 }

@@ -221,15 +221,60 @@ describe('buildOpenAiAnalyticsDashboard', () => {
 
     const latest = section.days[section.days.length - 1];
     const surface = latest.breakdowns.find(breakdown => breakdown.dimension === 'surface');
-    assert.equal(surface?.entries[0].percent, 120, 'reported percent is preserved');
-    assert.equal(surface?.entries[0].percentLabel, '120%');
-    assert.equal(surface?.entries[0].barPercent, 100, 'visual bar width is capped while the label shows the real value');
+    assert.equal(surface?.entries[0].percentLabel, '100%', 'the only entry is the whole day');
+    assert.equal(surface?.entries[0].barPercent, 100);
     assert.equal(surface?.denominatorVerified, false);
 
     const firstDay = section.days[0];
     const threadSource = firstDay.breakdowns.find(breakdown => breakdown.dimension === 'thread_source');
     assert.ok(threadSource, 'direct-vs-subagent attribution survives into the view model');
     assert.deepEqual(threadSource.entries.map(entry => entry.label), ['Direct', 'Subagent']);
+  });
+
+  const surfaceDay = (dateKey: string, values: Array<[string, number]>) => ({
+    dateKey,
+    breakdowns: [{
+      dimension: 'surface' as const,
+      label: 'Surface',
+      denominatorVerified: false,
+      entries: values.map(([id, percent]) => ({ id, label: id, percent }))
+    }]
+  });
+
+  it('shows daily attribution as shares of that day and leaves range values as reported', () => {
+    const snapshot = makeSnapshot({
+      dailyAttribution: [surfaceDay('2026-12-17', [['work_web', 39.81], ['vscode', 24.97], ['work_mobile', 0.48]])],
+      rangeAttribution: surfaceDay('2026-12-17', [['vscode', 24.97]]).breakdowns
+    });
+    const section = buildOpenAiAnalyticsDashboard(snapshot, { codexEnabled: true }).attributionSection;
+    assert.deepEqual(section.days[0].breakdowns[0].entries.map(entry => entry.percentLabel), ['61%', '38.3%', '0.7%']);
+    assert.equal(section.rangeBreakdowns[0].entries[0].percentLabel, '25%');
+    assert.equal(snapshot.dailyAttribution?.[0].breakdowns[0].entries[0].percent, 39.81, 'the snapshot keeps reported values');
+  });
+
+  it('uses the largest dimension as the day total so partial dimensions are not inflated', () => {
+    const day = surfaceDay('2026-12-17', [['vscode', 50]]);
+    day.breakdowns.push({ ...day.breakdowns[0], label: 'Model', entries: [{ id: 'model', label: 'model', percent: 40 }] });
+    const section = buildOpenAiAnalyticsDashboard(makeSnapshot({ dailyAttribution: [day] }), { codexEnabled: true }).attributionSection;
+    assert.deepEqual(section.days[0].breakdowns.map(breakdown => breakdown.entries[0].percentLabel), ['100%', '80%']);
+  });
+
+  it('mentions daily shares only when daily shares are shown', () => {
+    const daily = buildOpenAiAnalyticsDashboard(makeSnapshot(), { codexEnabled: true }).attributionSection;
+    assert.match(daily.note, /shares of the selected day/);
+    const rangeOnly = buildOpenAiAnalyticsDashboard(makeSnapshot({
+      dailyAttribution: undefined,
+      rangeAttribution: surfaceDay('2026-12-17', [['vscode', 25]]).breakdowns
+    }), { codexEnabled: true }).attributionSection;
+    assert.doesNotMatch(rangeOnly.note, /daily|selected day/i);
+    assert.match(rangeOnly.note, /as reported/);
+  });
+
+  it('shows zero rather than dividing by zero for a day with no usage', () => {
+    const snapshot = makeSnapshot({ dailyAttribution: [surfaceDay('2026-12-17', [['vscode', 0]])] });
+    const entry = buildOpenAiAnalyticsDashboard(snapshot, { codexEnabled: true }).attributionSection.days[0].breakdowns[0].entries[0];
+    assert.equal(entry.percentLabel, '0%');
+    assert.equal(entry.barPercent, 0);
   });
 
   it('preserves provider metadata flags and per-endpoint statuses', () => {
