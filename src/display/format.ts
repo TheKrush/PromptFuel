@@ -4,6 +4,7 @@ import {
   AuthenticatedQuotaWindowState,
   DisplayMode,
   LimitWindow,
+  OpenAiCredits,
   ProviderName,
   ProviderUsageState,
   QuotaSourceKind,
@@ -12,6 +13,7 @@ import {
 } from '../types';
 import { RESET_EXPIRY_GRACE_MS, formatCountdown, formatAgeLabel, formatRelativeTime, isStale } from '../usageTime';
 import { applyMeterVisibility, MeterVisibilityPolicy } from './meterVisibility';
+import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
   label: string;
@@ -58,6 +60,8 @@ export interface PresentableQuotaWindowState {
 
 export interface RemoteQuotaRow {
   label: string;
+  provider?: ProviderName;
+  openAiCredits?: OpenAiCredits;
   sevenDayRemainingPercent?: number;
   fiveHourRemainingPercent?: number;
   sevenDayResetEpochSeconds?: number;
@@ -182,7 +186,7 @@ function formatProviderStatus(state: ProviderUsageState, options: FormatOptions)
 
   return {
     provider: state.provider,
-    text,
+    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined),
     tooltip: formatProviderTooltip(state, options),
     severity
   };
@@ -434,6 +438,11 @@ function formatCombinedTooltip(
 ): string {
   const lines = ['## PromptFuel', '', ...formatCombinedQuotaSummaryLines(states, options, remoteRows)];
 
+  lines.push(...formatCreditLines([
+    ...states.filter(s => s.provider === 'codex').map(s => ({ label: providerDisplayName(s, options), openAiCredits: s.openAiCredits })),
+    ...(remoteRows ?? []).filter(r => r.provider === 'codex')
+  ]));
+
   if (localLiveQuotaAttention) {
     lines.push('', LIVE_QUOTA_ATTENTION_SUMMARY);
   }
@@ -555,6 +564,7 @@ function formatCombinedQuotaWindowRow(
 function formatProviderTooltip(state: ProviderUsageState, options: FormatOptions): string {
   const label = options.normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex');
   const lines = [`## ${label} Quota`, '', ...formatQuotaSummaryLines(state, options)];
+  if (state.provider === 'codex') lines.push(...formatCreditLines([{ label, openAiCredits: state.openAiCredits }]));
 
   const freshness = formatFreshnessLine([state]);
   if (freshness) {
@@ -567,6 +577,7 @@ function formatProviderTooltip(state: ProviderUsageState, options: FormatOptions
 export interface RemoteProviderTooltipInput {
   label: string;
   provider: ProviderName;
+  openAiCredits?: OpenAiCredits;
   sevenDayRemainingPercent?: number;
   fiveHourRemainingPercent?: number;
   sevenDayResetEpochSeconds?: number;
@@ -604,8 +615,23 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
   };
 
   lines.push('', ...formatQuotaSummaryLines(fakeState, formatOptions));
+  if (input.provider === 'codex') lines.push(...formatCreditLines([input]));
 
   return lines.join('\n');
+}
+
+export function formatCreditSuffix(value: OpenAiCredits | undefined): string {
+  const balance = sanitizeOpenAiCredits(value)?.balance;
+  return balance !== undefined && balance >= 1 ? ` · ${Math.floor(balance)} cr` : '';
+}
+
+// One blank-line-separated paragraph per account: single newlines collapse in the Markdown tooltip.
+// Accounts with no balance, or less than one credit, contribute nothing.
+function formatCreditLines(accounts: ReadonlyArray<{ label: string; openAiCredits?: OpenAiCredits }>): string[] {
+  return accounts.flatMap(({ label, openAiCredits }) => {
+    const credits = sanitizeOpenAiCredits(openAiCredits);
+    return credits?.balance !== undefined && credits.balance >= 1 ? ['', `${label} OpenAI credits: ${credits.balance.toFixed(2)}`] : [];
+  });
 }
 
 function formatFreshnessLine(states: ProviderUsageState[]): string | undefined {

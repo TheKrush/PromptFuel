@@ -16,6 +16,7 @@ import {
 import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
 import { isStale } from '../usageTime';
 import { USER_AGENT } from '../version';
+import { parseOpenAiCredits } from '../quota/openAiCredits';
 
 const CACHE_FILE = 'authenticated-quota-cache.json';
 const SOCKET_TIMEOUT_MS = 5000;
@@ -38,6 +39,7 @@ const KNOWN_CODEX_PRIMARY_KEYS = new Set(CODEX_PRIMARY_WINDOW_ALIASES.map(({ ali
 export const CLAUDE_OPUS_USAGE_METER_ID = 'claude-seven-day-opus';
 
 export interface ParsedProviderQuota {
+  openAiCredits?: ProviderUsageState['openAiCredits'];
   fiveHour?: LimitWindow;
   sevenDay?: LimitWindow;
   meters?: UsageMeter[];
@@ -49,6 +51,7 @@ export interface AuthenticatedQuotaFetchOutcome {
   state: ProviderUsageState;
   success: boolean;
   retryAfterSeconds?: number;
+  creditObservation?: 'absent' | 'invalid' | 'valid';
 }
 
 interface HttpJsonResult {
@@ -83,6 +86,7 @@ export async function readAuthenticatedQuotaCache(stateDirectory: string): Promi
         const stale = isStale(state.lastUpdatedEpochMs ?? state.lastAuthenticatedRefreshEpochMs);
         result[state.provider] = {
           ...state,
+          openAiCredits: undefined,
           fiveHour: cacheWindow(state.fiveHour, authenticatedWindows.fiveHour),
           sevenDay: cacheWindow(state.sevenDay, authenticatedWindows.sevenDay),
           meters: cachedMetersForState(state),
@@ -127,6 +131,7 @@ export async function fetchAuthenticatedQuota(
  * network. Production callers pass nothing and get CODEX_HOME-aware defaults.
  */
 export interface FetchCodexQuotaOptions {
+  onAccount?: (accountId: string | undefined) => void;
   /** Override auth path (for tests). Defaults to the resolved Codex home's auth.json. */
   authPath?: string;
   /** Test seam: replaces the HTTPS JSON request so tests never touch the network. */
@@ -180,6 +185,7 @@ async function fetchCodexQuota(options: FetchCodexQuotaOptions = {}): Promise<Au
   const tokens = asRecord(auth?.tokens);
   const token = asString(tokens?.access_token);
   const accountId = asString(tokens?.account_id);
+  options.onAccount?.(accountId);
 
   if (!token) {
     return authFailure(provider, 'not_configured', 'Codex ChatGPT OAuth credentials were not found.');
@@ -203,12 +209,14 @@ async function fetchCodexQuota(options: FetchCodexQuotaOptions = {}): Promise<Au
     return httpFailure(provider, response);
   }
 
-  const quota = parseCodexQuotaPayload(asRecord(response.body));
+  const body = asRecord(response.body);
+  const quota = parseCodexQuotaPayload(body);
+  const creditObservation = body?.credits === undefined ? 'absent' : quota?.openAiCredits ? 'valid' : 'invalid';
   if (!quota) {
-    return authFailure(provider, 'parse_error', 'Codex usage response did not include recognizable 5h/7d or generic meter windows.');
+    return { ...authFailure(provider, 'parse_error', 'Codex usage response did not include recognizable 5h/7d or generic meter windows.'), creditObservation };
   }
 
-  return buildAuthenticatedQuotaSuccessOutcome(provider, quota, response.statusCode);
+  return { ...buildAuthenticatedQuotaSuccessOutcome(provider, quota, response.statusCode), creditObservation };
 }
 
 export function buildAuthenticatedQuotaSuccessOutcome(
@@ -222,6 +230,7 @@ export function buildAuthenticatedQuotaSuccessOutcome(
     success: true,
     state: {
       provider,
+      ...(provider === 'codex' && quota.openAiCredits ? { openAiCredits: { ...quota.openAiCredits, observedAtEpochMs: nowEpochMs } } : {}),
       fiveHour: quota.fiveHour,
       sevenDay: quota.sevenDay,
       meters: quota.meters,
@@ -408,13 +417,15 @@ export function parseCodexQuotaPayload(body: Record<string, unknown> | undefined
     })
   );
 
-  if (!hasParsedQuota(fiveHour, sevenDay, meters)) {
+  const openAiCredits = parseOpenAiCredits(body, Date.now());
+  if (!hasParsedQuota(fiveHour, sevenDay, meters) && !openAiCredits) {
     return undefined;
   }
 
   return {
     fiveHour,
     sevenDay,
+    ...(openAiCredits ? { openAiCredits } : {}),
     ...(meters ? { meters } : {}),
     primaryWindowObservations: {
       fiveHour: fiveHourResult.observation,

@@ -7,18 +7,19 @@ import {
   cacheMatchesCodexHome,
   codexHomeFingerprint,
   defaultCodexHome,
-  describeCodexHome,
+  nonDefaultCodexHome,
   resolveCodexAuthPath,
   resolveCodexHome,
   resolveCodexSessionsPath
 } from '../codexHome';
 
 describe('local Codex home diagnostic', () => {
-  it('reports the resolver value and selection source', () => {
-    assert.deepEqual(describeCodexHome({}), { home: defaultCodexHome(), selection: 'default' });
-    assert.deepEqual(describeCodexHome({ CODEX_HOME: '  ' }), { home: defaultCodexHome(), selection: 'default' });
+  it('names the home only when it is not the default', () => {
+    for (const env of [{}, { CODEX_HOME: '  ' }, { CODEX_HOME: defaultCodexHome() }, { CODEX_HOME: defaultCodexHome() + path.sep }]) {
+      assert.equal(nonDefaultCodexHome(env), undefined);
+    }
     const env = { CODEX_HOME: path.join('synthetic', 'isolated-home') };
-    assert.deepEqual(describeCodexHome(env), { home: resolveCodexHome(env), selection: 'environment' });
+    assert.equal(nonDefaultCodexHome(env), resolveCodexHome(env));
   });
 });
 import { getEnabledProvidersFromSources, resolveSourcesFromRaw } from '../configSources';
@@ -271,6 +272,20 @@ describe('Codex home environment isolation', () => {
         // assert.ok (not assert.equal) so a failure can never print a captured
         // bearer value — only the synthetic expectation appears in output.
         assert.ok(calls[0].authorization === `Bearer ${tokenA}`, 'quota bearer comes from the CODEX_HOME-selected auth file');
+      } finally {
+        setCodexHome(originalCodexHome);
+      }
+    });
+
+    it('reports only fixed credit diagnostic categories for a quota response', async () => {
+      setCodexHome(homeA);
+      try {
+        for (const [credits, expected] of [[undefined, 'absent'], [null, 'invalid'], [[], 'invalid'], [{ balance: 'invalid' }, 'invalid'], [{ balance: '2.75' }, 'valid']] as const) {
+          const outcome = await fetchAuthenticatedQuota('codex', {
+            requestImpl: async () => ({ ok: true, statusCode: 200, body: { ...codexQuotaBody(11), credits } })
+          });
+          assert.equal(outcome.creditObservation, expected);
+        }
       } finally {
         setCodexHome(originalCodexHome);
       }

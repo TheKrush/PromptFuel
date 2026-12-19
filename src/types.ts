@@ -1,5 +1,13 @@
 export type ProviderName = 'claude' | 'codex';
 
+export interface OpenAiCredits {
+  balance?: number;
+  unlimited?: boolean;
+  fundingSource?: 'credits' | 'subscription';
+  observedAtEpochMs: number;
+  availability: 'live' | 'cached' | 'stale';
+}
+
 export type DisplayMode = 'compact' | 'standard';
 
 export interface SourceConfigEntry {
@@ -60,6 +68,7 @@ export interface UsageMeter {
 
 export interface ProviderUsageState {
   provider: ProviderName;
+  openAiCredits?: OpenAiCredits;
   fiveHour?: LimitWindow;
   sevenDay?: LimitWindow;
   meters?: UsageMeter[];

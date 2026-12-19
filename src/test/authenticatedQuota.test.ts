@@ -21,6 +21,8 @@ import { mergeAuthenticatedFailure, mergeAuthenticatedQuotaSuccess, mergeLocalAn
 import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
 import { formatStatus } from '../display/format';
 import { ProviderUsageState } from '../types';
+import { parseOpenAiCredits, sanitizeOpenAiCredits } from '../quota/openAiCredits';
+import { createCreditObservation, readAuthRevision, sameAuthRevision } from '../quota/creditObservation';
 
 const S_EPOCH = 1_747_900_000;
 const MS_EPOCH = 1_747_900_000_000;
@@ -30,6 +32,82 @@ const FIVE_HOUR_S = 18_000;
 const SEVEN_DAY_S = 604_800;
 
 describe('authenticated quota parsing', () => {
+  it('retains a balance only while account and authentication revision remain stable', () => {
+    const store = createCreditObservation();
+    const a = { dev: 1, ino: 2, size: 3, mtimeMs: 4, ctimeMs: 5 };
+    const b = { ...a, mtimeMs: 6 };
+    const credits = { balance: 488.75, observedAtEpochMs: Date.now(), availability: 'live' as const };
+    store.observeAccount('synthetic-a');
+    store.complete(store.begin(), a, a, credits);
+    assert.equal(store.current(a, true)?.balance, 488.75);
+    assert.equal(store.current(a, true)?.availability, 'cached');
+    assert.equal(store.current(b), undefined, 'a non-poll refresh fails closed after a revision change');
+    store.observeAccount('synthetic-b');
+    store.complete(store.begin(), b, b, credits);
+    assert.equal(store.current(b)?.balance, 488.75);
+    const pending = store.begin();
+    store.invalidate();
+    store.complete(pending, b, b, credits);
+    assert.equal(store.current(b), undefined, 'an invalidated in-flight request cannot restore credits');
+    store.observeAccount('synthetic-b');
+    store.complete(store.begin(), a, b, credits);
+    assert.equal(store.current(b), undefined, 'an auth change during a request fails closed');
+    assert.equal(sameAuthRevision(undefined, undefined), false);
+  });
+
+  it('detects revision replacement and fails closed for missing metadata', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-revision-'));
+    try {
+      const marker = path.join(dir, 'synthetic-marker');
+      await fs.writeFile(marker, 'first');
+      const before = await readAuthRevision(marker);
+      assert.ok(before);
+      await fs.writeFile(marker, 'replacement-longer');
+      const after = await readAuthRevision(marker);
+      assert.equal(sameAuthRevision(before, after), false);
+      assert.equal(await readAuthRevision(path.join(dir, 'absent')), undefined);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+  it('validates credit balances, unlimited state and funding sources', () => {
+    const parse = (credits: unknown, kind?: unknown) => parseOpenAiCredits({ credits, ambient_usage: { default: { source: { kind } } } }, 100);
+    assert.deepEqual(parse({ balance: '488.75' }, 'credits'), { balance: 488.75, fundingSource: 'credits', observedAtEpochMs: 100, availability: 'live' });
+    for (const amount of ['1', '0', '.5']) assert.equal(parse({ balance: amount })?.balance, Number(amount));
+    for (const amount of [undefined, '', 'NaN', 'Infinity', '-1', -1, Infinity, {}, '0x10']) assert.equal(parse({ balance: amount }), undefined);
+    assert.deepEqual(parse({ balance: '42', unlimited: true }, 'unrecognized'), { unlimited: true, observedAtEpochMs: 100, availability: 'live' });
+    assert.equal(parse(undefined), undefined);
+    const creditsOnly = parseCodexQuotaPayload({ credits: { balance: '1.5' } });
+    assert.equal(creditsOnly?.openAiCredits?.balance, 1.5);
+    const live = buildAuthenticatedQuotaSuccessOutcome('codex', creditsOnly!, 200).state;
+    assert.equal(mergeLocalAndAuthenticated({ provider: 'codex' }, live).openAiCredits?.balance, 1.5);
+  });
+
+  it('carries credit observations independently through success, fallback and cache sanitization', () => {
+    const now = Date.now();
+    const quota = parseCodexQuotaPayload({ rate_limit: { primary_window: { used_percent: 20 } }, credits: { balance: '2.75' } });
+    assert.ok(quota?.openAiCredits);
+    const live = buildAuthenticatedQuotaSuccessOutcome('codex', quota, 200, now).state;
+    const merged = mergeAuthenticatedQuotaSuccess(undefined, live);
+    assert.equal(mergeLocalAndAuthenticated({ provider: 'codex' }, merged).openAiCredits?.balance, 2.75);
+    const failed = mergeAuthenticatedFailure(merged, { provider: 'codex', authenticatedStatus: 'network_error' }, now);
+    assert.equal(failed.openAiCredits, undefined);
+    assert.equal(sanitizeOpenAiCredits({ ...live.openAiCredits, observedAtEpochMs: 1 }, true)?.availability, 'stale');
+    const next = mergeAuthenticatedQuotaSuccess(merged, { ...live, openAiCredits: undefined });
+    assert.equal(next.openAiCredits, undefined);
+  });
+
+  it('does not persist credits in a home-scoped cache that could outlive an account switch', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-cache-'));
+    try {
+      const state: ProviderUsageState = { provider: 'codex', fiveHour: { usedPercentage: 10 }, openAiCredits: { balance: 4.5, availability: 'live', observedAtEpochMs: Date.now() } };
+      await writeAuthenticatedQuotaCache(dir, { codex: state });
+      const cached = (await readAuthenticatedQuotaCache(dir)).codex;
+      assert.equal(cached?.openAiCredits, undefined);
+      assert.equal(cached?.fiveHour?.usedPercentage, 10);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   // Legacy unstamped cache fixtures represent the historical default home.
   const inheritedCodexHome = process.env.CODEX_HOME;
   before(() => { delete process.env.CODEX_HOME; });

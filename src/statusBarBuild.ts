@@ -1,4 +1,4 @@
-import { formatRemoteProviderTooltip, quotaIndicatorForRemaining, type FormattedProviderStatus } from './display/format';
+import { formatCreditSuffix, formatRemoteProviderTooltip, quotaIndicatorForRemaining, type FormattedProviderStatus } from './display/format';
 import type { ValidatedSnapshot } from './snapshot/readMachineSnapshots';
 import { formatSourceLabel, parsePerWindowReset } from './snapshot/remoteSourceHelper';
 import type { DisplayMode, ProviderName, SourceConfigEntry } from './types';
@@ -67,9 +67,9 @@ export function buildRemoteStatusBarItems(
       }
 
       const windowSeparator = ' · ';
-      const text = windows.length > 0
+      const text = (windows.length > 0
         ? `${statusBarLabel} ${windows.join(windowSeparator)}`
-        : `${statusBarLabel} unavailable`;
+        : `${statusBarLabel} unavailable`) + formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined);
 
       const snapshotAgeMs = vs.snapshot.generatedAtEpochMs;
       const ageStr = formatAgeLabel(snapshotAgeMs, true);
@@ -77,6 +77,7 @@ export function buildRemoteStatusBarItems(
       const tooltip = formatRemoteProviderTooltip({
         label: tooltipLabel,
         provider: sp.provider as ProviderName,
+        openAiCredits: sp.openAiCredits,
         sevenDayRemainingPercent: hasSevenDay ? Math.max(0, 100 - (sevenDay as number)) : undefined,
         fiveHourRemainingPercent: hasFiveHour ? Math.max(0, 100 - (fiveHour as number)) : undefined,
         sevenDayResetEpochSeconds: sevenDayResetEpoch,
@@ -94,6 +95,8 @@ export function buildRemoteStatusBarItems(
         severity: snapshotStale ? 'warning' : 'normal',
         remoteQuotaData: {
           label: tooltipLabel,
+          provider: sp.provider,
+          openAiCredits: sp.openAiCredits,
           sevenDayRemainingPercent: hasSevenDay ? Math.max(0, 100 - (sevenDay as number)) : undefined,
           fiveHourRemainingPercent: hasFiveHour ? Math.max(0, 100 - (fiveHour as number)) : undefined,
           sevenDayResetEpochSeconds: sevenDayResetEpoch,

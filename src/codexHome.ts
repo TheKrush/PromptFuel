@@ -34,12 +34,10 @@ export function resolveCodexHome(env: NodeJS.ProcessEnv = process.env): string {
   return defaultCodexHome();
 }
 
-/** Local-only description for the status tooltip. */
-export function describeCodexHome(env: NodeJS.ProcessEnv = process.env): { home: string; selection: 'environment' | 'default' } {
-  return {
-    home: resolveCodexHome(env),
-    selection: typeof env.CODEX_HOME === 'string' && env.CODEX_HOME.trim().length > 0 ? 'environment' : 'default'
-  };
+/** The selected home when it is not `~/.codex`, for the status tooltip; otherwise undefined. */
+export function nonDefaultCodexHome(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const isDefault = codexHomeFingerprint(env) === codexHomeFingerprint({ ...env, CODEX_HOME: undefined });
+  return isDefault ? undefined : resolveCodexHome(env);
 }
 
 /** `<resolved home>/sessions` — the tree scanned for local Codex history. */

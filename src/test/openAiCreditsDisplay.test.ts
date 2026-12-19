@@ -1,0 +1,139 @@
+import { describe, it, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { formatStatus } from '../display/format';
+import { buildRemoteStatusBarItems } from '../statusBarBuild';
+import { buildMachineSnapshot, writeMachineSnapshotToPath } from '../snapshot/writeMachineSnapshot';
+import { readMachineSnapshots } from '../snapshot/readMachineSnapshots';
+import { createCreditObservation, readAuthRevision } from '../quota/creditObservation';
+import { parseCodexQuotaPayload, buildAuthenticatedQuotaSuccessOutcome } from '../providers/authenticatedQuota';
+import { mergeAuthenticatedQuotaSuccess, mergeLocalAndAuthenticated } from '../quota/merge';
+import type { OpenAiCredits, ProviderUsageState } from '../types';
+
+describe('OpenAI credit display', () => {
+  const options = { displayMode: 'compact', statusMode: 'remaining' } as const;
+  const credits = (balance: number): OpenAiCredits => ({ balance, observedAtEpochMs: Date.now(), availability: 'live' });
+  const state = (value?: OpenAiCredits): ProviderUsageState => ({ provider: 'codex', fiveHour: { usedPercentage: 25 }, openAiCredits: value });
+
+  const creditLines = (tooltip: string) => tooltip.split('\n').filter(line => line.includes('OpenAI credits'));
+
+  it('shows whole credits in status text and two decimals in the tooltip', () => {
+    for (const [amount, status, precise] of [[450.5, '450 cr', '450.50'], [1, '1 cr', '1.00']] as const) {
+      const result = formatStatus([state(credits(amount))], options);
+      assert.ok(result.text.endsWith(` · ${status}`));
+      assert.deepEqual(creditLines(result.tooltip), [`Codex OpenAI credits: ${precise}`]);
+      assert.deepEqual(creditLines(result.providers[0].tooltip), [`Codex OpenAI credits: ${precise}`]);
+    }
+  });
+
+  it('omits the credit entry without a balance of at least one', () => {
+    for (const value of [undefined, credits(0.99), credits(0), credits(-1), credits(Number.NaN)]) {
+      const result = formatStatus([state(value)], options);
+      assert.ok(!result.text.includes(' cr'));
+      assert.deepEqual(creditLines(result.tooltip), []);
+      assert.deepEqual(creditLines(result.providers[0].tooltip), []);
+      assert.ok(result.text.includes('75%'));
+    }
+  });
+
+  it('adds no credit-specific freshness text and shows nothing without a numeric balance', () => {
+    const old = { ...credits(3.25), availability: 'cached' as const, observedAtEpochMs: Date.now() - 3600000 };
+    const result = formatStatus([state(old)], options);
+    assert.ok(result.text.endsWith(' · 3 cr'));
+    assert.deepEqual(creditLines(result.tooltip), ['Codex OpenAI credits: 3.25']);
+    const unlimited = formatStatus([state({ unlimited: true, observedAtEpochMs: Date.now(), availability: 'live' })], options);
+    assert.deepEqual(creditLines(unlimited.tooltip), []);
+    assert.ok(!unlimited.text.includes(' cr'));
+  });
+
+  it('keeps local and remote balances on their own lines and sources', () => {
+    const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
+    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: true }], ['remote/codex'], {}, 'compact');
+    const result = formatStatus([state(credits(42.75))], options, remote);
+    assert.ok(result.text.includes('42 cr'));
+    assert.ok(result.text.includes('17 cr'));
+    assert.doesNotMatch(result.text, /cr \(/);
+    const lines = creditLines(result.tooltip);
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0], 'Codex OpenAI credits: 42.75');
+    assert.match(lines[1], / OpenAI credits: 17\.50$/);
+    assert.ok(result.tooltip.includes(`${lines[0]}\n\n${lines[1]}`), 'each account is its own Markdown paragraph');
+    assert.deepEqual(creditLines(remote[0].tooltip), [lines[1]]);
+    assert.equal(snapshot.providerUsage?.[0].openAiCredits?.balance, 17.5);
+  });
+
+  it('round trips optional credits and accepts older snapshots', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-test-'));
+    try {
+      const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(2.75))]);
+      await fs.writeFile(path.join(dir, 'remote-latest.json'), JSON.stringify(snapshot));
+      let result = await readMachineSnapshots({ readEnabled: true, readPath: dir });
+      assert.equal(result.snapshots[0]?.snapshot.providerUsage?.[0].openAiCredits?.balance, 2.75);
+      delete snapshot.providerUsage![0].openAiCredits;
+      await fs.writeFile(path.join(dir, 'remote-latest.json'), JSON.stringify(snapshot));
+      result = await readMachineSnapshots({ readEnabled: true, readPath: dir });
+      assert.equal(result.snapshots.length, 1);
+      assert.equal(result.snapshots[0].snapshot.providerUsage?.[0].openAiCredits, undefined);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('strips an invalidated observation before snapshot publication', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-publish-'));
+    try {
+      const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(3.5))]);
+      const file = path.join(dir, 'remote-latest.json');
+      let checks = 0;
+      await writeMachineSnapshotToPath(file, snapshot, async () => ++checks === 1);
+      const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+      assert.equal(saved.providerUsage[0].openAiCredits, undefined);
+      assert.equal(saved.providerUsage[0].fiveHourUsedPercent, 25);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('reports a failed corrective write instead of hiding it', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-correction-'));
+    const fsModule = require('node:fs/promises') as typeof import('node:fs/promises');
+    const originalWrite = fsModule.writeFile;
+    let writes = 0;
+    const stub = mock.method(fsModule, 'writeFile', (async (...args: Parameters<typeof originalWrite>) => {
+      if (++writes === 2) throw new Error('synthetic correction failure');
+      return originalWrite(...args);
+    }) as typeof originalWrite);
+    try {
+      const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(3.5))]);
+      let checks = 0;
+      await assert.rejects(writeMachineSnapshotToPath(path.join(dir, 'remote-latest.json'), snapshot, async () => ++checks < 3), /synthetic correction failure/);
+    } finally {
+      stub.mock.restore();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('carries a synthetic observation through a skipped poll and rejects a changed revision at publication', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-credit-flow-'));
+    try {
+      const marker = path.join(dir, 'synthetic-marker');
+      await fs.writeFile(marker, 'first');
+      const before = await readAuthRevision(marker);
+      const store = createCreditObservation();
+      const parsed = parseCodexQuotaPayload({ rate_limit: { primary_window: { used_percent: 25 } }, credits: { balance: '488.75' } })!;
+      store.observeAccount('synthetic-account');
+      const live = buildAuthenticatedQuotaSuccessOutcome('codex', parsed, 200).state;
+      store.complete(store.begin(), before, before, live.openAiCredits);
+      const cached = mergeAuthenticatedQuotaSuccess(undefined, live);
+      cached.openAiCredits = store.current(await readAuthRevision(marker), true);
+      const merged = mergeLocalAndAuthenticated({ provider: 'codex' }, cached);
+      assert.match(formatStatus([merged], options).text, /488 cr/);
+      const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [merged]);
+      await fs.writeFile(marker, 'changed-revision');
+      const file = path.join(dir, 'remote-latest.json');
+      await writeMachineSnapshotToPath(file, snapshot, async () => Boolean(store.current(await readAuthRevision(marker))));
+      assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).providerUsage[0].openAiCredits, undefined);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
+});

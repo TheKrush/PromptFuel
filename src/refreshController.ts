@@ -1,6 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { getConfig } from './config';
+import { codexHomeFingerprint, resolveCodexAuthPath } from './codexHome';
+import { createCreditObservation, readAuthRevision } from './quota/creditObservation';
 import { formatStatus } from './display/format';
 import { buildStatusHoverModelBreakdown, type HistoryModelUsage, STATUS_HOVER_MODEL_ESTIMATE_WINDOW_DAYS } from './display/modelBreakdown';
 import { logPromptFuel } from './logger';
@@ -93,6 +95,9 @@ export interface RefreshOptions {
 }
 
 const MIN_BYPASS_BACKOFF_INTERVAL_MS = 60_000;
+const creditObservation = createCreditObservation();
+let creditScope: string | undefined;
+let creditLifecycleEpoch = 0;
 
 const authState = {
   cache: {} as Partial<Record<ProviderName, ProviderUsageState>>,
@@ -183,6 +188,26 @@ export function initRefreshController(deps: {
 
 export function disposeRefreshController(): void {
   disposed = true;
+  creditLifecycleEpoch++;
+  creditObservation.invalidate();
+}
+
+function clearVisibleCodexCredits(): void {
+  let cleared = false;
+  for (const state of [authState.cache.codex, ...latest.providerStates, ...(lastStatusContext?.states ?? [])]) {
+    if (state?.provider === 'codex' && state.openAiCredits) {
+      state.openAiCredits = undefined;
+      cleared = true;
+    }
+  }
+  // Republish only when a balance was actually removed; otherwise this would repaint older data mid-refresh.
+  if (cleared) publishStatusFromLatest();
+}
+
+async function currentCodexCredits(cached = false) {
+  const credits = creditObservation.current(await readAuthRevision(resolveCodexAuthPath()), cached);
+  if (!credits) clearVisibleCodexCredits();
+  return credits;
 }
 
 function logFoldWarningsOnce(warnings: string[] | undefined): void {
@@ -235,6 +260,7 @@ function logAuthenticatedQuotaOutcome(outcome: AuthenticatedQuotaFetchOutcome): 
   logPromptFuel(
     `Authenticated refresh completed provider=${outcome.provider} outcome=${outcome.success ? 'success' : outcome.state.authenticatedStatus ?? 'failure'}`
     + ` http=${statusCategory} source=${sourceKind} 5h=${fiveHour} 7d=${sevenDay}`
+    + (outcome.creditObservation ? ` credits=${outcome.creditObservation}` : '')
   );
 }
 
@@ -441,9 +467,19 @@ export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
 
 async function performRefresh(options: RefreshOptions): Promise<void> {
   const cfg = getConfig();
+  const refreshEpoch = creditLifecycleEpoch;
   const mergeOptions: QuotaMergeOptions = { freshResetToleranceSeconds: cfg.freshResetToleranceSeconds };
+  const canUseCodexCredit = cfg.enabledProviders.includes('codex') && cfg.authenticatedQuota.providers.includes('codex');
+  const scope = `${codexHomeFingerprint()}\0${cfg.stateDirectory}`;
+  if (scope !== creditScope || !canUseCodexCredit) {
+    creditObservation.invalidate();
+    clearVisibleCodexCredits();
+    creditScope = scope;
+  }
   await fs.mkdir(cfg.stateDirectory, { recursive: true }).catch(err => logSwallowedError('state directory mkdir', err));
   authState.cache = await readAuthenticatedQuotaCache(cfg.stateDirectory);
+  const remembered = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
+  if (remembered) authState.cache.codex = { ...(authState.cache.codex ?? { provider: 'codex' }), openAiCredits: remembered };
 
   const statesByProvider: Partial<Record<ProviderName, ProviderUsageState>> = {};
   if (cfg.enabledProviders.includes('claude')) {
@@ -465,6 +501,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   // Layer A: publish cached/local quota status immediately -- before the local Codex
   // session scan, the authenticated network round trip, history, or snapshot work --
   // so the status bar reflects usage and reset timers right away.
+  if (statesByProvider.codex) statesByProvider.codex.openAiCredits = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
   publishEarlyStatus(cfg, cfg.enabledProviders
     .map(provider => statesByProvider[provider])
     .filter((state): state is ProviderUsageState => Boolean(state)));
@@ -504,8 +541,21 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
       }
 
       logPromptFuel(`Authenticated refresh started provider=${provider}`);
-      const outcome = await fetchAuthenticatedQuota(provider);
+      const before = provider === 'codex' ? await readAuthRevision(resolveCodexAuthPath()) : undefined;
+      let generation = creditObservation.begin();
+      const outcome = await fetchAuthenticatedQuota(provider, provider === 'codex' ? { onAccount: account => {
+        if (refreshEpoch === creditLifecycleEpoch && generation === creditObservation.begin()) {
+          if (creditObservation.observeAccount(account)) clearVisibleCodexCredits();
+          generation = creditObservation.begin();
+        }
+      } } : {});
       logAuthenticatedQuotaOutcome(outcome);
+      if (provider === 'codex') {
+        const after = await readAuthRevision(resolveCodexAuthPath());
+        if (outcome.success && refreshEpoch === creditLifecycleEpoch) creditObservation.complete(generation, before, after, outcome.state.openAiCredits);
+        else creditObservation.invalidate();
+        outcome.state.openAiCredits = await currentCodexCredits();
+      }
       if (outcome.success) {
         const nextRefresh = Date.now() + cfg.refreshIntervalMinutes * 60 * 1000;
         authState.nextPollEpochMs[provider] = nextRefresh;
@@ -549,6 +599,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   const states = effectiveProviders
     .map(provider => statesByProvider[provider])
     .filter((state): state is ProviderUsageState => Boolean(state));
+  for (const state of states) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
   latest.providerStates = states;
 
   const readResult: ReadSnapshotResult = await readMachineSnapshots({
@@ -724,6 +775,8 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   }
 
   markSnapshotSelfWriteTargets(cfg);
+  for (const state of latest.providerStates) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
+  const snapshotGeneration = creditObservation.begin();
   await writeMachineSnapshotIfEnabled(
     {
       enabled: cfg.snapshot.enabled,
@@ -733,7 +786,8 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     cfg.stateDirectory,
     latest.providerStates,
     Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
-    Object.keys(historyData).length > 0 ? historyData : undefined
+    Object.keys(historyData).length > 0 ? historyData : undefined,
+    async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch
   ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
 
   const resetRefreshPlan = getNextResetRefreshPlan(states, {

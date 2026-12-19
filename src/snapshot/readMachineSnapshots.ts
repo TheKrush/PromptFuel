@@ -17,6 +17,7 @@ import { formatCountdown } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
+import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface SnapshotReaderConfig {
   readEnabled: boolean;
@@ -172,6 +173,7 @@ function isValidSnapshotProviderV2(value: unknown): value is SnapshotProviderUsa
   }
 
   const v2 = value as unknown as Record<string, unknown>;
+  if (v2.openAiCredits !== undefined && (v2.provider !== 'codex' || !sanitizeOpenAiCredits(v2.openAiCredits))) return false;
   // Unrecognized provider-entry fields are ignored (forward-compatible), not rejected.
   // Known fields are still type-validated below; malformed known fields still reject.
 

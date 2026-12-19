@@ -43,7 +43,7 @@ export function mergeLocalAndAuthenticated(
   options?: QuotaMergeOptions
 ): ProviderUsageState {
   const localWithMetadata = annotateStateWindows(local, options);
-  if (!authenticated || !stateHasQuota(authenticated)) {
+  if (!authenticated || (!stateHasQuota(authenticated) && !authenticated.openAiCredits)) {
     return localWithMetadata;
   }
 
@@ -66,6 +66,7 @@ export function mergeLocalAndAuthenticated(
 
   return {
     ...localWithMetadata,
+    openAiCredits: authenticatedWithMetadata.openAiCredits,
     fiveHour: fiveHour.window,
     sevenDay: sevenDay.window,
     meters: meters.meters,
@@ -102,6 +103,7 @@ export function mergeAuthenticatedQuotaSuccess(
 
     return {
       ...base,
+      openAiCredits: annotated.openAiCredits,
       fiveHour: fiveHour.window,
       sevenDay: sevenDay.window,
       meters: annotated.meters ?? nonExpiredMeters(current?.meters),
@@ -125,6 +127,7 @@ export function mergeAuthenticatedQuotaSuccess(
 
   return {
     ...base,
+    openAiCredits: annotated.openAiCredits,
     fiveHour: annotated.fiveHour ?? nonExpiredWindow(current?.fiveHour),
     sevenDay: annotated.sevenDay ?? nonExpiredWindow(current?.sevenDay),
     meters: annotated.meters ?? nonExpiredMeters(current?.meters),
@@ -155,6 +158,7 @@ export function mergeAuthenticatedFailure(
 
   return {
     ...fallback,
+    openAiCredits: undefined,
     lastAuthenticatedRefreshEpochMs: failure.lastAuthenticatedRefreshEpochMs,
     nextAuthenticatedRefreshEpochMs: failure.nextAuthenticatedRefreshEpochMs,
     authenticatedStatus: failure.authenticatedStatus,

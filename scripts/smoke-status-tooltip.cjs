@@ -60,13 +60,13 @@ function main() {
       process.env.CODEX_HOME = 'synthetic/<unsafe>[home]';
       const item = { show() {} };
       applyStatusBarItem(item, 'status', 'tooltip', true);
-      assert.deepEqual(item.tooltip.text, ['Codex home (CODEX_HOME): synthetic/<unsafe>[home]']);
+      assert.deepEqual(item.tooltip.text, ['Codex home: synthetic/<unsafe>[home]']);
       assert.ok(!item.tooltip.value.includes('<unsafe>'), 'home is passed as text, not Markdown');
       applyStatusBarItem(item, 'status', 'tooltip', false);
       assert.deepEqual(item.tooltip.text, [], 'disabled Codex omits the diagnostic');
       delete process.env.CODEX_HOME;
       applyStatusBarItem(item, 'status', 'tooltip', true);
-      assert.match(item.tooltip.text[0], /^Codex home \(default\): /);
+      assert.deepEqual(item.tooltip.text, [], 'the default home is not shown');
     } finally {
       Module._load = originalLoad;
       if (originalHome === undefined) delete process.env.CODEX_HOME;

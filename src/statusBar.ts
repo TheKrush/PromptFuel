@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { describeCodexHome } from './codexHome';
+import { nonDefaultCodexHome } from './codexHome';
 
 export { buildRemoteStatusBarItems } from './statusBarBuild';
 
@@ -21,10 +21,10 @@ export function applyStatusBarItem(
   item.text = text;
   const md = new vscode.MarkdownString(tooltip, true);
   md.supportHtml = true;
-  if (showCodexHome) {
-    const selected = describeCodexHome();
+  const home = showCodexHome ? nonDefaultCodexHome() : undefined;
+  if (home) {
     md.appendMarkdown('\n\n');
-    md.appendText(`Codex home (${selected.selection === 'environment' ? 'CODEX_HOME' : 'default'}): ${selected.home}`);
+    md.appendText(`Codex home: ${home}`);
   }
   item.tooltip = md;
   item.show();

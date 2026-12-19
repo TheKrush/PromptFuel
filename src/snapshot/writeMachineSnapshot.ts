@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { ProviderUsageState, LimitWindow, QuotaSourceKind } from '../types';
 import type { UsageDashboardSourceConfidence } from '../panel/usageDashboardModel';
 import { EXTENSION_VERSION } from '../version';
+import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 import type {
   SnapshotProviderUsageV2,
   SnapshotHistoryBucket,
@@ -282,7 +283,7 @@ function buildProviderUsage(
   _extraContributions?: ModelContributionInput[],
   historyInput?: ProviderHistoryInput
 ): SnapshotProviderUsageV2 | undefined {
-  if (!state.fiveHour && !state.sevenDay && !(state.meters?.length)) {
+  if (!state.fiveHour && !state.sevenDay && !(state.meters?.length) && !(state.provider === 'codex' && sanitizeOpenAiCredits(state.openAiCredits))) {
     return undefined;
   }
 
@@ -298,6 +299,9 @@ function buildProviderUsage(
     source: mapSourceKind(kind),
     sourceConfidence: deriveSourceConfidence(state.authenticatedStatus, kind, state.stale)
   };
+
+  const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits) : undefined;
+  if (credits) base.openAiCredits = credits;
 
   const fiveHourReset = safePositiveNumber(state.fiveHour?.resetsAtEpochSeconds);
   const sevenDayReset = safePositiveNumber(state.sevenDay?.resetsAtEpochSeconds);
@@ -344,16 +348,28 @@ export function buildMachineSnapshot(
 
 export async function writeMachineSnapshotToPath(
   filePath: string,
-  snapshot: PromptFuelMachineSnapshotV2
+  snapshot: PromptFuelMachineSnapshotV2,
+  creditStillCurrent?: () => Promise<boolean>
 ): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
 
   const tmpPath = filePath + '.tmp.' + process.pid + '.' + Date.now();
-  const json = JSON.stringify(snapshot, null, 2) + '\n';
+  const withoutCredits = () => ({ ...snapshot, providerUsage: snapshot.providerUsage?.map(({ openAiCredits: _credits, ...provider }) => provider) });
+  const hasCredits = Boolean(snapshot.providerUsage?.some(provider => provider.openAiCredits));
   try {
-    await fs.writeFile(tmpPath, json, 'utf-8');
+    let include = !hasCredits || !creditStillCurrent || await creditStillCurrent();
+    await fs.writeFile(tmpPath, JSON.stringify(include ? snapshot : withoutCredits(), null, 2) + '\n', 'utf-8');
+    if (include && hasCredits && creditStillCurrent && !(await creditStillCurrent())) {
+      include = false;
+      await fs.writeFile(tmpPath, JSON.stringify(withoutCredits(), null, 2) + '\n', 'utf-8');
+    }
     await fs.rename(tmpPath, filePath);
+    // Best-effort correction if the observation was invalidated while publishing. If this write
+    // fails, a snapshot with a superseded balance can remain until the next refresh rewrites it.
+    if (include && hasCredits && creditStillCurrent && !(await creditStillCurrent())) {
+      await writeMachineSnapshotToPath(filePath, withoutCredits());
+    }
   } catch (error) {
     await cleanupTempSnapshotFile(tmpPath);
     throw error;
@@ -365,7 +381,8 @@ export async function writeMachineSnapshotIfEnabled(
   stateDirectory: string,
   states: ProviderUsageState[],
   extraModelData?: Record<string, ModelContributionInput[]>,
-  historyData?: Record<string, ProviderHistoryInput | undefined>
+  historyData?: Record<string, ProviderHistoryInput | undefined>,
+  creditStillCurrent?: () => Promise<boolean>
 ): Promise<string[]> {
   if (!config.enabled) {
     return [];
@@ -377,7 +394,7 @@ export async function writeMachineSnapshotIfEnabled(
   const fileName = `${machineLabel}-latest.json`;
 
   await cleanupSnapshotFiles(snapshotDir);
-  await writeMachineSnapshotToPath(path.join(snapshotDir, fileName), snapshot);
+  await writeMachineSnapshotToPath(path.join(snapshotDir, fileName), snapshot, creditStillCurrent);
   const diagnostics = (await writeSnapshotHistoryArchives(snapshotDir, snapshot, machineLabel))
     .map(message => `[internal storage] ${message}`);
 
@@ -385,7 +402,7 @@ export async function writeMachineSnapshotIfEnabled(
     const syncDir = path.resolve(config.path);
     await fs.mkdir(syncDir, { recursive: true });
     await cleanupSnapshotFiles(syncDir);
-    await writeMachineSnapshotToPath(path.join(syncDir, fileName), snapshot);
+    await writeMachineSnapshotToPath(path.join(syncDir, fileName), snapshot, creditStillCurrent);
     diagnostics.push(...(await writeSnapshotHistoryArchives(syncDir, snapshot, machineLabel))
       .map(message => `[snapshot.path folder] ${message}`));
   }

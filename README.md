@@ -65,7 +65,7 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 #### Codex
 
 - Reads: `~/.codex/auth.json`, or `$CODEX_HOME/auth.json` when the `CODEX_HOME` environment variable is set to a non-empty value (the same selected home provides the `sessions/` tree scanned for local Codex history)
-- Contacts: `chatgpt.com/backend-api/wham/usage`
+- Contacts: `chatgpt.com/backend-api/wham/usage`. When the response reports at least one OpenAI credit, the status bar and tooltip show the balance. Shared snapshots include it; a filesystem failure can leave an outdated balance in a snapshot until the next refresh.
 - Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes; choosing a different date range fetches immediately, and re-requesting the same range is limited to once every 30 seconds):
   - `chatgpt.com/backend-api/wham/usage/plan_limit_history?days=N`
   - `chatgpt.com/backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day`
@@ -81,7 +81,7 @@ These are unofficial, undocumented usage endpoints. They are not part of any pub
 
 PromptFuel resolves the Codex home from the `CODEX_HOME` environment variable when it is set to a non-empty value; otherwise the historical `~/.codex` default applies, so existing installs behave exactly as before. The selected home consistently drives Codex session scanning, correlated day-bucket accounting, session file watchers, authenticated Codex quota, and OpenAI Analytics authentication. A configured home that is missing or unreadable degrades to a safe not-configured state — PromptFuel never silently falls back to another environment's default home.
 
-When Codex is enabled, the local status tooltip shows the selected home and whether it came from `CODEX_HOME` or the default. Check it after starting an isolated environment: if its launcher omits `CODEX_HOME`, PromptFuel cannot infer the intended home and will use the default. The displayed path is local and is not included in shared snapshots.
+When `CODEX_HOME` points somewhere other than `~/.codex`, the status tooltip shows that path. If you expect it and it is missing, the environment's launcher did not set `CODEX_HOME` and PromptFuel is using the default.
 
 To run two independent Codex environments on one machine (for example a primary VS Code install and an isolated secondary install):
 

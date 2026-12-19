@@ -1,5 +1,5 @@
 import type { UsageDashboardSourceConfidence } from '../panel/usageDashboardModel';
-import type { UsageMeterScope } from '../types';
+import type { UsageMeterScope, OpenAiCredits } from '../types';
 
 export type SnapshotProviderName = 'claude' | 'codex';
 
@@ -66,6 +66,7 @@ export interface SnapshotBucketModel {
 /** Per-provider source entry with optional history payload. */
 export interface SnapshotProviderUsageV2 {
   provider: SnapshotProviderName;
+  openAiCredits?: OpenAiCredits;
   sourceLabel: string;
   fiveHourUsedPercent?: number;
   sevenDayUsedPercent?: number;

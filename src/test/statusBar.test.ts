@@ -111,6 +111,8 @@ describe('buildRemoteStatusBarItems', () => {
     assert.equal(items[0].severity, 'normal');
     assert.deepEqual(items[0].remoteQuotaData, {
       label: 'Codex \u00B7 WATCHER',
+      provider: 'codex',
+      openAiCredits: undefined,
       sevenDayRemainingPercent: 65,
       fiveHourRemainingPercent: 22,
       sevenDayResetEpochSeconds: 1_900_000_000,
