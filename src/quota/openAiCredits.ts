@@ -33,5 +33,3 @@ export function sanitizeOpenAiCredits(value: unknown, cached = false): OpenAiCre
   const availability = cached ? (isStale(input.observedAtEpochMs) ? 'stale' : 'cached') : input.availability === 'live' ? 'live' : isStale(input.observedAtEpochMs) ? 'stale' : 'cached';
   return { ...(amount !== undefined ? { balance: amount } : {}), ...(unlimited ? { unlimited: true } : {}), ...(fundingSource ? { fundingSource } : {}), observedAtEpochMs: input.observedAtEpochMs, availability };
 }
-
-

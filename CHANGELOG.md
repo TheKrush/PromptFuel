@@ -2,7 +2,7 @@
 
 ## 1.0.28
 
-**Development build:** OpenAI Analytics normalizes unrecognized provider identifiers into aggregate categories and rebuilds cached data before display.
+OpenAI Analytics normalizes unrecognized provider identifiers into aggregate categories and rebuilds cached data before display.
 
 **Included in this release:**
 
@@ -16,7 +16,7 @@
 
 **Scope notes:**
 
-* Selection is environment-based (`CODEX_HOME`), not a new setting or command: existing single-instance behavior is unchanged when `CODEX_HOME` is unset or empty. An explicitly configured home that is missing or unreadable degrades to a safe not-configured state and never falls back to another environment's default home. Per-instance VS Code storage, snapshot aggregation, and `promptFuel.sources` configuration are unchanged, except that the cached Codex quota and analytics files are stamped with a opaque fingerprint of the selected Codex home and ignored when it differs, so a changed `CODEX_HOME` never shows another home's cached figures; OpenAI Analytics requests are made only while the Codex source is enabled; the README documents isolated-environment setup, distinct `promptFuel.snapshot.machineLabel` identities, and Codex-only source configuration.
+* Selection is environment-based (`CODEX_HOME`), not a new setting or command: existing single-instance behavior is unchanged when `CODEX_HOME` is unset or empty. An explicitly configured home that is missing or unreadable degrades to a safe not-configured state and never falls back to another environment's default home. Per-instance VS Code storage, snapshot aggregation, and `promptFuel.sources` configuration are unchanged, except that the cached Codex quota and analytics files are stamped with an opaque fingerprint of the selected Codex home and ignored when it differs, so a changed `CODEX_HOME` never shows another home's cached figures; OpenAI Analytics requests are made only while the Codex source is enabled; the README documents isolated-environment setup, distinct `promptFuel.snapshot.machineLabel` identities, and Codex-only source configuration.
 * No new settings or commands, and no credential collection: the tab reuses the existing Codex auth file in memory only. No token, authorization header, or account identifier reaches the view model, cache, logs, or tests; the account renders under a generic "ChatGPT account" label.
 * No API-equivalent cost estimate is shown for these totals: the endpoints do not attribute absolute tokens to models with token categories, so that card stays unavailable with an explanation instead of manufacturing model-level counts. `credits` values are provider-reported credits, not currency.
 * The three endpoints are unofficial and undocumented and may change without notice; each payload is parsed defensively against known shapes, and unrecognized responses surface as parse-error statuses rather than raw payloads.
