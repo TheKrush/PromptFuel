@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { resolveClaudeProjectsPath } from '../claudeHome';
 
 export interface ClaudeTodayUsageBucket {
   available: boolean;
@@ -83,7 +83,7 @@ interface ClaudeHistoryUsageSample extends ClaudeUsageSample {
 }
 
 export function defaultClaudeProjectsPath(): string {
-  return path.join(os.homedir(), '.claude', 'projects');
+  return resolveClaudeProjectsPath();
 }
 
 export async function readClaudeRecentUsageHistory(

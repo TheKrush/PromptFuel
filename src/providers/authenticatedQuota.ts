@@ -1,6 +1,5 @@
 import * as fs from 'node:fs/promises';
 import * as https from 'node:https';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   AuthenticatedQuotaStatus,
@@ -13,6 +12,7 @@ import {
   UsageMeter,
   UsageMeterScope
 } from '../types';
+import { cacheMatchesClaudeHome, claudeHomeFingerprint, resolveClaudeCredentialsPath } from '../claudeHome';
 import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
 import { isStale } from '../usageTime';
 import { USER_AGENT } from '../version';
@@ -65,12 +65,14 @@ export async function readAuthenticatedQuotaCache(stateDirectory: string): Promi
   const file = path.join(stateDirectory, CACHE_FILE);
   try {
     const raw = await fs.readFile(file, 'utf8');
-    const parsed = JSON.parse(raw) as { providers?: ProviderUsageState[]; codexHomeId?: unknown };
+    const parsed = JSON.parse(raw) as { providers?: ProviderUsageState[]; codexHomeId?: unknown; claudeHomeId?: unknown };
     const result: Partial<Record<ProviderName, ProviderUsageState>> = {};
     // Codex quota cached for a different CODEX_HOME must not be shown as this home's quota.
     const codexCacheMatchesHome = cacheMatchesCodexHome(parsed.codexHomeId);
+    // Likewise for Claude quota cached for a different CLAUDE_CONFIG_DIR.
+    const claudeCacheMatchesHome = cacheMatchesClaudeHome(parsed.claudeHomeId);
     for (const state of parsed.providers ?? []) {
-      if (state.provider === 'claude') {
+      if (state.provider === 'claude' && claudeCacheMatchesHome) {
         const { authenticatedWindows: _authenticatedWindows, ...legacyClaudeState } = state;
         result[state.provider] = {
           ...legacyClaudeState,
@@ -112,7 +114,7 @@ export async function writeAuthenticatedQuotaCache(
     .map(sanitizeAuthenticatedState);
 
   await fs.mkdir(stateDirectory, { recursive: true });
-  await fs.writeFile(path.join(stateDirectory, CACHE_FILE), JSON.stringify({ codexHomeId: codexHomeFingerprint(), providers }, undefined, 2), 'utf8');
+  await fs.writeFile(path.join(stateDirectory, CACHE_FILE), JSON.stringify({ codexHomeId: codexHomeFingerprint(), claudeHomeId: claudeHomeFingerprint(), providers }, undefined, 2), 'utf8');
 }
 
 export async function fetchAuthenticatedQuota(
@@ -145,7 +147,7 @@ export interface FetchCodexQuotaOptions {
 
 async function fetchClaudeQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
   const provider: ProviderName = 'claude';
-  const credentialsPath = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), '.credentials.json');
+  const credentialsPath = resolveClaudeCredentialsPath();
   const credential = await readJsonObject(credentialsPath);
   const oauth = asRecord(credential?.claudeAiOauth);
   const token = asString(oauth?.accessToken);

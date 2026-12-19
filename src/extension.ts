@@ -63,7 +63,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       combinedStatusItem,
       text,
       tooltip,
-      getConfig().enabledProviders.includes('codex')
+      getConfig().enabledProviders.includes('codex'),
+      getConfig().enabledProviders.includes('claude')
     ),
     onHistoryFullyLoaded: () => {
       // A plain info message with no action buttons; VS Code auto-dismisses it

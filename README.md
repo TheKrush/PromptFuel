@@ -59,7 +59,7 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 
 #### Claude
 
-- Reads: `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json` when that environment variable is set)
+- Reads: `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR/.credentials.json` when that environment variable is set; the same directory provides the `projects/` tree scanned for local Claude history)
 - Contacts: `api.anthropic.com/api/oauth/usage`
 
 #### Codex
@@ -82,6 +82,8 @@ These are unofficial, undocumented usage endpoints. They are not part of any pub
 PromptFuel resolves the Codex home from the `CODEX_HOME` environment variable when it is set to a non-empty value; otherwise the historical `~/.codex` default applies, so existing installs behave exactly as before. The selected home consistently drives Codex session scanning, correlated day-bucket accounting, session file watchers, authenticated Codex quota, and OpenAI Analytics authentication. A configured home that is missing or unreadable degrades to a safe not-configured state — PromptFuel never silently falls back to another environment's default home.
 
 When `CODEX_HOME` points somewhere other than `~/.codex`, the status tooltip shows that path. If you expect it and it is missing, the environment's launcher did not set `CODEX_HOME` and PromptFuel is using the default.
+
+`CLAUDE_CONFIG_DIR` works the same way for Claude: it selects the sessions, credentials and quota cache, and the tooltip shows it when it is not `~/.claude`. Set it in the environment VS Code starts from; a value set only in Claude Code's own settings does not reach PromptFuel. A custom status line or hook that writes PromptFuel's `claude.json` for a non-default directory must include `"claudeConfigDir": "<that directory>"`, or the file is ignored (omit the field for the default). As with Codex, give each Claude directory its own VS Code user-data directory and machine label: history archived under a label stays with that label even if you later point it at a different directory.
 
 To run two independent Codex environments on one machine (for example a primary VS Code install and an isolated secondary install):
 

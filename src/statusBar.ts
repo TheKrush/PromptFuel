@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { nonDefaultClaudeHome } from './claudeHome';
 import { nonDefaultCodexHome } from './codexHome';
 
 export { buildRemoteStatusBarItems } from './statusBarBuild';
@@ -16,15 +17,21 @@ export function applyStatusBarItem(
   item: vscode.StatusBarItem,
   text: string,
   tooltip: string,
-  showCodexHome = false
+  showCodexHome = false,
+  showClaudeHome = false
 ): void {
   item.text = text;
   const md = new vscode.MarkdownString(tooltip, true);
   md.supportHtml = true;
-  const home = showCodexHome ? nonDefaultCodexHome() : undefined;
-  if (home) {
-    md.appendMarkdown('\n\n');
-    md.appendText(`Codex home: ${home}`);
+  const homes = [
+    ['Codex home', showCodexHome ? nonDefaultCodexHome() : undefined],
+    ['Claude home', showClaudeHome ? nonDefaultClaudeHome() : undefined]
+  ];
+  for (const [label, home] of homes) {
+    if (home) {
+      md.appendMarkdown('\n\n');
+      md.appendText(`${label}: ${home}`);
+    }
   }
   item.tooltip = md;
   item.show();

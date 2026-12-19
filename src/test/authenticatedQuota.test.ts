@@ -31,6 +31,9 @@ const ISO_S = Math.floor(Date.parse(ISO_STR) / 1000);
 const FIVE_HOUR_S = 18_000;
 const SEVEN_DAY_S = 604_800;
 
+// Unstamped legacy Claude caches belong to the default directory only; these tests are about that directory.
+delete process.env.CLAUDE_CONFIG_DIR;
+
 describe('authenticated quota parsing', () => {
   it('retains a balance only while account and authentication revision remain stable', () => {
     const store = createCreditObservation();

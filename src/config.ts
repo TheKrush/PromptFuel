@@ -2,6 +2,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { resolveCodexSessionsPath } from './codexHome';
+import { resolveClaudeProjectsPath } from './claudeHome';
 import { DisplayMode, ProviderName, SourceConfigEntry } from './types';
 import {
   resolveConfiguredSourcesFromInspection,
@@ -81,7 +82,7 @@ export function getConfig(): PromptFuelConfig {
     normalizedSources,
     refreshIntervalMinutes,
     stateDirectory: internalStateDirectoryOverride || defaultStateDirectory(),
-    claudeProjectsPath: path.join(os.homedir(), '.claude', 'projects'),
+    claudeProjectsPath: resolveClaudeProjectsPath(),
     authenticatedQuota: {
       providers: authenticatedProviders,
       refreshIntervalMinutes

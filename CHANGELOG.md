@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Included in this release:**
+
+* `CLAUDE_CONFIG_DIR` now selects Claude session history and watchers as well as credentials, and cached Claude quota is kept per directory. The tooltip shows the directory when it is not `~/.claude`.
+* For a non-default directory, a status line or hook that writes `claude.json` must now include `claudeConfigDir`.
+
 ## 1.0.28
 
 OpenAI Analytics normalizes unrecognized provider identifiers into aggregate categories and rebuilds cached data before display.
