@@ -150,8 +150,43 @@ describe('pricing estimates', () => {
   });
 
   it('does not let new Claude model ids inherit unrelated rates', () => {
-    for (const unknown of ['claude-haiku-5-6', 'claude-haiku-5', 'claude-sonnet-5-6', 'claude-haiku-5-5-fast']) {
-      assert.equal(findConfiguredModelPricing('claude', unknown, '2026-10-15'), undefined, unknown);
+    for (const unknown of ['claude-haiku-5-6', 'claude-haiku-5', 'claude-sonnet-5-6-fast', 'claude-opus-5-7', 'claude-haiku-5-5-fast']) {
+      assert.equal(findConfiguredModelPricing('claude', unknown, '2026-12-21'), undefined, unknown);
+    }
+  });
+
+  it('resolves Claude Opus 5.6 and Sonnet 5.6 to their own rows without inheriting older models', () => {
+    const cases = [
+      { model: 'claude-opus-5-6', input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+      { model: 'claude-sonnet-5-6', input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
+    ];
+    for (const c of cases) {
+      for (const modelName of [c.model, `${c.model}-20261221`]) {
+        const rate = findConfiguredModelPricing('claude', modelName, '2026-12-21');
+        assert.ok(rate, modelName);
+        assert.equal(rate.matchedModel, c.model);
+        assert.equal(rate.inputPerMillion, c.input);
+        assert.equal(rate.outputPerMillion, c.output);
+        assert.equal(rate.cacheWritePerMillion, c.cacheWrite);
+        assert.equal(rate.cacheReadPerMillion, c.cacheRead);
+      }
+      assert.equal(findConfiguredModelPricing('claude', c.model, '2026-12-20'), undefined, c.model);
+    }
+
+    const fast = findConfiguredModelPricing('claude', 'claude-opus-5-6-fast', '2026-12-21');
+    assert.ok(fast);
+    assert.equal(fast.matchedModel, 'claude-opus-5-6-fast');
+    assert.equal(fast.inputPerMillion, 8);
+    assert.equal(fast.outputPerMillion, 40);
+
+    for (const model of ['claude-opus-5-6-fast', 'claude-opus-5-5-fast']) {
+      const rate = findConfiguredModelPricing('claude', model, '2026-12-21');
+      assert.equal(rate?.cacheReadPerMillion, 0.4, model);
+      assert.equal(rate?.cacheWritePerMillion, 10, model);
+    }
+
+    for (const older of ['claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-5-fast', 'claude-sonnet-5', 'claude-sonnet-5-5']) {
+      assert.equal(findConfiguredModelPricing('claude', older, '2026-12-21')?.matchedModel, older);
     }
   });
 
