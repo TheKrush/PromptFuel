@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.30
+
+PromptFuel now prices usage from Claude Opus 5.6 and Claude Sonnet 5.6.
+
+**Included in this release:**
+
+* Added API-equivalent pricing for Claude Opus 5.6 and Claude Sonnet 5.6, plus an Opus 5.6 fast-mode entry for model IDs that name it. Without this, totals estimated their usage at the fallback rate for unrecognized Claude models and the model breakdown showed it as unpriced.
+* Corrected the prompt-cache read rate in the Claude Opus 5.5 fast-mode entry, which was twice what the published cache multipliers give.
+
 ## 1.0.29
 
 **Included in this release:**
