@@ -698,3 +698,23 @@ describe('snapshotWriter', () => {
     });
   });
 });
+
+it('declares the producer polling interval and keeps each imported value', async () => {
+  const nodeFs = await import('node:fs/promises');
+  const nodeOs = await import('node:os');
+  const nodePath = await import('node:path');
+  const { buildMachineSnapshot: build } = await import('../snapshot/writeMachineSnapshot');
+  const { readMachineSnapshots: read } = await import('../snapshot/readMachineSnapshots');
+  const dir = await nodeFs.mkdtemp(nodePath.join(nodeOs.tmpdir(), 'pf-cadence-'));
+  const make = (machineLabel: string, refreshIntervalMinutes?: number) =>
+    build({ enabled: true, machineLabel, path: '', refreshIntervalMinutes }, []);
+  const files = [make('two', 2), make('five', 5), make('legacy'), { ...make('bad'), refreshIntervalSeconds: 'soon' }];
+  for (const [index, snapshot] of files.entries()) {
+    await nodeFs.writeFile(nodePath.join(dir, `m${index}-latest.json`), JSON.stringify(snapshot));
+  }
+  const result = await read({ readEnabled: true, readPath: dir });
+  const byLabel = Object.fromEntries(result.snapshots.map(v => [v.snapshot.machineLabel, v.snapshot.refreshIntervalSeconds]));
+  assert.deepEqual(byLabel, { two: 120, five: 300, legacy: undefined, bad: undefined });
+  assert.equal('refreshIntervalSeconds' in files[2], false);
+  await nodeFs.rm(dir, { recursive: true, force: true });
+});

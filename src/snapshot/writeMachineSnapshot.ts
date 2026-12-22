@@ -12,7 +12,7 @@ import type {
   PromptFuelMachineSnapshotV2,
   SnapshotUsageMeter
 } from './types';
-import { SNAPSHOT_SCHEMA_V1 } from './types';
+import { sanitizeRefreshIntervalSeconds, SNAPSHOT_SCHEMA_V1 } from './types';
 import { hasTokenData } from './tokenMath';
 import { writeSnapshotHistoryArchives } from './historyArchive';
 import { cleanupSnapshotFiles, cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
@@ -21,6 +21,7 @@ export interface SnapshotWriterConfig {
   enabled: boolean;
   machineLabel: string;
   path: string;
+  refreshIntervalMinutes?: number;
 }
 
 /** Narrow allowlisted input for per-model contribution data from day-bucket scanners. */
@@ -337,11 +338,14 @@ export function buildMachineSnapshot(
     .map(state => buildProviderUsage(state, extraModelData?.[state.provider], historyData?.[state.provider]))
     .filter((p): p is SnapshotProviderUsageV2 => p !== undefined);
 
+  const refreshIntervalSeconds = sanitizeRefreshIntervalSeconds((config.refreshIntervalMinutes ?? NaN) * 60);
+
   return {
     schemaVersion: SNAPSHOT_SCHEMA_V1,
     writerVersion: EXTENSION_VERSION,
     generatedAtEpochMs: Date.now(),
     machineLabel: config.machineLabel || 'unknown',
+    ...(refreshIntervalSeconds !== undefined ? { refreshIntervalSeconds } : {}),
     providerUsage: providers.length > 0 ? providers : undefined,
   };
 }

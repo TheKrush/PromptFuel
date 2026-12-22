@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Dirent } from 'node:fs';
 import {
-  isSupportedSchemaVersion,
+  isSupportedSchemaVersion, sanitizeRefreshIntervalSeconds,
   SNAPSHOT_SCHEMA_V1,
   type PromptFuelMachineSnapshotProvider,
   type PromptFuelMachineSnapshotV2,
@@ -321,11 +321,15 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
     }
   }
 
+  // An unusable cadence value is dropped; it never rejects the snapshot.
+  const refreshIntervalSeconds = sanitizeRefreshIntervalSeconds(obj.refreshIntervalSeconds);
+
   const snap: PromptFuelMachineSnapshotV2 = {
     schemaVersion: SNAPSHOT_SCHEMA_CURRENT,
     writerVersion: String(obj.writerVersion),
     generatedAtEpochMs,
     machineLabel: obj.machineLabel as string,
+    ...(refreshIntervalSeconds !== undefined ? { refreshIntervalSeconds } : {}),
     ...(providerUsage !== undefined ? { providerUsage } : {}),
   };
 

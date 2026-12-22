@@ -839,6 +839,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     {
       enabled: cfg.snapshot.enabled,
       machineLabel: cfg.snapshot.machineLabel,
+      refreshIntervalMinutes: cfg.refreshIntervalMinutes,
       path: cfg.snapshot.path,
     },
     cfg.stateDirectory,

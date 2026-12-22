@@ -86,7 +86,14 @@ export interface PromptFuelMachineSnapshotV2 {
   writerVersion: string;
   generatedAtEpochMs: number;
   machineLabel: string;
+  /** Polling interval configured in the producing instance. Expected cadence, not a freshness guarantee. */
+  refreshIntervalSeconds?: number;
   providerUsage?: SnapshotProviderUsageV2[];
+}
+
+/** A usable declared polling interval, or undefined. */
+export function sanitizeRefreshIntervalSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 60 && value <= 86400 ? value : undefined;
 }
 
 export interface SnapshotHistoryArchiveProvider {
