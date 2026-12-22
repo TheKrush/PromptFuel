@@ -10,3 +10,6 @@ out
 Thumbs.db
 vsix-inspect
 vsix-inspect.tmp.zip
+
+# Local UX design prototypes and scratch artifacts
+.scratch/ux/

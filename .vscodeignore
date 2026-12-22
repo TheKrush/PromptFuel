@@ -7,6 +7,7 @@ logs/**
 tmp/**
 temp/**
 .tmp/**
+.scratch/**
 *.vsix
 .vscode/**
 .vscode-test/**
