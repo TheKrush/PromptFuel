@@ -87,8 +87,10 @@ export async function readCodexUsageState(sessionsRoot: string): Promise<Provide
     }
 
     let best: ParsedCodexState | undefined;
+    const recent = new Set(search.files);
+    for (const file of parsedFiles.keys()) if (!recent.has(file)) parsedFiles.delete(file);
     for (const file of search.files) {
-      const parsed = await parseCodexFile(file, diagnostics);
+      const parsed = await parseCodexFileCached(file, diagnostics);
       if (parsed && isBetterCandidate(parsed.state, best?.state)) {
         best = parsed;
       }
@@ -107,7 +109,8 @@ export async function readCodexUsageState(sessionsRoot: string): Promise<Provide
       };
     }
 
-    const state = best.state;
+    // Copy: the parsed state is cached and callers may modify what they receive.
+    const state = structuredClone(best.state);
     state.stale = isStale(state.lastUpdatedEpochMs);
     state.diagnostics = diagnostics;
     return state;
@@ -156,9 +159,109 @@ async function findRecentJsonlFiles(root: string, maxFiles: number): Promise<Fil
   return { files, filesFound: found.length };
 }
 
+interface CachedCodexFile {
+  mtimeMs: number;
+  size: number;
+  parsed: ParsedCodexState | undefined;
+  diagnostics: ProviderDiagnostics;
+}
+
+// Unchanged session files are not re-read on later refreshes.
+const parsedFiles = new Map<string, CachedCodexFile>();
+const TAIL_LINES = 800;
+const TAIL_CHUNK_BYTES = 256 * 1024;
+
+async function parseCodexFileCached(file: string, diagnostics: ProviderDiagnostics): Promise<ParsedCodexState | undefined> {
+  const { mtimeMs, size } = await fs.stat(file);
+  let entry = parsedFiles.get(file);
+  if (!entry || entry.mtimeMs !== mtimeMs || entry.size !== size) {
+    const own = { recordsRead: 0, usageFieldsFound: false, quotaFieldsFound: false } as ProviderDiagnostics;
+    const parsed = await parseCodexFile(file, own);
+    entry = { mtimeMs, size, parsed, diagnostics: own };
+    parsedFiles.set(file, entry);
+  }
+  const own = entry.diagnostics;
+  diagnostics.recordsRead = (diagnostics.recordsRead ?? 0) + (own.recordsRead ?? 0);
+  diagnostics.usageFieldsFound = diagnostics.usageFieldsFound || own.usageFieldsFound;
+  diagnostics.quotaFieldsFound = diagnostics.quotaFieldsFound || own.quotaFieldsFound;
+  const newest = own.newestSessionTimestamp;
+  if (newest && (!diagnostics.newestSessionTimestamp || Date.parse(newest) > Date.parse(diagnostics.newestSessionTimestamp))) {
+    diagnostics.newestSessionTimestamp = newest;
+  }
+  return entry.parsed;
+}
+
+// Same lines as reading the whole file, trimming, splitting and keeping the last
+// maxLines, but reads backwards from the end only as far as needed.
+async function readLastLines(file: string, maxLines: number): Promise<string[]> {
+  const handle = await fs.open(file, 'r');
+  try {
+    let position = (await handle.stat()).size;
+    const chunks: Buffer[] = [];
+    let newlines = 0;
+    let needed = maxLines;
+    for (;;) {
+      const length = Math.min(TAIL_CHUNK_BYTES, position);
+      position -= length;
+      const chunk = Buffer.alloc(length);
+      let filled = 0;
+      while (filled < length) {
+        const { bytesRead } = await handle.read(chunk, filled, length - filled, position + filled);
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      chunks.unshift(chunk.subarray(0, filled));
+      for (let at = chunk.indexOf(10); at !== -1 && at < filled; at = chunk.indexOf(10, at + 1)) newlines++;
+      if (position > 0 && newlines <= needed) continue;
+      const lines = Buffer.concat(chunks).toString('utf8').trim().split(/\r?\n/);
+      // More lines than wanted means the possibly partial first line is dropped.
+      if (position === 0 || lines.length > maxLines) return lines.slice(-maxLines);
+      needed = newlines + maxLines;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+const pendingScans = new Map<string, Promise<ProviderUsageState>>();
+const completedScans = new Map<string, ProviderUsageState>();
+
+// Waits at most budgetMs for the session scan so it cannot hold back quota
+// retrieval. A slower scan keeps running (one per root) and its result is used by
+// a later refresh; meanwhile the previous result, if any, is returned.
+export async function readCodexUsageStateWithinBudget(
+  sessionsRoot: string,
+  budgetMs: number,
+  read: (root: string) => Promise<ProviderUsageState> = readCodexUsageState
+): Promise<{ state: ProviderUsageState | undefined; pending: boolean }> {
+  let scan = pendingScans.get(sessionsRoot);
+  if (!scan) {
+    scan = read(sessionsRoot)
+      .then(state => {
+        completedScans.set(sessionsRoot, state);
+        return state;
+      })
+      .finally(() => pendingScans.delete(sessionsRoot));
+    pendingScans.set(sessionsRoot, scan);
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  const budget = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), budgetMs);
+  });
+  const finished = await Promise.race([scan, budget]);
+  clearTimeout(timer);
+  if (finished) return { state: structuredClone(finished), pending: false };
+
+  const previous = completedScans.get(sessionsRoot);
+  return {
+    state: previous && { ...structuredClone(previous), stale: previous.stale || isStale(previous.lastUpdatedEpochMs) },
+    pending: true
+  };
+}
+
 async function parseCodexFile(file: string, diagnostics: ProviderDiagnostics): Promise<ParsedCodexState | undefined> {
-  const raw = await fs.readFile(file, 'utf8');
-  const lines = raw.trim().split(/\r?\n/).slice(-800);
+  const lines = await readLastLines(file, TAIL_LINES);
   const state: MutableCodexState = { provider: 'codex', source: file };
   let latestRelevantMs = 0;
   let usageOrQuotaFound = false;

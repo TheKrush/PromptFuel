@@ -23,7 +23,7 @@ import {
   type CodexCorrelatedHistory,
   type CodexCorrelatedHistoryModelUsage
 } from './providers/codexCorrelatedDayBucketScanner';
-import { readCodexUsageState } from './providers/codexSessionScanner';
+import { readCodexUsageStateWithinBudget } from './providers/codexSessionScanner';
 import { readCodexBridgeState } from './providers/codexState';
 import { estimateClaudeCostUsd, estimateCodexCostUsd } from './providers/pricing';
 import { calculateAuthenticatedBackoffSeconds, getAuthenticatedRefreshGate } from './quota/refreshPolicy';
@@ -492,6 +492,8 @@ export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
   }
 }
 
+const CODEX_SCAN_BUDGET_MS = 750;
+
 async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): Promise<void> {
   trace.enter('setup');
   const cfg = getConfig();
@@ -542,9 +544,13 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
 
   if (cfg.enabledProviders.includes('codex')) {
     trace.enter('codexScan');
-    const sessionState = await readCodexUsageState(cfg.codexSessionsPath);
-    const local = markLocal(mergeCodexBridgeStatusIntoSessionState(codexBridgeState, sessionState));
-    statesByProvider.codex = mergeLocalAndAuthenticated(local, authState.cache.codex, mergeOptions);
+    const scan = await readCodexUsageStateWithinBudget(cfg.codexSessionsPath, CODEX_SCAN_BUDGET_MS);
+    if (scan.pending) trace.note('codexScanPending', 1);
+    // With no completed scan yet, the bridge and cached quota state above stands.
+    if (scan.state) {
+      const local = markLocal(mergeCodexBridgeStatusIntoSessionState(codexBridgeState, scan.state));
+      statesByProvider.codex = mergeLocalAndAuthenticated(local, authState.cache.codex, mergeOptions);
+    }
   }
 
   trace.enter('authGate');
