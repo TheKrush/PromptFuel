@@ -61,26 +61,26 @@ describe('OpenAI credits across refreshes', () => {
 
       await refresh();
       assert.equal(requests, 1);
-      assert.match(text, /488 cr/);
+      assert.match(text, /488cr/);
 
       // The same call the extension makes after a settings change: the poll is not due yet.
       await refresh();
       await controller.refreshNow();
       assert.equal(requests, 1);
-      assert.match(text, /488 cr$/);
+      assert.match(text, /488cr$/);
 
       await writeAuth('synthetic-second-sign-in');
       await refresh();
       assert.equal(requests, 1);
-      assert.doesNotMatch(text, / cr\b/);
+      assert.doesNotMatch(text, /\dcr\b/);
 
       await controller.refreshNow({ allowAuthenticated: true, manual: true });
-      assert.match(text, /488 cr/);
+      assert.match(text, /488cr/);
       codexEnabled = false;
       await refresh();
       codexEnabled = true;
       await refresh();
-      assert.doesNotMatch(text, / cr\b/);
+      assert.doesNotMatch(text, /\dcr\b/);
     } finally {
       dispose();
       Module._load = originalLoad;

@@ -17,11 +17,12 @@ describe('OpenAI credit display', () => {
   const credits = (balance: number): OpenAiCredits => ({ balance, observedAtEpochMs: Date.now(), availability: 'live' });
   const state = (value?: OpenAiCredits): ProviderUsageState => ({ provider: 'codex', fiveHour: { usedPercentage: 25 }, openAiCredits: value });
 
+  const standard = { displayMode: 'standard', statusMode: 'remaining' } as const;
   const creditLines = (tooltip: string) => tooltip.split('\n').filter(line => line.includes('OpenAI credits'));
 
   it('shows whole credits in status text and two decimals in the tooltip', () => {
-    for (const [amount, status, precise] of [[450.5, '450 cr', '450.50'], [1, '1 cr', '1.00']] as const) {
-      const result = formatStatus([state(credits(amount))], options);
+    for (const [amount, status, precise] of [[450.5, '450cr', '450.50'], [1, '1cr', '1.00']] as const) {
+      const result = formatStatus([state(credits(amount))], standard);
       assert.ok(result.text.endsWith(` · ${status}`));
       assert.deepEqual(creditLines(result.tooltip), [`Codex OpenAI credits: ${precise}`]);
       assert.deepEqual(creditLines(result.providers[0].tooltip), [`Codex OpenAI credits: ${precise}`]);
@@ -30,8 +31,8 @@ describe('OpenAI credit display', () => {
 
   it('omits the credit entry without a balance of at least one', () => {
     for (const value of [undefined, credits(0.99), credits(0), credits(-1), credits(Number.NaN)]) {
-      const result = formatStatus([state(value)], options);
-      assert.ok(!result.text.includes(' cr'));
+      const result = formatStatus([state(value)], standard);
+      assert.doesNotMatch(result.text, /\dcr/);
       assert.deepEqual(creditLines(result.tooltip), []);
       assert.deepEqual(creditLines(result.providers[0].tooltip), []);
       assert.ok(result.text.includes('75%'));
@@ -40,20 +41,20 @@ describe('OpenAI credit display', () => {
 
   it('adds no credit-specific freshness text and shows nothing without a numeric balance', () => {
     const old = { ...credits(3.25), availability: 'cached' as const, observedAtEpochMs: Date.now() - 3600000 };
-    const result = formatStatus([state(old)], options);
-    assert.ok(result.text.endsWith(' · 3 cr'));
+    const result = formatStatus([state(old)], standard);
+    assert.ok(result.text.endsWith(' · 3cr'));
     assert.deepEqual(creditLines(result.tooltip), ['Codex OpenAI credits: 3.25']);
-    const unlimited = formatStatus([state({ unlimited: true, observedAtEpochMs: Date.now(), availability: 'live' })], options);
+    const unlimited = formatStatus([state({ unlimited: true, observedAtEpochMs: Date.now(), availability: 'live' })], standard);
     assert.deepEqual(creditLines(unlimited.tooltip), []);
-    assert.ok(!unlimited.text.includes(' cr'));
+    assert.doesNotMatch(unlimited.text, /\dcr/);
   });
 
   it('keeps local and remote balances on their own lines and sources', () => {
     const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
-    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: true }], ['remote/codex'], {}, 'compact');
-    const result = formatStatus([state(credits(42.75))], options, remote);
-    assert.ok(result.text.includes('42 cr'));
-    assert.ok(result.text.includes('17 cr'));
+    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: true }], ['remote/codex'], {}, 'standard');
+    const result = formatStatus([state(credits(42.75))], standard, remote);
+    assert.ok(result.text.includes('42cr'));
+    assert.ok(result.text.includes('17cr'));
     assert.doesNotMatch(result.text, /cr \(/);
     const lines = creditLines(result.tooltip);
     assert.equal(lines.length, 2);
@@ -62,6 +63,16 @@ describe('OpenAI credit display', () => {
     assert.ok(result.tooltip.includes(`${lines[0]}\n\n${lines[1]}`), 'each account is its own Markdown paragraph');
     assert.deepEqual(creditLines(remote[0].tooltip), [lines[1]]);
     assert.equal(snapshot.providerUsage?.[0].openAiCredits?.balance, 17.5);
+  });
+
+  it('hides credits from the compact status bar but not from tooltips', () => {
+    const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
+    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact');
+    const result = formatStatus([state(credits(42.75))], options, remote);
+    assert.doesNotMatch(result.text, /\dcr|42|17\b/);
+    assert.ok(result.text.includes('75%'));
+    assert.doesNotMatch(remote[0].text, /cr\b/);
+    assert.equal(creditLines(result.tooltip).length, 2);
   });
 
   it('round trips optional credits and accepts older snapshots', async () => {
@@ -127,7 +138,7 @@ describe('OpenAI credit display', () => {
       const cached = mergeAuthenticatedQuotaSuccess(undefined, live);
       cached.openAiCredits = store.current(await readAuthRevision(marker), true);
       const merged = mergeLocalAndAuthenticated({ provider: 'codex' }, cached);
-      assert.match(formatStatus([merged], options).text, /488 cr/);
+      assert.match(formatStatus([merged], standard).text, /488cr/);
       const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [merged]);
       await fs.writeFile(marker, 'changed-revision');
       const file = path.join(dir, 'remote-latest.json');

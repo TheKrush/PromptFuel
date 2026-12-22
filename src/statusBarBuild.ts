@@ -69,7 +69,7 @@ export function buildRemoteStatusBarItems(
       const windowSeparator = ' · ';
       const text = (windows.length > 0
         ? `${statusBarLabel} ${windows.join(windowSeparator)}`
-        : `${statusBarLabel} unavailable`) + formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined);
+        : `${statusBarLabel} unavailable`) + formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined, displayMode);
 
       const snapshotAgeMs = vs.snapshot.generatedAtEpochMs;
       const ageStr = formatAgeLabel(snapshotAgeMs, true);

@@ -186,7 +186,7 @@ function formatProviderStatus(state: ProviderUsageState, options: FormatOptions)
 
   return {
     provider: state.provider,
-    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined),
+    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode),
     tooltip: formatProviderTooltip(state, options),
     severity
   };
@@ -620,9 +620,11 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
   return lines.join('\n');
 }
 
-export function formatCreditSuffix(value: OpenAiCredits | undefined): string {
+// The compact status bar omits credits; the tooltip and dashboard still show them.
+export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode): string {
+  if (displayMode === 'compact') return '';
   const balance = sanitizeOpenAiCredits(value)?.balance;
-  return balance !== undefined && balance >= 1 ? ` · ${Math.floor(balance)} cr` : '';
+  return balance !== undefined && balance >= 1 ? ` · ${Math.floor(balance)}cr` : '';
 }
 
 // One blank-line-separated paragraph per account: single newlines collapse in the Markdown tooltip.
