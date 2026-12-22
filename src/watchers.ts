@@ -15,10 +15,10 @@ const snapshotSelfWriteIgnore = {
   archiveDirs: new Map<string, number>()
 };
 
-let _onRefresh: (() => void) | undefined;
+let _onRefresh: WatcherDeps['onRefresh'] | undefined;
 
 export interface WatcherDeps {
-  onRefresh: () => void;
+  onRefresh: (trigger: 'timer' | 'watcher') => void;
   onClearResetRefresh: () => void;
 }
 
@@ -84,7 +84,7 @@ function scheduleDebouncedRefresh(uri?: vscode.Uri): void {
   }
   watcherDebounceTimer = setTimeout(() => {
     watcherDebounceTimer = undefined;
-    _onRefresh?.();
+    _onRefresh?.('watcher');
   }, WATCHER_DEBOUNCE_MS);
 }
 
@@ -170,7 +170,7 @@ export function configureWatchers(_context: vscode.ExtensionContext, deps: Watch
 
   const cfg = getConfig();
   const intervalMs = Math.max(1, cfg.refreshIntervalMinutes) * 60 * 1000;
-  refreshTimer = setInterval(() => deps.onRefresh(), intervalMs);
+  refreshTimer = setInterval(() => deps.onRefresh('timer'), intervalMs);
 
   // Watch the external bridge state files specifically. A `*.json` wildcard here would also
   // match authenticated-quota-cache.json, which this extension rewrites on every refresh —

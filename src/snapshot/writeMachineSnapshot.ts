@@ -382,23 +382,27 @@ export async function writeMachineSnapshotIfEnabled(
   states: ProviderUsageState[],
   extraModelData?: Record<string, ModelContributionInput[]>,
   historyData?: Record<string, ProviderHistoryInput | undefined>,
-  creditStillCurrent?: () => Promise<boolean>
+  creditStillCurrent?: () => Promise<boolean>,
+  onPhase?: (phase: 'snapshotBuild' | 'snapshotWrite' | 'snapshotExport') => void
 ): Promise<string[]> {
   if (!config.enabled) {
     return [];
   }
 
+  onPhase?.('snapshotBuild');
   const snapshot = buildMachineSnapshot(config, states, extraModelData, historyData);
   const machineLabel = sanitizeMachineLabel(config.machineLabel || 'unknown');
   const snapshotDir = path.join(stateDirectory, 'snapshots');
   const fileName = `${machineLabel}-latest.json`;
 
+  onPhase?.('snapshotWrite');
   await cleanupSnapshotFiles(snapshotDir);
   await writeMachineSnapshotToPath(path.join(snapshotDir, fileName), snapshot, creditStillCurrent);
   const diagnostics = (await writeSnapshotHistoryArchives(snapshotDir, snapshot, machineLabel))
     .map(message => `[internal storage] ${message}`);
 
   if (config.path) {
+    onPhase?.('snapshotExport');
     const syncDir = path.resolve(config.path);
     await fs.mkdir(syncDir, { recursive: true });
     await cleanupSnapshotFiles(syncDir);

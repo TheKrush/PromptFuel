@@ -6,6 +6,7 @@ import { createCreditObservation, readAuthRevision } from './quota/creditObserva
 import { formatStatus } from './display/format';
 import { buildStatusHoverModelBreakdown, type HistoryModelUsage, STATUS_HOVER_MODEL_ESTIMATE_WINDOW_DAYS } from './display/modelBreakdown';
 import { logPromptFuel } from './logger';
+import { createDiagnosticTracer, createPendingRequestTracker, type DiagnosticTrace, type RefreshTrigger } from './refreshDiagnostics';
 import { mergeAuthenticatedFailure, mergeAuthenticatedQuotaSuccess, mergeLocalAndAuthenticated, type QuotaMergeOptions } from './quota/merge';
 import {
   type AuthenticatedQuotaFetchOutcome,
@@ -92,6 +93,8 @@ export interface RefreshOptions {
   bypassAuthenticatedPollDelay?: boolean;
   bypassAuthenticatedBackoff?: boolean;
   suppressPanelBroadcast?: boolean;
+  /** Why the refresh was requested. Used only by diagnostics. */
+  trigger?: RefreshTrigger;
 }
 
 const MIN_BYPASS_BACKOFF_INTERVAL_MS = 60_000;
@@ -153,6 +156,27 @@ let lastFoldWarningKey = '';
 export function getHistoryViews(): LocalHistorySupplementResult {
   return buildHistoryViews(latest.claudeUsageHistory, latest.codexCorrelatedHistory, historySupplementContext);
 }
+
+// Refresh cycles can run over a thousand times an hour, so only slow, failed, or
+// sampled traces are written to the output channel.
+function logDiagnostic(message: string): void {
+  if (!disposed) { logPromptFuel(message); }
+}
+
+const pendingRequests = createPendingRequestTracker();
+let refreshCycleId = 0;
+const cycleDiagnostics = createDiagnosticTracer({
+  label: 'refresh',
+  thresholds: { slowTotalMs: 5_000, slowPhaseMs: 3_000, slowWaitMs: 5_000, stuckAfterMs: 30_000, sampleEvery: 100 },
+  log: logDiagnostic,
+  pendingCount: pendingRequests.count
+});
+const HISTORY_THRESHOLDS = { slowTotalMs: 10_000, slowPhaseMs: 10_000, slowWaitMs: 10_000, stuckAfterMs: 60_000, sampleEvery: 100 };
+const historyDiagnostics = {
+  claude: createDiagnosticTracer({ label: 'history', thresholds: HISTORY_THRESHOLDS, log: logDiagnostic }),
+  codex: createDiagnosticTracer({ label: 'history', thresholds: HISTORY_THRESHOLDS, log: logDiagnostic })
+};
+let historySessionId = 0;
 
 const refreshState = {
   inFlight: undefined as Promise<void> | undefined,
@@ -252,14 +276,13 @@ function logSwallowedError(context: string, err: unknown): void {
   logPromptFuel(`${context} failed`, err);
 }
 
-function logAuthenticatedQuotaOutcome(outcome: AuthenticatedQuotaFetchOutcome): void {
-  const statusCategory = httpStatusCategory(outcome.state.authenticatedHttpStatus);
+function logAuthenticatedQuotaOutcome(outcome: AuthenticatedQuotaFetchOutcome, durationMs: number): void {
   const sourceKind = outcome.state.sourceKind ?? 'unknown';
   const fiveHour = authenticatedWindowDiagnostic(outcome.state, 'fiveHour');
   const sevenDay = authenticatedWindowDiagnostic(outcome.state, 'sevenDay');
   logPromptFuel(
     `Authenticated refresh completed provider=${outcome.provider} outcome=${outcome.success ? 'success' : outcome.state.authenticatedStatus ?? 'failure'}`
-    + ` http=${statusCategory} source=${sourceKind} 5h=${fiveHour} 7d=${sevenDay}`
+    + ` http=${outcome.state.authenticatedHttpStatus ?? 'none'} ms=${Math.round(durationMs)} source=${sourceKind} 5h=${fiveHour} 7d=${sevenDay}`
     + (outcome.creditObservation ? ` credits=${outcome.creditObservation}` : '')
   );
 }
@@ -271,15 +294,6 @@ function authenticatedWindowDiagnostic(state: ProviderUsageState, key: 'fiveHour
   }
   return state[key] ? 'valid/unclassified' : 'unknown/unavailable';
 }
-
-function httpStatusCategory(statusCode: number | undefined): string {
-  if (!statusCode || statusCode < 100) {
-    return 'none';
-  }
-  return `${Math.floor(statusCode / 100)}xx`;
-}
-
-
 
 function toModelContribution(m: ClaudeHistoryModelUsage): ModelContributionInput;
 function toModelContribution(m: CodexCorrelatedHistoryModelUsage): ModelContributionInput;
@@ -434,6 +448,7 @@ function scheduleResetRefresh(plan: ResetRefreshPlan | undefined): void {
     resetRefreshTimer = undefined;
     scheduledResetRefreshEpochMs = undefined;
     void refreshNow({
+      trigger: 'reset',
       allowAuthenticated: true,
       bypassAuthenticatedPollDelay: true,
       bypassAuthenticatedBackoff: true
@@ -446,6 +461,7 @@ export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
     cancelDebouncedRefresh();
   }
   refreshState.queuedOptions = mergeRefreshOptions(refreshState.queuedOptions, options);
+  pendingRequests.add(options.trigger);
   if (refreshState.inFlight) {
     return refreshState.inFlight;
   }
@@ -454,7 +470,18 @@ export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
     while (refreshState.queuedOptions) {
       const nextOptions = refreshState.queuedOptions;
       refreshState.queuedOptions = undefined;
-      await performRefresh(nextOptions);
+      const queued = pendingRequests.take();
+      const trace = cycleDiagnostics.start(
+        { cycle: ++refreshCycleId, trigger: queued.trigger, coalesced: queued.coalesced },
+        queued.waitMs
+      );
+      let outcome = 'error';
+      try {
+        await performRefresh(nextOptions, trace);
+        outcome = 'ok';
+      } finally {
+        trace.finish(outcome);
+      }
     }
   })();
 
@@ -465,7 +492,8 @@ export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
   }
 }
 
-async function performRefresh(options: RefreshOptions): Promise<void> {
+async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): Promise<void> {
+  trace.enter('setup');
   const cfg = getConfig();
   const refreshEpoch = creditLifecycleEpoch;
   const mergeOptions: QuotaMergeOptions = { freshResetToleranceSeconds: cfg.freshResetToleranceSeconds };
@@ -476,12 +504,16 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     clearVisibleCodexCredits();
     creditScope = scope;
   }
+  trace.enter('stateDir');
   await fs.mkdir(cfg.stateDirectory, { recursive: true }).catch(err => logSwallowedError('state directory mkdir', err));
+  trace.enter('quotaCacheRead');
   authState.cache = await readAuthenticatedQuotaCache(cfg.stateDirectory);
+  trace.enter('authRevisionCachedCredits');
   const remembered = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
   if (remembered) authState.cache.codex = { ...(authState.cache.codex ?? { provider: 'codex' }), openAiCredits: remembered };
 
   const statesByProvider: Partial<Record<ProviderName, ProviderUsageState>> = {};
+  trace.enter('bridgeRead');
   if (cfg.enabledProviders.includes('claude')) {
     const local = markLocal(await readClaudeBridgeState(cfg.stateDirectory));
     statesByProvider.claude = mergeLocalAndAuthenticated(local, authState.cache.claude, mergeOptions);
@@ -501,17 +533,21 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   // Layer A: publish cached/local quota status immediately -- before the local Codex
   // session scan, the authenticated network round trip, history, or snapshot work --
   // so the status bar reflects usage and reset timers right away.
+  trace.enter('authRevisionEarlyStatus');
   if (statesByProvider.codex) statesByProvider.codex.openAiCredits = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
+  trace.enter('statusEarly');
   publishEarlyStatus(cfg, cfg.enabledProviders
     .map(provider => statesByProvider[provider])
     .filter((state): state is ProviderUsageState => Boolean(state)));
 
   if (cfg.enabledProviders.includes('codex')) {
+    trace.enter('codexScan');
     const sessionState = await readCodexUsageState(cfg.codexSessionsPath);
     const local = markLocal(mergeCodexBridgeStatusIntoSessionState(codexBridgeState, sessionState));
     statesByProvider.codex = mergeLocalAndAuthenticated(local, authState.cache.codex, mergeOptions);
   }
 
+  trace.enter('authGate');
   if (options.allowAuthenticated !== false) {
     const providers = cfg.enabledProviders.filter(provider => cfg.authenticatedQuota.providers.includes(provider));
     for (const provider of providers) {
@@ -541,15 +577,20 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
       }
 
       logPromptFuel(`Authenticated refresh started provider=${provider}`);
+      trace.enter('authRevisionPreFetch');
       const before = provider === 'codex' ? await readAuthRevision(resolveCodexAuthPath()) : undefined;
       let generation = creditObservation.begin();
+      trace.enter(provider === 'claude' ? 'fetchClaude' : 'fetchCodex');
+      const fetchStartedAt = performance.now();
       const outcome = await fetchAuthenticatedQuota(provider, provider === 'codex' ? { onAccount: account => {
         if (refreshEpoch === creditLifecycleEpoch && generation === creditObservation.begin()) {
           if (creditObservation.observeAccount(account)) clearVisibleCodexCredits();
           generation = creditObservation.begin();
         }
       } } : {});
-      logAuthenticatedQuotaOutcome(outcome);
+      trace.note(`${provider}Http`, outcome.state.authenticatedHttpStatus ?? 'none');
+      logAuthenticatedQuotaOutcome(outcome, performance.now() - fetchStartedAt);
+      trace.enter('authMerge');
       if (provider === 'codex') {
         const after = await readAuthRevision(resolveCodexAuthPath());
         if (outcome.success && refreshEpoch === creditLifecycleEpoch) creditObservation.complete(generation, before, after, outcome.state.openAiCredits);
@@ -578,6 +619,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
         authState.cache[provider] = mergeAuthenticatedFailure(authState.cache[provider], outcome.state, backoffUntilNext, mergeOptions);
       }
     }
+    trace.enter('quotaCacheWrite');
     try {
       await writeAuthenticatedQuotaCache(cfg.stateDirectory, authState.cache);
       logPromptFuel('Authenticated cache write completed');
@@ -599,13 +641,16 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   const states = effectiveProviders
     .map(provider => statesByProvider[provider])
     .filter((state): state is ProviderUsageState => Boolean(state));
+  trace.enter('authRevisionStates');
   for (const state of states) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
   latest.providerStates = states;
 
+  trace.enter('machineSnapshotRead');
   const readResult: ReadSnapshotResult = await readMachineSnapshots({
     readEnabled: Boolean(cfg.snapshot.path),
     readPath: cfg.snapshot.path
   }).catch((): ReadSnapshotResult => ({ snapshots: [], errors: [] }));
+  trace.enter('remoteProjection');
   const folds = cfg.snapshot.foldedMachines ?? EMPTY_MACHINE_FOLDS;
   logFoldWarningsOnce([
     ...(cfg.snapshot.foldedMachineWarnings ?? []),
@@ -665,7 +710,9 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     cfg.normalizedSources
   );
 
+  trace.enter('historyCacheLoad');
   await loadHistoryCacheStoreOnce();
+  trace.enter('historyStart');
 
   if (effectiveProviders.includes('claude')) {
     startClaudeHistorySession();
@@ -679,6 +726,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     latest.codexCorrelatedHistory = undefined;
   }
 
+  trace.enter('historyMerge');
   // History sessions above are fire-and-forget: this supplements whichever
   // generation's data is currently in `latest.*` (the previous generation until
   // the new session's first stage lands via supplementStageHistory/applyStage),
@@ -697,6 +745,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   // Panel-owned refreshes keep the loading/result/final-model sequence in sync.
   // The panel calls refreshNow directly, so the shared refresh path should not also broadcast
   // the same dashboard model to the open webview.
+  trace.enter('dashboard');
   if (!options.suppressPanelBroadcast && isUsageDashboardOpen()) {
     const historyViews = getHistoryViews();
     const usageDashboardModel = buildUsageDashboardModel({
@@ -721,6 +770,7 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
   }
 
+  trace.enter('snapshotInput');
   const extraModelData: Record<string, ModelContributionInput[]> = {};
   const historyData: Record<string, ProviderHistoryInput> = {};
   if (latest.claudeUsageHistory?.modelUsage && latest.claudeUsageHistory.modelUsage.length > 0) {
@@ -775,8 +825,10 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
   }
 
   markSnapshotSelfWriteTargets(cfg);
+  trace.enter('authRevisionSnapshot');
   for (const state of latest.providerStates) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
   const snapshotGeneration = creditObservation.begin();
+  trace.enter('snapshotWrite');
   await writeMachineSnapshotIfEnabled(
     {
       enabled: cfg.snapshot.enabled,
@@ -787,9 +839,11 @@ async function performRefresh(options: RefreshOptions): Promise<void> {
     latest.providerStates,
     Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
     Object.keys(historyData).length > 0 ? historyData : undefined,
-    async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch
+    async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
+    trace.enter
   ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
 
+  trace.enter('statusFinal');
   const resetRefreshPlan = getNextResetRefreshPlan(states, {
     lastAttemptEpochMsByKey: authState.recentResetRefreshAttemptEpochMs
   });
@@ -926,6 +980,34 @@ function historyIsAvailable(provider: ProviderName): boolean {
   return provider === 'claude' ? Boolean(latest.claudeUsageHistory?.available) : Boolean(latest.codexCorrelatedHistory?.available);
 }
 
+// History sessions are fire-and-forget, so each one carries its own trace.
+// filesParsed counts cache entries replaced by this session's reads.
+function createHistoryTrace(provider: 'claude' | 'codex', cache: { entries: Map<string, object> }) {
+  const trace = historyDiagnostics[provider].start({ provider, session: ++historySessionId });
+  let filesParsed = 0;
+  return {
+    trace,
+    async read<T extends { filesFound: number; filesInspected: number }>(stage: string, work: () => Promise<T>): Promise<T> {
+      trace.enter(`read${stage}`);
+      const before = new Set(cache.entries.values());
+      const history = await work().catch((err: unknown) => {
+        trace.note('failedStage', stage);
+        throw err;
+      });
+      for (const entry of cache.entries.values()) {
+        if (!before.has(entry)) { filesParsed++; }
+      }
+      trace.note('filesFound', history.filesFound);
+      trace.note('filesInspected', history.filesInspected);
+      trace.note('filesParsed', filesParsed);
+      return history;
+    },
+    finishWhen(session: { done: Promise<void>; state: { status: string } }): void {
+      void session.done.then(() => trace.finish(session.state.status), () => trace.finish('error'));
+    }
+  };
+}
+
 function startClaudeHistorySession(): void {
   const cfg = getConfig();
   const dirPath = cfg.claudeProjectsPath;
@@ -943,24 +1025,29 @@ function startClaudeHistorySession(): void {
   }
   claudeHistorySessionDirPath = dirPath;
   const stages = !isRootChange && hasReachedFullWindow('claude') ? WARM_REFRESH_STAGES : undefined;
-  claudeHistoryManager.startSession('claude', {
+  const timing = createHistoryTrace('claude', claudeHistoryCache);
+  const session = claudeHistoryManager.startSession('claude', {
     readStage: async (stage) => {
-      const history = await readClaudeHistoryIncremental(dirPath, stageDays(stage), claudeHistoryCache);
+      const history = await timing.read(stage.key, () => readClaudeHistoryIncremental(dirPath, stageDays(stage), claudeHistoryCache));
       return { history, recordsMatched: history.recordsMatched };
     },
     applyStage: async (stage, read) => {
+      timing.trace.enter('apply');
       // Defense in depth alongside the warm-refresh single-stage list above:
       // never republish a narrower window than what's already shown.
       const publishedDays = latest.claudeUsageHistory?.totalDays ?? -1;
       if (stageDays(stage) >= publishedDays) {
         latest.claudeUsageHistory = supplementStageHistory('claude', read.history);
       }
+      timing.trace.enter('persistCache');
       await persistHistoryCacheStore();
     },
     publishProgress: (progress) => {
+      timing.trace.enter('publish');
       publishHistoryProgress('claude', progress);
     }
   }, stages);
+  timing.finishWhen(session);
 }
 
 function startCodexHistorySession(): void {
@@ -976,24 +1063,29 @@ function startCodexHistorySession(): void {
   }
   codexHistorySessionDirPath = dirPath;
   const stages = !isRootChange && hasReachedFullWindow('codex') ? WARM_REFRESH_STAGES : undefined;
-  codexHistoryManager.startSession('codex', {
+  const timing = createHistoryTrace('codex', codexHistoryCache);
+  const session = codexHistoryManager.startSession('codex', {
     readStage: async (stage) => {
-      const history = await readCodexHistoryIncremental(dirPath, stageDays(stage), codexHistoryCache);
+      const history = await timing.read(stage.key, () => readCodexHistoryIncremental(dirPath, stageDays(stage), codexHistoryCache));
       return { history, recordsMatched: history.recordsMatched };
     },
     applyStage: async (stage, read) => {
+      timing.trace.enter('apply');
       // See startClaudeHistorySession: skip republishing a narrower window
       // than what is currently shown to avoid collapsing totals on refresh.
       const publishedDays = latest.codexCorrelatedHistory?.totalDays ?? -1;
       if (stageDays(stage) >= publishedDays) {
         latest.codexCorrelatedHistory = supplementStageHistory('codex', read.history);
       }
+      timing.trace.enter('persistCache');
       await persistHistoryCacheStore();
     },
     publishProgress: (progress) => {
+      timing.trace.enter('publish');
       publishHistoryProgress('codex', progress);
     }
   }, stages);
+  timing.finishWhen(session);
 }
 
 function supplementStageHistory<T extends ClaudeUsageHistory | CodexCorrelatedHistory>(

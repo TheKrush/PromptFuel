@@ -73,7 +73,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   });
 
-  context.subscriptions.push(vscode.commands.registerCommand('promptFuel.refresh', () => refreshNow({ allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true })));
+  context.subscriptions.push(vscode.commands.registerCommand('promptFuel.refresh', () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true })));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.openDataFolder', () => openStateFolder()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.upgradeSnapshotFiles', () => validateSnapshotFiles()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.showAvailableUsageMeters', () => showAvailableUsageMeters()));
@@ -84,7 +84,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     .catch(error => logPromptFuel('Loading OpenAI analytics cache failed', error));
 
   registerPromptFuelPanelCommands(context, {
-    refreshNow: () => refreshNow({ allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
+    refreshNow: () => refreshNow({ trigger: 'dashboard', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
     refreshOpenAiAnalytics: (days?: number) => {
       const cfg = getConfig();
       // Analytics reuse the Codex auth, so they follow the Codex source: a Codex-disabled
@@ -122,19 +122,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   logPromptFuel('Commands registered.');
 
   const watcherDeps = {
-    onRefresh: () => void refreshNow(),
+    onRefresh: (trigger: 'timer' | 'watcher') => void refreshNow({ trigger }),
     onClearResetRefresh: clearResetRefreshTimer
   };
 
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
     if (e.affectsConfiguration('promptFuel')) {
       configureWatchers(context, watcherDeps);
-      void refreshNow({ allowAuthenticated: true });
+      void refreshNow({ trigger: 'config', allowAuthenticated: true });
     }
   }));
 
   configureWatchers(context, watcherDeps);
-  void refreshNow({ allowAuthenticated: true })
+  void refreshNow({ trigger: 'startup', allowAuthenticated: true })
     .then(() => logPromptFuel('Startup refresh completed.'))
     .catch(error => logPromptFuel('Startup refresh failed', error));
   logPromptFuel('Activation completed; startup refresh scheduled.');
