@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.31
+
+PromptFuel recovers from interrupted quota responses, holds back less of each refresh for the Codex session scan, and tidies the credit display.
+
+**Included in this release:**
+
+* A quota response that was cut off partway could leave the request unsettled and stop later refreshes. It now ends as a failed request, and refreshing continues.
+* The Codex session scan reads only the end of each recent session file and reuses its results for files that have not changed.
+* A refresh now waits at most 750 ms for that scan before fetching quota, using the previous scan result while a slower one finishes.
+* Added `diag` lines to the PromptFuel output channel with refresh and history phase timings, event-loop lag, HTTP status codes and a warning for work that is still running.
+* The standard status bar shows Codex credits without a space, such as `438cr`. The compact status bar no longer shows credit amounts; tooltips and the dashboard still do.
+
+**Scope notes:**
+
+* The scan time limit cannot protect refresh timing while the VS Code extension host is blocked, and slowness of that kind has not been traced or shown to be fixed.
+* Until a first scan finishes, Codex session details such as model and workspace can be missing. A scan that never finishes leaves them unchanged until the window is reloaded.
+* Right after switching to the compact status bar, imported sources can show their previous text until the refresh completes.
+* The diagnostic lines carry timings, counts and status codes only.
+
 ## 1.0.30
 
 PromptFuel now prices usage from Claude Opus 5.6 and Claude Sonnet 5.6.
