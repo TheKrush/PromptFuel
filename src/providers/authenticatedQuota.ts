@@ -309,10 +309,28 @@ async function requestJson(endpoint: string, headers: Record<string, string>): P
       }
       resolve(result);
     };
+    // A response that started and then broke off reports its error status and Retry-After, so backoff
+    // still honours them. A truncated 2xx has no usable body and is reported as a network failure.
+    let response: import('http').IncomingMessage | undefined;
+    const fail = () => {
+      const statusCode = response?.statusCode;
+      finish(response && statusCode && (statusCode < 200 || statusCode >= 300)
+        ? { ok: false, statusCode, retryAfterSeconds: parseRetryAfter(response.headers['retry-after']) }
+        : { ok: false });
+    };
 
     const req = https.request(endpoint, { method: 'GET', headers, timeout: SOCKET_TIMEOUT_MS }, res => {
+      response = res;
       const chunks: Buffer[] = [];
       let bytes = 0;
+
+      // A connection lost mid-body emits these on the response, not an 'error' on the request.
+      res.on('error', fail);
+      res.on('close', () => {
+        if (!res.complete) {
+          fail();
+        }
+      });
 
       res.on('data', chunk => {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -345,18 +363,17 @@ async function requestJson(endpoint: string, headers: Record<string, string>): P
       });
     });
 
+    // The deadline bounds the whole exchange and settles by itself; only finish() clears it.
     hardDeadline = setTimeout(() => {
-      if (!settled) {
-        req.destroy(new Error('hard deadline exceeded'));
-      }
+      fail();
+      req.destroy(new Error('hard deadline exceeded'));
     }, HARD_DEADLINE_MS);
 
     req.on('timeout', () => req.destroy(new Error('request timeout')));
-    req.on('error', () => finish({ ok: false }));
+    req.on('error', fail);
     req.on('close', () => {
-      if (hardDeadline) {
-        clearTimeout(hardDeadline);
-        hardDeadline = undefined;
+      if (!response) {
+        fail();
       }
     });
     req.end();
