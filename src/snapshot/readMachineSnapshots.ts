@@ -639,8 +639,11 @@ export function snapshotProviderToDashboardProvider(
       : {})
   }));
 
+  const credits = snapProvider.provider === 'codex' ? sanitizeOpenAiCredits(snapProvider.openAiCredits)?.balance : undefined;
+
   return {
     provider: snapProvider.provider === 'claude' ? 'claude' : snapProvider.provider === 'codex' ? 'codex' : 'codex',
+    ...(credits !== undefined && credits >= 1 ? { credits } : {}),
     label: snapProvider.sourceLabel,
     stale,
     source: snapshotEpochMs === undefined

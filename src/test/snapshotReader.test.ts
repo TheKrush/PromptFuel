@@ -801,3 +801,15 @@ describe('snapshotReader', () => {
     });
   });
 });
+
+describe('imported Codex credits', () => {
+  const card = (provider: 'claude' | 'codex', balance: number) => snapshotProviderToDashboardProvider(
+    { provider, sourceLabel: 'Imported', openAiCredits: { balance, observedAtEpochMs: Date.now(), availability: 'cached' } } as Parameters<typeof snapshotProviderToDashboardProvider>[0],
+    'other', false, Date.now());
+
+  it('shows the balance on the imported card under the same rule as a local card', () => {
+    assert.equal(card('codex', 438.5).credits, 438.5);
+    assert.equal(card('codex', 0.5).credits, undefined);
+    assert.equal(card('claude', 438.5).credits, undefined);
+  });
+});
