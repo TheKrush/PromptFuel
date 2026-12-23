@@ -9,7 +9,7 @@ import { postUsageDashboardRefreshIfOpen, registerPromptFuelPanelCommands } from
 import { registerSetupPanel } from './panel/setupPanel';
 import { shouldOfferOnboarding } from './panel/settingsModel';
 import { registerSidebar } from './sidebar/sidebar';
-import { checkBonusFuelNow, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel } from './bonusFuel/register';
+import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
 import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
 import { buildUsageDashboardModel, type UsageDashboardModel } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
@@ -120,7 +120,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerPromptFuelPanelCommands(context, {
     toggleRefillMute,
-    bonusFuel: { enable: enableBonusFuel, check: checkBonusFuelNow, openLink: openBonusFuelLink },
+    bonusFuel: {
+      enable: enableBonusFuel,
+      check: checkBonusFuelNow,
+      openLink: openBonusFuelLink,
+      dismiss: dismissBonusFuel,
+      restore: restoreBonusFuel,
+      restoreAll: restoreAllBonusFuel
+    },
     refreshNow: () => refreshNow({ trigger: 'dashboard', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
     refreshOpenAiAnalytics: (days?: number) => {
       const cfg = getConfig();

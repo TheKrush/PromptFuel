@@ -11,6 +11,8 @@ Know how much fuel you have.
 * A gauge overview, graphical settings, a skippable setup guide for new installs and an optional Activity Bar view.
 * A Refills tab with confirmed refills and opt-in 5-hour and weekly notifications.
 * Bonus Fuel: opt-in public reset announcements from QuotaResets. Off by default.
+* The Bonus Fuel tab groups offers as potentially available, to be checked or upcoming, keeps history collapsed, and lets you dismiss and restore items.
+* The Activity Bar icon is now the fuel drop with a terminal prompt.
 * A `~` after stale percentages, per-source freshness and command links in the tooltip, and dashboard tabs that follow enabled sources.
 * Once `promptFuel.sources` is set, only the sources listed there are shown. A snapshot file left in the shared folder by another machine no longer appears as an imported machine; add `machine/provider` entries for the machines you want.
 * Imported Codex cards show that machine's purchased credit balance, as the tooltip already did.

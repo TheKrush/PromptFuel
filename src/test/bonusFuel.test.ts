@@ -168,7 +168,97 @@ describe('bonus fuel monitor and handoff', () => {
     const view = buildBonusFuelView({ enabled: false, notifications: false, intervalMinutes: 30, providers: ['openai'], reminderDays: [] },
       { lastSuccessAt: NOW, failures: 0, events: feed(record('a')) }, NOW);
     assert.equal(view.offers.length, 0);
+    assert.equal(view.actionable.length, 0);
   });
+
+  it('separates actionable, check-availability, upcoming, history and dismissed offers with soonest-expiry sorting', () => {
+    const events = feed(
+      record('banked-later', { plans: ['Pro'], expiresAt: new Date(NOW + 6 * DAY).toISOString(), announcedAt: new Date(NOW - 5 * DAY).toISOString() }),
+      record('banked-urgent', { plans: ['Plus', 'Pro'], expiresAt: new Date(NOW + 1.5 * DAY).toISOString(), announcedAt: new Date(NOW - DAY).toISOString() }),
+      record('banked-no-expiry', { plans: ['Pro'], announcedAt: new Date(NOW - 4 * DAY).toISOString() }),
+      record('banked-no-elig', { expiresAt: new Date(NOW + 4 * DAY).toISOString(), announcedAt: new Date(NOW - 2 * DAY).toISOString() }),
+      record('type-unknown', { typeUnknown: true, plans: ['Pro'], expiresAt: new Date(NOW + 3 * DAY).toISOString(), announcedAt: new Date(NOW - DAY).toISOString() }),
+      record('upcoming-event', { state: 'likely', type: 'temporary_increase', plans: ['Pro'], expectedAt: new Date(NOW + 2 * DAY).toISOString(), announcedAt: new Date(NOW - DAY).toISOString() }),
+      record('expired-offer', { state: 'confirmed', plans: ['Pro'], expiresAt: new Date(NOW - 2 * DAY).toISOString(), announcedAt: new Date(NOW - 10 * DAY).toISOString() }),
+      record('retracted-offer', { state: 'retracted', plans: ['Pro'], announcedAt: new Date(NOW - 3 * DAY).toISOString() }),
+      record('dismissed-offer', { plans: ['Pro'], expiresAt: new Date(NOW + 5 * DAY).toISOString(), announcedAt: new Date(NOW - DAY).toISOString() })
+    );
+    const view = buildBonusFuelView(
+      { enabled: true, notifications: false, intervalMinutes: 30, providers: ['openai'], reminderDays: [7, 1] },
+      {
+        lastSuccessAt: NOW,
+        failures: 0,
+        events,
+        records: { 'dismissed-offer': { stage: 'confirmed', type: 'banked_reset', dismissed: true } }
+      },
+      NOW
+    );
+
+    assert.deepEqual(view.actionable.map(item => item.slug), ['banked-urgent', 'banked-later']);
+    assert.equal(view.actionable[0].expiryUrgent, true);
+    assert.equal(view.actionable[0].isNew, true);
+    assert.equal(view.actionable[1].isNew, false);
+    assert.deepEqual(view.checkAvailability.map(item => item.slug).sort(), ['banked-no-elig', 'banked-no-expiry', 'type-unknown']);
+    assert.equal(view.checkAvailability.find(i => i.slug === 'banked-no-expiry')?.expiryUnknown, true);
+    assert.equal(view.checkAvailability.find(i => i.slug === 'banked-no-elig')?.eligibilityUnknown, true);
+    assert.deepEqual(view.upcoming.map(item => item.slug), ['upcoming-event']);
+    assert.deepEqual(view.history.map(item => item.slug).sort(), ['expired-offer', 'retracted-offer']);
+    assert.deepEqual(view.dismissed.map(item => item.slug), ['dismissed-offer']);
+    assert.equal(view.summary.actionableCount, 2);
+    assert.equal(view.summary.dismissedCount, 1);
+    assert.equal(view.summary.tone, 'positive');
+  });
+
+  it('persists dismissals across monitor restarts, suppresses reminders while dismissed, and supports restore', () => harness({}, async h => {
+    h.respond.current = () => feed(
+      record('ann-1', { resetId: 'grp-1', state: 'likely', plans: ['Pro'], announcedAt: new Date(NOW - 2 * DAY).toISOString() }),
+      record('conf-1', { resetId: 'grp-1', state: 'confirmed', plans: ['Pro'], expiresAt: new Date(NOW + 10 * DAY).toISOString(), announcedAt: new Date(NOW - DAY).toISOString() })
+    );
+    await h.monitor.checkNow();
+    h.monitor.dismiss(['ann-1', 'conf-1']);
+
+    // Reloading from the same storage dir preserves dismissal.
+    const reloaded = new BonusFuelMonitor(h.deps);
+    try {
+      const snap = reloaded.snapshot();
+      const dismissedView = buildBonusFuelView(h.deps.readConfig(), snap, NOW);
+      assert.equal(dismissedView.actionable.length, 0);
+      assert.equal(dismissedView.dismissed.length, 1);
+
+      // Expiry reminder window opens while dismissed: no popup reminder emitted.
+      h.at.now = NOW + 4 * DAY;
+      await reloaded.checkNow();
+      assert.equal(h.alerts.filter(alert => alert.kind === 'reminder').length, 0);
+
+      // Restoring via a single sibling slug restores the entire group (ann-1 + conf-1).
+      reloaded.restore(['ann-1']);
+      const restoredView = buildBonusFuelView(h.deps.readConfig(), reloaded.snapshot(), h.at.now);
+      assert.equal(restoredView.actionable.length, 1);
+      assert.equal(restoredView.dismissed.length, 0);
+
+      // Dismiss and restoreAllDismissed clears all dismissed entries.
+      reloaded.dismiss(['conf-1']);
+      assert.equal(buildBonusFuelView(h.deps.readConfig(), reloaded.snapshot(), h.at.now).dismissed.length, 1);
+      reloaded.restoreAllDismissed();
+      assert.equal(buildBonusFuelView(h.deps.readConfig(), reloaded.snapshot(), h.at.now).dismissed.length, 0);
+
+      // Prototype-key slugs such as "constructor" must not mutate Object.prototype / Object.
+      reloaded.dismiss(['constructor']);
+      assert.equal((Object as unknown as Record<string, unknown>).dismissed, undefined);
+
+      // Lock-busy dismissal still reflects immediately in snapshot() overlay.
+      const lockPath = path.join(h.deps.storageDir, 'check.lock');
+      await fs.writeFile(lockPath, '999999');
+      try {
+        reloaded.dismiss(['conf-1']);
+        assert.equal(buildBonusFuelView(h.deps.readConfig(), reloaded.snapshot(), h.at.now).dismissed.length, 1);
+      } finally {
+        await fs.rm(lockPath, { force: true });
+      }
+    } finally {
+      reloaded.dispose();
+    }
+  }));
 });
 
 describe('bonus fuel bounds', () => {

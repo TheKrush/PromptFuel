@@ -62,6 +62,18 @@ export async function checkBonusFuelNow(): Promise<void> {
   await monitor?.checkNow();
 }
 
+export function dismissBonusFuel(slugs: readonly string[]): void {
+  monitor?.dismiss(slugs);
+}
+
+export function restoreBonusFuel(slugs: readonly string[]): void {
+  monitor?.restore(slugs);
+}
+
+export function restoreAllBonusFuel(): void {
+  monitor?.restoreAllDismissed();
+}
+
 function present(alerts: Alert[]): void {
   for (const alert of alerts.slice(0, MAX_POPUPS)) {
     const actions = [

@@ -19,6 +19,9 @@ interface PromptFuelPanelActions {
     enable: () => Promise<void>;
     check: () => Promise<void>;
     openLink: (target: string) => Promise<void>;
+    dismiss: (slugs: string[]) => void;
+    restore: (slugs: string[]) => void;
+    restoreAll: () => void;
   };
 }
 
@@ -89,6 +92,14 @@ function openPromptFuelPanel(
         void actions.bonusFuel?.check();
       } else if (message.command === 'openBonusLink') {
         if (typeof message.value === 'string') void actions.bonusFuel?.openLink(message.value);
+      } else if (message.command === 'dismissBonusItem') {
+        const slugs = parseSlugList(message.value);
+        if (slugs.length > 0) actions.bonusFuel?.dismiss(slugs);
+      } else if (message.command === 'restoreBonusItem') {
+        const slugs = parseSlugList(message.value);
+        if (slugs.length > 0) actions.bonusFuel?.restore(slugs);
+      } else if (message.command === 'restoreAllBonusItems') {
+        actions.bonusFuel?.restoreAll();
       } else if (message.command === 'openSettings') {
         void vscode.commands.executeCommand('promptFuel.openSettings');
       } else if (message.command === 'openAgentInstructions') {
@@ -130,6 +141,18 @@ function openPromptFuelPanel(
       void refreshPanelUsage(actions, panel.webview);
     }
   }, 250);
+}
+
+const MAX_ACTION_SLUGS = 50;
+
+function parseSlugList(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return value.split(',').map(s => s.trim()).filter(Boolean).slice(0, MAX_ACTION_SLUGS);
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, MAX_ACTION_SLUGS);
+  }
+  return [];
 }
 
 function reportDashboardOpenError(error: unknown): void {

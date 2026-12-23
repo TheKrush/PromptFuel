@@ -32,6 +32,8 @@ export interface BonusFuelSnapshot {
   lastSuccessAt: number;
   failures: number;
   events: FeedEvent[];
+  /** Persisted per-slug records (dismissed, muted, firstSeenAt) for Bonus Fuel presentation. */
+  records?: Readonly<Record<string, EventRecord>>;
 }
 
 interface State {
@@ -85,6 +87,10 @@ export function parseImport(value: unknown): Record<string, EventRecord> {
       type: record.type,
       ...(record.notified === true ? { notified: true } : {}),
       ...(record.muted === true ? { muted: true } : {}),
+      ...(record.dismissed === true ? { dismissed: true } : {}),
+      ...(typeof record.firstSeenAt === 'number' && Number.isFinite(record.firstSeenAt) && record.firstSeenAt > 0
+        ? { firstSeenAt: record.firstSeenAt }
+        : {}),
       ...(reminded.length > 0 ? { reminded } : {})
     };
   }
@@ -105,11 +111,16 @@ export function mergeRecords(
     }
     const reminded = [...new Set([...(existing.reminded ?? []), ...(record.reminded ?? [])])];
     const higher = STAGE_RANK[record.stage] > STAGE_RANK[existing.stage] ? record : existing;
+    const firstSeenAt = existing.firstSeenAt !== undefined && record.firstSeenAt !== undefined
+      ? Math.min(existing.firstSeenAt, record.firstSeenAt)
+      : existing.firstSeenAt ?? record.firstSeenAt;
     merged[slug] = {
       stage: higher.stage,
       type: higher.type,
       ...(existing.notified || record.notified ? { notified: true } : {}),
       ...(existing.muted || record.muted ? { muted: true } : {}),
+      ...(existing.dismissed || record.dismissed ? { dismissed: true } : {}),
+      ...(firstSeenAt !== undefined ? { firstSeenAt } : {}),
       ...(reminded.length > 0 ? { reminded } : {})
     };
   }
@@ -135,6 +146,11 @@ export class BonusFuelMonitor {
    */
   private brokenAt: number | undefined;
   private readonly pendingMutes = new Set<string>();
+  private readonly pendingDismissals = new Set<string>();
+  private readonly pendingRestores = new Set<string>();
+  private pendingRestoreAll = false;
+  private flushRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private flushRetries = 0;
 
   constructor(private readonly deps: BonusFuelDeps) {}
 
@@ -158,6 +174,9 @@ export class BonusFuelMonitor {
   stop(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.flushRetryTimer) clearTimeout(this.flushRetryTimer);
+    this.flushRetryTimer = undefined;
+    this.flushRetries = 0;
     this.abort.abort();
   }
 
@@ -200,7 +219,7 @@ export class BonusFuelMonitor {
       const state = this.readState();
       const sinceLast = now - state.lastAttemptAt;
       if (now < state.retryAt || (minGapMs > 0 && sinceLast >= 0 && sinceLast < minGapMs)) {
-        if (this.pendingMutes.size > 0) this.saveState(state);
+        if (this.hasPendingChanges()) this.saveState(state);
         return;
       }
       state.lastAttemptAt = now;
@@ -227,7 +246,7 @@ export class BonusFuelMonitor {
 
       // Cached events still drive expiry reminders after a 304 or a failure.
       const config = this.deps.readConfig();
-      this.applyMutes(state);
+      this.applyPendingChanges(state, events);
       let alerts: Alert[] = [];
       if (events && (state.baselined || !failed)) {
         const result = evaluate(events, state.events, {
@@ -266,10 +285,19 @@ export class BonusFuelMonitor {
     }
   }
 
-  /** What the tab shows; reads the files shared by all windows and never fetches. */
+  /** What the tab shows; reads the files shared by all windows and overlays any pending local actions. */
   snapshot(): BonusFuelSnapshot {
     const state = this.readState();
-    return { lastSuccessAt: state.lastSuccessAt, failures: state.failures, events: this.readCache() ?? [] };
+    const events = this.readCache() ?? [];
+    if (!this.hasPendingChanges()) {
+      return { lastSuccessAt: state.lastSuccessAt, failures: state.failures, events, records: state.events };
+    }
+    const overlaid: State = {
+      ...state,
+      events: Object.fromEntries(Object.entries(state.events).map(([slug, record]) => [slug, { ...record }]))
+    };
+    this.applyPendingChanges(overlaid, events);
+    return { lastSuccessAt: state.lastSuccessAt, failures: state.failures, events, records: overlaid.events };
   }
 
   /**
@@ -309,29 +337,136 @@ export class BonusFuelMonitor {
 
   /** Stops expiry reminders for the given records. */
   mute(slugs: readonly string[]): void {
-    slugs.forEach(slug => this.pendingMutes.add(slug));
+    slugs.filter(slug => ID_PATTERN.test(slug)).forEach(slug => this.pendingMutes.add(slug));
+    this.flushPendingChanges();
+  }
+
+  /** Persists user dismissal of an event group across refreshes and reloads. */
+  dismiss(slugs: readonly string[]): void {
+    const valid = slugs.filter(slug => ID_PATTERN.test(slug));
+    if (valid.length === 0) return;
+    for (const slug of valid) {
+      this.pendingRestores.delete(slug);
+      this.pendingDismissals.add(slug);
+    }
+    this.flushPendingChanges();
+  }
+
+  /** Restores previously dismissed event slugs back into active/history sections. */
+  restore(slugs: readonly string[]): void {
+    const valid = slugs.filter(slug => ID_PATTERN.test(slug));
+    if (valid.length === 0) return;
+    for (const slug of valid) {
+      this.pendingDismissals.delete(slug);
+      this.pendingRestores.add(slug);
+    }
+    this.flushPendingChanges();
+  }
+
+  /** Restores all dismissed Bonus Fuel entries. */
+  restoreAllDismissed(): void {
+    this.pendingDismissals.clear();
+    this.pendingRestores.clear();
+    this.pendingRestoreAll = true;
+    this.flushPendingChanges();
+  }
+
+  private hasPendingChanges(): boolean {
+    return this.pendingMutes.size > 0
+      || this.pendingDismissals.size > 0
+      || this.pendingRestores.size > 0
+      || this.pendingRestoreAll;
+  }
+
+  private flushPendingChanges(fromRetry = false): void {
     const release = this.lock();
-    // The running check, or the next one, applies it.
-    if (!release) return;
+    if (!release) {
+      // Lock is busy (this window's check or another window): update UI immediately via snapshot()
+      // overlay on the initial action and schedule a bounded retry without spamming re-renders.
+      if (!fromRetry && !this.disposed) this.deps.changed?.();
+      this.scheduleFlushRetry();
+      return;
+    }
+    this.clearFlushRetry();
     try {
       this.saveState(this.readState());
     } finally {
       release();
     }
+    if (!this.disposed) this.deps.changed?.();
   }
 
-  private applyMutes(state: State): void {
+  private scheduleFlushRetry(): void {
+    if (this.disposed || this.inFlight || this.flushRetryTimer || this.flushRetries >= 25) return;
+    this.flushRetries++;
+    this.flushRetryTimer = setTimeout(() => {
+      this.flushRetryTimer = undefined;
+      if (!this.disposed && this.hasPendingChanges()) this.flushPendingChanges(true);
+    }, 200);
+  }
+
+  private clearFlushRetry(): void {
+    if (this.flushRetryTimer) clearTimeout(this.flushRetryTimer);
+    this.flushRetryTimer = undefined;
+    this.flushRetries = 0;
+  }
+
+  private applyPendingChanges(state: State, cachedEvents?: readonly FeedEvent[]): void {
+    const events = cachedEvents ?? this.readCache();
+    const expandGroup = (slugs: Iterable<string>): Set<string> => {
+      const expanded = new Set<string>();
+      const groupIds = new Set<string>();
+      for (const slug of slugs) {
+        expanded.add(slug);
+        const match = events?.find(event => event.slug === slug);
+        if (match) groupIds.add(match.groupId);
+      }
+      if (events && groupIds.size > 0) {
+        for (const event of events) {
+          if (groupIds.has(event.groupId)) expanded.add(event.slug);
+        }
+      }
+      return expanded;
+    };
+
+    if (this.pendingRestoreAll) {
+      for (const record of Object.values(state.events)) {
+        delete record.dismissed;
+      }
+    }
+    for (const slug of expandGroup(this.pendingRestores)) {
+      const existing = ownRecord(state.events, slug);
+      if (existing) delete existing.dismissed;
+    }
+    for (const slug of expandGroup(this.pendingDismissals)) {
+      const existing = ownRecord(state.events, slug);
+      if (existing) {
+        existing.dismissed = true;
+      } else {
+        const match = events?.find(event => event.slug === slug);
+        const stage: EventRecord['stage'] = match?.state === 'likely' ? 'announced'
+          : match?.state === 'expired' ? 'expired'
+            : match?.state === 'retracted' ? 'retracted'
+              : 'confirmed';
+        state.events[slug] = { stage, type: match?.type ?? 'quota_event', dismissed: true };
+      }
+    }
     for (const slug of this.pendingMutes) {
-      if (state.events[slug]) state.events[slug].muted = true;
+      const existing = ownRecord(state.events, slug);
+      if (existing) existing.muted = true;
     }
   }
 
   private saveState(state: State): void {
-    this.applyMutes(state);
+    this.applyPendingChanges(state);
     this.writeFile('state.json', state);
     for (const slug of this.pendingMutes) {
-      if (state.events[slug]) this.pendingMutes.delete(slug);
+      if (ownRecord(state.events, slug)) this.pendingMutes.delete(slug);
     }
+    this.pendingDismissals.clear();
+    this.pendingRestores.clear();
+    this.pendingRestoreAll = false;
+    this.clearFlushRetry();
   }
 
   private writeFile(name: string, value: unknown): void {
@@ -383,17 +518,23 @@ export class BonusFuelMonitor {
   }
 }
 
+function ownRecord(records: Readonly<Record<string, EventRecord>>, slug: string): EventRecord | undefined {
+  return Object.prototype.hasOwnProperty.call(records, slug) ? records[slug] : undefined;
+}
+
 function keepDedupe(
   next: Record<string, EventRecord>,
   previous: Readonly<Record<string, EventRecord>>
 ): Record<string, EventRecord> {
   return Object.fromEntries(Object.entries(next).map(([slug, record]) => {
-    const before = previous[slug];
+    const before = ownRecord(previous, slug);
     return [slug, {
       stage: record.stage,
       type: record.type,
       ...(before?.notified ? { notified: true } : {}),
       ...(before?.muted || record.muted ? { muted: true } : {}),
+      ...(before?.dismissed || record.dismissed ? { dismissed: true } : {}),
+      ...(before?.firstSeenAt !== undefined ? { firstSeenAt: before.firstSeenAt } : record.firstSeenAt !== undefined ? { firstSeenAt: record.firstSeenAt } : {}),
       ...(before?.reminded ? { reminded: before.reminded } : {})
     }];
   }));

@@ -2254,29 +2254,199 @@
       + '<button type="button" class="btn-secondary" data-extra-action="openSettings">Alert settings</button></div>';
   }
 
-  function actionButton(action, text, value) {
-    return '<button type="button" class="btn-secondary" data-extra-action="' + escAttr(action) + '"' + (value ? ' data-extra-value="' + escAttr(value) + '"' : '') + '>' + esc(text) + '</button>';
+  var bonusFuelOpenSections = { history: false, dismissed: false };
+
+  function actionButton(action, text, value, extraClass) {
+    var cls = extraClass || 'btn-secondary';
+    return '<button type="button" class="' + escAttr(cls) + '" data-extra-action="' + escAttr(action) + '"' + (value ? ' data-extra-value="' + escAttr(value) + '"' : '') + '>' + esc(text) + '</button>';
+  }
+
+  function bonusLink(action, text, value, title) {
+    return '<button type="button" class="bf-link" data-extra-action="' + escAttr(action) + '"'
+      + (value ? ' data-extra-value="' + escAttr(value) + '"' : '')
+      + (title ? ' title="' + escAttr(title) + '"' : '')
+      + '>' + esc(text) + '</button>';
+  }
+
+  function bonusSlugsAttr(item) {
+    if (item && Array.isArray(item.slugs) && item.slugs.length) {
+      return item.slugs.join(',');
+    }
+    return item && item.slug ? item.slug : '';
+  }
+
+  function renderBonusCard(item, options) {
+    var opts = options || {};
+    var tone = item.tone || 'active';
+    var slugs = bonusSlugsAttr(item);
+    var badges = '';
+    if (item.isNew) {
+      badges += '<span class="bf-badge bf-badge-new">New</span>';
+    } else if (item.isUpdated) {
+      badges += '<span class="bf-badge bf-badge-updated">Updated</span>';
+    }
+    if (item.statusLabel) {
+      badges += '<span class="bf-badge bf-badge-' + escAttr(tone) + '">' + esc(item.statusLabel) + '</span>';
+    }
+
+    var facts = [];
+    if (item.typeLabel) {
+      facts.push('<span class="bf-fact">' + esc(item.typeLabel) + '</span>');
+    }
+    if (item.eligibilityLabel) {
+      facts.push('<span class="bf-fact' + (item.eligibilityUnknown ? ' is-uncertain' : '') + '">' + esc(item.eligibilityLabel) + '</span>');
+    }
+    if (item.dateLabel) {
+      facts.push('<span class="bf-fact">' + esc(item.dateLabel) + '</span>');
+    }
+    if (item.expectedLabel) {
+      facts.push('<span class="bf-fact bf-fact-emphasis">Expected ' + esc(item.expectedLabel) + '</span>');
+    }
+    if (item.expiryLabel) {
+      facts.push('<span class="bf-fact' + (item.expiryUrgent ? ' is-urgent' : item.expiryUnknown ? ' is-uncertain' : '') + '">' + esc(item.expiryLabel) + '</span>');
+    }
+
+    var primaryAction = item.usageProvider
+      ? actionButton('openBonusLink', 'Check account', 'usage:' + item.usageProvider, 'bf-btn-check')
+      : '';
+    var detailsLink = bonusLink('openBonusLink', 'Details', item.slug, 'View public announcement on QuotaResets');
+    var dismissBtn = opts.allowDismiss !== false && slugs
+      ? '<button type="button" class="bf-dismiss-btn" data-extra-action="dismissBonusItem" data-extra-value="' + escAttr(slugs) + '" title="Dismiss this announcement" aria-label="Dismiss ' + escAttr(item.title) + '">Dismiss</button>'
+      : '';
+
+    return '<article class="bf-card bf-tone-' + escAttr(tone) + '">'
+      + '<div class="bf-card-head">'
+        + '<span class="bf-provider bf-provider-' + escAttr(item.provider || 'other') + '">' + esc(item.providerLabel || '') + '</span>'
+        + '<div class="bf-badges">' + badges + '</div>'
+      + '</div>'
+      + '<h4 class="bf-card-title">' + esc(item.title) + '</h4>'
+      + '<div class="bf-facts">' + facts.join('') + '</div>'
+      + (item.uncertaintyNote ? '<div class="bf-uncertainty">' + esc(item.uncertaintyNote) + '</div>' : '')
+      + (item.excerpt ? '<p class="bf-excerpt">\u201c' + esc(item.excerpt) + '\u201d</p>' : '')
+      + '<div class="bf-card-foot">'
+        + '<div class="bf-card-links">' + primaryAction + detailsLink + '</div>'
+        + dismissBtn
+      + '</div>'
+    + '</article>';
+  }
+
+  function renderBonusCompactRow(item, mode) {
+    var slugs = bonusSlugsAttr(item);
+    var tone = item.tone || 'historical';
+    var rightControl = mode === 'dismissed'
+      ? (slugs ? '<button type="button" class="bf-btn-quiet" data-extra-action="restoreBonusItem" data-extra-value="' + escAttr(slugs) + '" aria-label="Restore ' + escAttr(item.title) + '">Restore</button>' : '')
+      : (slugs ? '<button type="button" class="bf-dismiss-btn" data-extra-action="dismissBonusItem" data-extra-value="' + escAttr(slugs) + '" title="Dismiss from history" aria-label="Dismiss ' + escAttr(item.title) + '">Dismiss</button>' : '');
+    var statusText = item.expiryLabel && item.stage === 'expired' ? item.expiryLabel : (item.statusLabel || item.stage || '');
+
+    return '<div class="bf-row">'
+      + '<div class="bf-row-main">'
+        + '<span class="bf-row-provider">' + esc(item.providerLabel || '') + '</span>'
+        + '<span class="bf-badge bf-badge-' + escAttr(tone) + '">' + esc(statusText) + '</span>'
+        + '<span class="bf-row-title">' + esc(item.title) + '</span>'
+      + '</div>'
+      + '<div class="bf-row-meta">'
+        + '<span class="bf-row-date">' + esc(item.dateLabel || '') + '</span>'
+        + bonusLink('openBonusLink', 'Details', item.slug, 'View on QuotaResets')
+        + rightControl
+      + '</div>'
+    + '</div>';
   }
 
   function renderBonusFuelTab(view) {
-    var attribution = '<p class="muted">Source: QuotaResets. Public announcements, not your account: check your own account before relying on one. ' + actionButton('openBonusLink', 'quotaresets.com', 'home') + '</p>';
     if (!view.enabled) {
-      return '<h3 class="usage-section-title">Bonus Fuel</h3><p>Optional announcements of extra, banked or early quota resets from the third-party QuotaResets feed. Off until you enable it; nothing is requested before then. Enabling lets PromptFuel request one public JSON file from quotaresets.com about every 30 minutes. No usage or account data is sent.</p>'
-        + attribution + '<div class="usage-header-actions">' + actionButton('enableBonusFuel', 'Enable Bonus Fuel') + '</div>';
+      return '<div class="bf-shell">'
+        + '<div class="bf-optin">'
+          + '<h3 class="usage-section-title">Bonus Fuel</h3>'
+          + '<p class="bf-optin-copy">Optional public announcements of extra, banked, or early quota resets from the third-party QuotaResets feed. Off until you enable it; nothing is requested before then. Enabling lets PromptFuel request one public JSON file from quotaresets.com about every 30 minutes. No usage or account data is sent.</p>'
+          + '<p class="bf-caveat">Source: QuotaResets (' + bonusLink('openBonusLink', 'quotaresets.com', 'home') + '). Public announcements only — never proof that your account is eligible.</p>'
+          + '<div class="usage-header-actions">' + actionButton('enableBonusFuel', 'Enable Bonus Fuel', '', 'btn-primary') + '</div>'
+        + '</div>'
+      + '</div>';
     }
-    function list(title, items) {
+
+    var actionable = Array.isArray(view.actionable) ? view.actionable : (view.offers || []);
+    var checkAvailability = Array.isArray(view.checkAvailability) ? view.checkAvailability : [];
+    var upcoming = Array.isArray(view.upcoming) ? view.upcoming : [];
+    var history = Array.isArray(view.history) ? view.history : (view.recent || []);
+    var dismissed = Array.isArray(view.dismissed) ? view.dismissed : [];
+    var summary = view.summary || {
+      actionableCount: actionable.length,
+      checkAvailabilityCount: checkAvailability.length,
+      upcomingCount: upcoming.length,
+      historyCount: history.length,
+      dismissedCount: dismissed.length,
+      newCount: 0,
+      headline: actionable.length ? (actionable.length + ' potentially available offer(s) to check') : 'No active Bonus Fuel offers right now',
+      detail: 'Public announcements only — verify eligibility on your own account.',
+      tone: actionable.length ? 'positive' : 'quiet'
+    };
+
+    var summaryHtml = '<section class="bf-summary bf-summary-' + escAttr(summary.tone || 'quiet') + '" aria-label="Bonus Fuel summary">'
+      + '<div class="bf-summary-main">'
+        + '<div class="bf-summary-headline">' + esc(summary.headline) + '</div>'
+        + '<div class="bf-summary-detail">' + esc(summary.detail) + '</div>'
+        + '<div class="bf-summary-meta">'
+          + '<span>' + esc(view.status || '') + '</span>'
+          + '<span>Popup alerts ' + (view.notifications ? 'on' : 'off') + '</span>'
+          + '<span>Source: ' + bonusLink('openBonusLink', 'QuotaResets', 'home') + '</span>'
+        + '</div>'
+      + '</div>'
+      + '<div class="bf-summary-actions">'
+        + actionButton('checkBonusFuel', 'Check now', '', 'btn-secondary')
+        + actionButton('openSettings', 'Settings', '', 'btn-secondary')
+      + '</div>'
+    + '</section>';
+
+    function cardSection(title, subtitle, items) {
       if (!items.length) { return ''; }
-      return '<h3 class="usage-section-title">' + esc(title) + '</h3>' + items.map(function (item) {
-        return '<div class="usage-bonus-item"><strong>' + esc(item.title) + '</strong><div class="muted">' + esc(item.meta) + '</div>'
-          + (item.excerpt ? '<div class="muted">\u201c' + esc(item.excerpt) + '\u201d</div>' : '')
-          + '<div class="usage-header-actions">' + actionButton('openBonusLink', 'Details on QuotaResets', item.slug)
-          + (item.usageProvider ? actionButton('openBonusLink', 'Usage settings', 'usage:' + item.usageProvider) : '') + '</div></div>';
-      }).join('');
+      return '<section class="bf-section">'
+        + '<div class="bf-section-head">'
+          + '<h3 class="bf-section-title">' + esc(title) + ' <span class="bf-count">' + items.length + '</span></h3>'
+          + (subtitle ? '<p class="bf-section-sub">' + esc(subtitle) + '</p>' : '')
+        + '</div>'
+        + '<div class="bf-grid">' + items.map(function (item) { return renderBonusCard(item); }).join('') + '</div>'
+      + '</section>';
     }
-    var body = list('Banked offers', view.offers) + list('Announced, not confirmed', view.upcoming) + list('Recent', view.recent);
-    return attribution + '<p class="muted">' + esc(view.status) + ' Popup alerts ' + (view.notifications ? 'on' : 'off') + '.</p>'
-      + '<div class="usage-header-actions">' + actionButton('checkBonusFuel', 'Check now') + actionButton('openSettings', 'Bonus Fuel settings') + '</div>'
-      + (body || '<div class="usage-empty">No current announcements for the selected providers.</div>');
+
+    var activeSections = cardSection(
+        'Potentially available',
+        'Active public offers with a stated expiration. Verify eligibility on your provider account.',
+        actionable
+      )
+      + cardSection(
+        'Check availability',
+        'Reported offers with unstated expiration, unstated eligibility, unestablished reset type, or recent automatic resets.',
+        checkAvailability
+      )
+      + cardSection(
+        'Upcoming',
+        'Announced future events — unconfirmed until providers publish them.',
+        upcoming
+      );
+
+    var emptyActiveHtml = !activeSections
+      ? '<div class="bf-empty">No active or upcoming announcements for your followed providers right now.</div>'
+      : '';
+
+    var historyHtml = history.length
+      ? '<details class="bf-disclosure" data-bf-section="history"' + (bonusFuelOpenSections.history ? ' open' : '') + '>'
+          + '<summary class="bf-disclosure-summary"><span>History <span class="bf-count">' + history.length + '</span></span><span class="bf-disclosure-hint">Expired, retracted, and past announcements</span></summary>'
+          + '<div class="bf-row-list">' + history.map(function (item) { return renderBonusCompactRow(item, 'history'); }).join('') + '</div>'
+        + '</details>'
+      : '';
+
+    if (!dismissed.length) {
+      bonusFuelOpenSections.dismissed = false;
+    }
+    var dismissedHtml = dismissed.length
+      ? '<details class="bf-disclosure" data-bf-section="dismissed"' + (bonusFuelOpenSections.dismissed ? ' open' : '') + '>'
+          + '<summary class="bf-disclosure-summary"><span>Dismissed <span class="bf-count">' + dismissed.length + '</span></span><span class="bf-disclosure-hint">Hidden offers you can restore anytime</span></summary>'
+          + '<div class="bf-dismissed-bar">' + actionButton('restoreAllBonusItems', 'Restore all (' + dismissed.length + ')', '', 'bf-btn-quiet') + '</div>'
+          + '<div class="bf-row-list">' + dismissed.map(function (item) { return renderBonusCompactRow(item, 'dismissed'); }).join('') + '</div>'
+        + '</details>'
+      : '';
+
+    return '<div class="bf-shell">' + summaryHtml + activeSections + emptyActiveHtml + historyHtml + dismissedHtml + '</div>';
   }
 
   var extraTabRenderers = {
@@ -2299,6 +2469,13 @@
     Array.prototype.slice.call(actionButtons).forEach(function (button) {
       button.addEventListener('click', function () {
         vscode.postMessage({ command: button.getAttribute('data-extra-action'), value: button.getAttribute('data-extra-value') });
+      });
+    });
+    var disclosures = container.querySelectorAll ? container.querySelectorAll('details[data-bf-section]') : [];
+    Array.prototype.slice.call(disclosures).forEach(function (details) {
+      details.addEventListener('toggle', function () {
+        var key = details.getAttribute('data-bf-section');
+        if (key) { bonusFuelOpenSections[key] = Boolean(details.open); }
       });
     });
     return Boolean(render);

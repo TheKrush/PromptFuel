@@ -12,6 +12,10 @@ export interface EventRecord {
   /** `<expiresAt>|<days>` keys already reminded, so a moved expiry reminds again. */
   reminded?: string[];
   muted?: boolean;
+  /** Hidden by the user from active Bonus Fuel sections (persisted and restorable). */
+  dismissed?: boolean;
+  /** Epoch ms when PromptFuel first recorded this event. */
+  firstSeenAt?: number;
 }
 
 export interface Alert {
@@ -69,7 +73,7 @@ export function expiryDeadline(expiresAt: string): number {
 }
 
 /** A bare date is over only once it has ended in every time zone. */
-function hasExpired(expiresAt: string, now: number): boolean {
+export function hasExpired(expiresAt: string, now: number): boolean {
   const slack = DATE_ONLY_PATTERN.test(expiresAt) ? 36 * 60 * 60 * 1000 : 0;
   return Date.parse(expiresAt) + slack <= now;
 }
@@ -144,6 +148,9 @@ export function describeEvent(group: EventGroup): string {
 /** Every alert carries the attribution the feed's terms require. */
 export const ACCOUNT_CAVEAT = 'Public announcement only; check your own account. Source: QuotaResets.';
 
+const ownRecord = (records: Readonly<Record<string, EventRecord>>, slug: string): EventRecord | undefined =>
+  Object.prototype.hasOwnProperty.call(records, slug) ? records[slug] : undefined;
+
 export function evaluate(
   events: readonly FeedEvent[],
   previous: Readonly<Record<string, EventRecord>>,
@@ -155,19 +162,28 @@ export function evaluate(
 
   for (const group of groupEvents(events, now)) {
     const { lead, stage, members, expiresAt } = group;
-    const known = members.map(member => previous[member.slug]).filter((record): record is EventRecord => !!record);
+    const known = members.map(member => ownRecord(previous, member.slug)).filter((record): record is EventRecord => !!record);
     const priorStage = known.reduce<Stage | undefined>(
       (best, record) => best === undefined || STAGE_RANK[record.stage] > STAGE_RANK[best] ? record.stage : best, undefined);
     let notified = known.some(record => record.notified);
     const muted = known.some(record => record.muted);
+    const dismissed = known.some(record => record.dismissed);
     const reminded = new Set(known.flatMap(record => record.reminded ?? []));
+    const latest = Math.max(...members.map(member => Math.max(member.announcedAt, member.confirmedAt ?? 0)));
+    const priorFirstSeenAt = known.reduce<number | undefined>(
+      (earliest, record) => typeof record.firstSeenAt === 'number' && Number.isFinite(record.firstSeenAt)
+        && (earliest === undefined || record.firstSeenAt < earliest)
+        ? record.firstSeenAt
+        : earliest,
+      undefined
+    );
+    const firstSeenAt = priorFirstSeenAt ?? (priorStage === undefined ? (baseline ? Math.min(now, latest) : now) : undefined);
     const monitored = providers.includes(lead.provider);
     const live = stage === 'announced' || stage === 'confirmed';
     const detail = { provider: lead.provider, slug: lead.slug };
     let kind: Alert['kind'] | undefined;
 
     if (!baseline && monitored) {
-      const latest = Math.max(...members.map(member => Math.max(member.announcedAt, member.confirmedAt ?? 0)));
       const current = now - latest <= RECENT_MS || (!!expiresAt && !hasExpired(expiresAt, now));
       if (priorStage === undefined) {
         if (live && current) kind = 'new';
@@ -190,11 +206,11 @@ export function evaluate(
       : [];
     due.forEach(days => reminded.add(`${expiresAt}|${days}`));
 
-    if (kind) {
+    if (kind && !dismissed) {
       const retracted = kind === 'retracted' ? ' The tracker withdrew or corrected this claim.' : '';
       alerts.push({ kind, ...detail, message: `${describeEvent(group)}${retracted} ${ACCOUNT_CAVEAT}` });
       notified = true;
-    } else if (!baseline && due.length > 0 && !muted) {
+    } else if (!baseline && due.length > 0 && !muted && !dismissed) {
       alerts.push({
         kind: 'reminder',
         ...detail,
@@ -210,7 +226,9 @@ export function evaluate(
         type: lead.type,
         ...(notified ? { notified } : {}),
         ...(reminded.size > 0 ? { reminded: [...reminded] } : {}),
-        ...(muted ? { muted } : {})
+        ...(muted ? { muted } : {}),
+        ...(dismissed ? { dismissed } : {}),
+        ...(firstSeenAt !== undefined ? { firstSeenAt } : {})
       };
     }
   }
