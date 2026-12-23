@@ -24,7 +24,7 @@ PromptFuel works with Claude and Codex accounts you are already signed in to, on
 - **Combined dashboard usage by default** - Overview uses local history plus compatible machine snapshots when snapshot reading is enabled.
 - **Range-driven history** - the History range controls the chart, summary cards, usage distribution, and model distribution below it.
 - **Machine snapshots** - write a sanitized machine snapshot locally, optionally copy it to a shared snapshot folder, and read compatible snapshots from that folder.
-- **Cross-machine imports** - automatically discover compatible snapshot files from other installs, including safe configured machine labels and provider sources.
+- **Cross-machine imports** - read compatible snapshot files from other installs. Without `promptFuel.sources`, discovered machines are shown automatically; once it is set, only the remote sources listed there are shown.
 - **Manual and auto refresh** - run **PromptFuel: Refresh Now** on demand, or use the configurable auto-refresh interval. 2 minutes is a good setting for fresh readings; 1 minute is often rate limited.
 - **Gauge overview and sidebar** - remaining allowance, reset times, extra usage and credits at a glance, in the dashboard and in an optional Activity Bar view.
 - **Honest freshness** - a `~` after a percentage marks a reading that is old or was not measured; the tooltip shows the age of each source.
@@ -148,7 +148,7 @@ With `promptFuel.snapshot.enabled` on, PromptFuel also writes a [compact snapsho
 
 PromptFuel can write a sanitized snapshot for the current machine and read compatible snapshots from a configured folder. Shared snapshots do not expose local paths.
 
-Set `promptFuel.snapshot.path` to a local or shared folder that contains compatible `*-latest.json` snapshot files. When the setting is empty, PromptFuel uses its default local snapshot/state behavior. When the setting is present, PromptFuel reads compatible snapshots from that folder and automatically discovers remote machine sources from the snapshot payloads.
+Set `promptFuel.snapshot.path` to a local or shared folder that contains compatible `*-latest.json` snapshot files. When the setting is empty, PromptFuel uses its default local snapshot/state behavior. When the setting is present, PromptFuel reads compatible snapshots from that folder. While `promptFuel.sources` is unset (or empty), remote machine sources found in the snapshot payloads are shown automatically; once it is set, only the sources listed there are shown, so a file left behind by another machine does not appear unless you list it.
 
 Run `PromptFuel: Validate Snapshot Files for Compatibility` to check configured snapshot files and report compatible files or validation errors. The command keeps the historical `promptFuel.upgradeSnapshotFiles` command ID for backward compatibility and does not modify or migrate snapshot files.
 
@@ -191,7 +191,7 @@ Malformed snapshot files, unsupported schema versions, unknown providers, privat
 
 ### Remote Machine Sources
 
-When `promptFuel.snapshot.path` points to a shared folder, PromptFuel discovers compatible snapshots from other machines automatically. You can selectively display those remote sources in the dashboard and status bar.
+When `promptFuel.snapshot.path` points to a shared folder, PromptFuel reads compatible snapshots from other machines. List the remote sources you want as `machine/provider` entries in `promptFuel.sources` to control what appears in the dashboard and status bar; with no `promptFuel.sources` set, all of them are shown.
 
 **Settings:**
 

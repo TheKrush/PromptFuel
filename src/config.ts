@@ -21,6 +21,8 @@ import { resolveMachineFolds, type MachineFoldMap } from './snapshot/machineFold
 export interface PromptFuelConfig {
   enabledProviders: ProviderName[];
   normalizedSources: Record<string, SourceConfigEntry>;
+  /** True when the user set `promptFuel.sources`; only the sources listed there may be shown. */
+  sourcesConfigured: boolean;
   refreshIntervalMinutes: number;
   stateDirectory: string;
   claudeProjectsPath: string;
@@ -80,6 +82,7 @@ export function getConfig(): PromptFuelConfig {
   return {
     enabledProviders,
     normalizedSources,
+    sourcesConfigured: rawSources !== undefined,
     refreshIntervalMinutes,
     stateDirectory: internalStateDirectoryOverride || defaultStateDirectory(),
     claudeProjectsPath: resolveClaudeProjectsPath(),

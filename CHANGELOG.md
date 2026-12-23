@@ -12,6 +12,7 @@ Know how much fuel you have.
 * A Refills tab with confirmed refills and opt-in 5-hour and weekly notifications.
 * Bonus Fuel: opt-in public reset announcements from QuotaResets. Off by default.
 * A `~` after stale percentages, per-source freshness and command links in the tooltip, and dashboard tabs that follow enabled sources.
+* Once `promptFuel.sources` is set, only the sources listed there are shown. A snapshot file left in the shared folder by another machine no longer appears as an imported machine; add `machine/provider` entries for the machines you want.
 
 **Scope notes:**
 

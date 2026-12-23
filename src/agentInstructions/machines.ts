@@ -20,10 +20,14 @@ export function resolveCompactDir(snapshotPath: string, stateDirectory: string):
   return path.join(snapshotPath ? path.resolve(snapshotPath) : path.join(stateDirectory, 'snapshots'), COMPACT_DIR_NAME);
 }
 
-export async function listCompactMachines(compactDir: string, machineLabel: string, nowEpochMs = Date.now()): Promise<CompactMachine[]> {
+/** `listedMachines` limits other machines to those named in `promptFuel.sources`; omit it when the user set none. */
+export async function listCompactMachines(compactDir: string, machineLabel: string, nowEpochMs = Date.now(), listedMachines?: string[]): Promise<CompactMachine[]> {
   const selfName = compactFileName(machineLabel || 'unknown');
   const names = await fs.readdir(compactDir).catch((): string[] => []);
-  const files = names.filter(name => /^[a-zA-Z0-9_-]{1,64}\.usage\.json$/.test(name) && name !== selfName).sort();
+  const listed = listedMachines && new Set(listedMachines.map(compactFileName));
+  const files = names
+    .filter(name => /^[a-zA-Z0-9_-]{1,64}\.usage\.json$/.test(name) && name !== selfName && (!listed || listed.has(name)))
+    .sort();
   const machines: CompactMachine[] = [];
   for (const fileName of [selfName, ...files].slice(0, MAX_MACHINES)) {
     const snapshot = await readCompactSnapshot(path.join(compactDir, fileName), nowEpochMs);

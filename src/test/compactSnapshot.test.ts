@@ -14,6 +14,7 @@ import {
 import { writeMachineSnapshotIfEnabled } from '../snapshot/writeMachineSnapshot';
 import { readMachineSnapshots } from '../snapshot/readMachineSnapshots';
 import { cleanupSnapshotFiles } from '../snapshot/cleanupSnapshotFiles';
+import { listCompactMachines } from '../agentInstructions/machines';
 import { mergeAuthenticatedFailure } from '../quota/merge';
 
 const NOW = Date.parse('2027-01-10T12:00:00.000Z');
@@ -164,6 +165,21 @@ describe('compact snapshot sharing', () => {
       await fs.stat(path.join(root, 'snapshots', 'compact', 'unknown.usage.json'));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('compact machine list', () => {
+  it('offers only the machines listed in the configured sources, plus this one', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-machines-'));
+    try {
+      for (const name of ['here', 'listed', 'leftover']) await fs.writeFile(path.join(dir, `${name}.usage.json`), '{}');
+      const names = async (listed?: string[]) => (await listCompactMachines(dir, 'here', Date.now(), listed)).map(m => m.fileName);
+      assert.deepEqual(await names(), ['here.usage.json', 'leftover.usage.json', 'listed.usage.json']);
+      assert.deepEqual(await names(['listed']), ['here.usage.json', 'listed.usage.json']);
+      assert.deepEqual(await names([]), ['here.usage.json']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
     }
   });
 });

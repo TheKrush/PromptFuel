@@ -7,6 +7,7 @@ import {
   readMachineSnapshots,
   snapshotProviderToDashboardProvider,
   buildRemoteProvidersFromSnapshots,
+  buildDiscoveredRemoteGroups,
   buildSelectedRemoteSourceProviders,
   buildSanitizedHistorySources,
   resolveRemoteResetEpoch,
@@ -771,6 +772,9 @@ describe('snapshotReader', () => {
       const groups = buildRemoteProvidersFromSnapshots(snapshots);
       assert.equal(groups.length, 2);
       assert.equal(groups[0].providers[0].label, 'Claude');
+      assert.equal(buildDiscoveredRemoteGroups(snapshots, false).length, 2);
+      // A configured source set is complete: unlisted machines in the folder are not shown.
+      assert.deepEqual(buildDiscoveredRemoteGroups(snapshots, true), []);
 
       const selected = buildSelectedRemoteSourceProviders(snapshots, new Set(['workstation/codex']), { workstation: 'Server' });
       assert.equal(selected.length, 1);

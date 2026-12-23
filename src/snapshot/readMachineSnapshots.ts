@@ -682,6 +682,18 @@ export function buildRemoteProvidersFromSnapshots(
   });
 }
 
+/**
+ * Imported groups for machines found in the snapshot folder. Discovery applies only while the user has not
+ * set `promptFuel.sources`; a configured set is complete, and its remote entries are shown as selected sources.
+ */
+export function buildDiscoveredRemoteGroups(
+  snapshots: ValidatedSnapshot[],
+  sourcesConfigured: boolean,
+  meterVisibility?: MeterVisibilityPolicy
+): GroupedRemoteProvider[] {
+  return sourcesConfigured ? [] : buildRemoteProvidersFromSnapshots(snapshots, undefined, meterVisibility);
+}
+
 export function buildSelectedRemoteSourceProviders(
   snapshots: ValidatedSnapshot[],
   selectedSources: Set<string>,

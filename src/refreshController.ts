@@ -33,7 +33,7 @@ import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type U
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import { getOpenAiAnalyticsSnapshot } from './providers/openAiAnalyticsController';
 import {
-  buildRemoteProvidersFromSnapshots,
+  buildDiscoveredRemoteGroups,
   buildSanitizedHistorySources,
   buildSelectedRemoteSourceProviders,
   readMachineSnapshots,
@@ -691,7 +691,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // Folded machines are hidden as independent sources (snapshots, quota groups, source IDs);
   // their history is counted only through the destination machine.
   const remoteSnapshots = filterFoldedSnapshots(filterSelfSnapshots(readResult.snapshots, cfg.snapshot.machineLabel), folds);
-  latest.remoteProviderGroups = buildRemoteProvidersFromSnapshots(remoteSnapshots, undefined, cfg.meterVisibility);
+  latest.remoteProviderGroups = buildDiscoveredRemoteGroups(remoteSnapshots, cfg.sourcesConfigured, cfg.meterVisibility);
   historySupplementContext = {
     machineLabel: cfg.snapshot.machineLabel,
     archiveSources: readResult.archiveSources ?? [],

@@ -44,7 +44,8 @@ function readSaved(context: vscode.ExtensionContext): SavedSelection {
 export async function buildAgentPageModel(context: vscode.ExtensionContext, draft?: unknown): Promise<AgentPageModel> {
   const cfg = getConfig();
   const compactDir = resolveCompactDir(cfg.snapshot.path, cfg.stateDirectory);
-  const machines = await listCompactMachines(compactDir, cfg.snapshot.machineLabel);
+  const listedMachines = cfg.sourcesConfigured ? Object.keys(cfg.snapshot.remoteMachineLabels) : undefined;
+  const machines = await listCompactMachines(compactDir, cfg.snapshot.machineLabel, undefined, listedMachines);
   const saved = readSaved(context);
 
   let options = saved.options;
