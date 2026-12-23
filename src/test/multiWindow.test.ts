@@ -33,6 +33,7 @@ describe('state shared by several windows', () => {
       const config = require('../config') as typeof import('../config');
       const service = require('../refills/service') as typeof import('../refills/service');
       const ledger = require('../refills/ledger') as typeof import('../refills/ledger');
+      const claudeHome = require('../claudeHome') as typeof import('../claudeHome');
       const bonus = require('../bonusFuel/register') as typeof import('../bonusFuel/register');
       config.setInternalStateDirectory(root);
       service.initRefillService({ workspaceState: { get: () => muted, update: async () => {} } } as never);
@@ -40,21 +41,32 @@ describe('state shared by several windows', () => {
       // Another window records the refill.
       const now = Date.now();
       const reset = Math.floor(now / 1000) - 60;
-      const observe = (used: number, atMs: number, resetsAt: number) => ledger.observeLiveQuota(root, {
+      const observe = (home: string, used: number, atMs: number, resetsAt: number) => ledger.observeLiveQuota(root, {
         provider: 'claude',
-        home: 'other',
+        home,
         readings: [{ provider: 'claude', windowId: '5h', windowSeconds: 18000, used, resetsAt, observedAtMs: atMs }]
       }, atMs);
-      await observe(80, now - 3_600_000, reset);
-      assert.equal((await observe(2, now - 1000, reset + 18000)).length, 1);
-
       const nothingNew = { provider: 'claude' as const };
+
+      // A window on a different provider home recorded a refill; it is not this window's.
+      await observe('another-home', 80, now - 3_600_000, reset);
+      assert.equal((await observe('another-home', 2, now - 1000, reset + 18000)).length, 1);
+      muted = false;
+      await service.observeRefills('claude', nothingNew, false);
+      assert.equal(messages.length, 0);
+      assert.equal(service.getRefillContext().events.length, 0);
+      muted = true;
+
+      const own = claudeHome.claudeHomeFingerprint();
+      await observe(own, 80, now - 3_600_000, reset);
+      assert.equal((await observe(own, 2, now - 1000, reset + 18000)).length, 1);
       await service.observeRefills('claude', nothingNew, false);
       assert.equal(messages.length, 0, 'a muted window shows nothing and claims nothing');
       muted = false;
       await service.observeRefills('claude', nothingNew, false);
       await service.observeRefills('claude', nothingNew, false);
       assert.equal(messages.length, 1);
+      assert.equal(service.getRefillContext().events.length, 1);
 
       assert.deepEqual(bonus.readBonusFuelConfig().providers.sort(), ['anthropic', 'openai']);
     } finally {

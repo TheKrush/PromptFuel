@@ -34,6 +34,7 @@ function validEvent(value: unknown): value is RefillEvent {
   const item = value as RefillEvent | undefined;
   return Boolean(item) && typeof item?.id === 'string' && KINDS.has(item.kind)
     && (item.provider === 'claude' || item.provider === 'codex') && typeof item.windowId === 'string'
+    && typeof item.home === 'string'
     && finite(item.observedAtMs) && finite(item.previousObservedAtMs) && finite(item.used) && finite(item.previousUsed);
 }
 
@@ -107,7 +108,7 @@ export async function observeLiveQuota(stateDirectory: string, input: ObserveInp
       const result = detectRefill(key, ledger.baselines[key], reading);
       ledger.baselines[key] = result.baseline;
       if (result.event) {
-        const event = { ...result.event, id: createHash('sha256').update(result.event.id).digest('hex').slice(0, 24) };
+        const event = { ...result.event, home: input.home, id: createHash('sha256').update(result.event.id).digest('hex').slice(0, 24) };
         if (!ledger.events.some(item => item.id === event.id)) events.push(event);
       }
     }

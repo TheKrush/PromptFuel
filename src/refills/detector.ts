@@ -26,6 +26,8 @@ export interface RefillEvent {
   id: string;
   kind: RefillKind;
   provider: RefillProvider;
+  /** Fingerprint of the provider home the readings came from; set when the event is recorded. */
+  home?: string;
   windowId: string;
   observedAtMs: number;
   previousObservedAtMs: number;

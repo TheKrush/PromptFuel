@@ -95,6 +95,8 @@ export interface RefreshOptions {
   bypassAuthenticatedPollDelay?: boolean;
   bypassAuthenticatedBackoff?: boolean;
   suppressPanelBroadcast?: boolean;
+  /** Read and repaint only; set for changes in the shared snapshot folder. */
+  skipSnapshotWrite?: boolean;
   /** Why the refresh was requested. Used only by diagnostics. */
   trigger?: RefreshTrigger;
 }
@@ -422,7 +424,9 @@ function mergeRefreshOptions(
     manual: current.manual || incoming.manual,
     bypassAuthenticatedPollDelay: current.bypassAuthenticatedPollDelay || incoming.bypassAuthenticatedPollDelay,
     bypassAuthenticatedBackoff: current.bypassAuthenticatedBackoff || incoming.bypassAuthenticatedBackoff,
-    suppressPanelBroadcast: current.suppressPanelBroadcast || incoming.suppressPanelBroadcast
+    suppressPanelBroadcast: current.suppressPanelBroadcast || incoming.suppressPanelBroadcast,
+    // Any coalesced request that would write still writes.
+    skipSnapshotWrite: Boolean(current.skipSnapshotWrite && incoming.skipSnapshotWrite)
   };
 }
 
@@ -851,26 +855,28 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     };
   }
 
-  markSnapshotSelfWriteTargets(cfg);
   trace.enter('authRevisionSnapshot');
   for (const state of latest.providerStates) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
   const snapshotGeneration = creditObservation.begin();
-  trace.enter('snapshotWrite');
-  await writeMachineSnapshotIfEnabled(
-    {
-      enabled: cfg.snapshot.enabled,
-      machineLabel: cfg.snapshot.machineLabel,
-      refreshIntervalMinutes: cfg.refreshIntervalMinutes,
-      path: cfg.snapshot.path,
-      enabledProviders: cfg.enabledProviders,
-    },
-    cfg.stateDirectory,
-    latest.providerStates,
-    Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
-    Object.keys(historyData).length > 0 ? historyData : undefined,
-    async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
-    trace.enter
-  ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
+  if (!options.skipSnapshotWrite) {
+    markSnapshotSelfWriteTargets(cfg);
+    trace.enter('snapshotWrite');
+    await writeMachineSnapshotIfEnabled(
+      {
+        enabled: cfg.snapshot.enabled,
+        machineLabel: cfg.snapshot.machineLabel,
+        refreshIntervalMinutes: cfg.refreshIntervalMinutes,
+        path: cfg.snapshot.path,
+        enabledProviders: cfg.enabledProviders,
+      },
+      cfg.stateDirectory,
+      latest.providerStates,
+      Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
+      Object.keys(historyData).length > 0 ? historyData : undefined,
+      async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
+      trace.enter
+    ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
+  }
 
   trace.enter('statusFinal');
   const resetRefreshPlan = getNextResetRefreshPlan(states, {
@@ -980,6 +986,8 @@ function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHist
       weekStartsOn: cfg.weekStartsOn,
       historyProgress: latest.historyProgress,
       meterVisibility: cfg.meterVisibility,
+      refills: getRefillContext(),
+      bonusFuel: getBonusFuelView(),
       openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
         codexEnabled: cfg.enabledProviders.includes('codex'),
         accountLabel: cfg.normalizedSources.codex?.label,

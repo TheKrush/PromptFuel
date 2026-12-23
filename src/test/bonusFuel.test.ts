@@ -59,6 +59,7 @@ describe('bonus fuel monitor and handoff', () => {
     requests: FeedValidators[];
     at: { now: number };
     respond: { current: () => FeedEvent[] | undefined };
+    deps: BonusFuelDeps;
   }) => Promise<void>): Promise<void> {
     const storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-bonus-'));
     const alerts: Alert[] = [];
@@ -79,7 +80,7 @@ describe('bonus fuel monitor and handoff', () => {
     };
     const monitor = new BonusFuelMonitor(deps);
     try {
-      await run({ monitor, alerts, requests, at, respond });
+      await run({ monitor, alerts, requests, at, respond, deps });
     } finally {
       monitor.dispose();
       await fs.rm(storageDir, { recursive: true, force: true });
@@ -106,7 +107,35 @@ describe('bonus fuel monitor and handoff', () => {
     assert.equal(h.alerts.filter(alert => alert.kind === 'reminder').length, 2);
     await h.monitor.checkNow();
     assert.equal(h.requests.length, 3, 'no request before the retry time');
-    assert.deepEqual(h.monitor.ownedProviders(), [], 'stale installs release ownership');
+    assert.deepEqual(h.monitor.ownedProviders(), ['openai'], 'one failure after a long gap keeps ownership');
+    h.at.now = NOW + 10.5 * DAY;
+    await h.monitor.checkNow();
+    assert.deepEqual(h.monitor.ownedProviders(), ['openai'], 'two failures keep ownership');
+    h.at.now = NOW + 11.5 * DAY;
+    await h.monitor.checkNow();
+    assert.deepEqual(h.monitor.ownedProviders(), [], 'repeated failures release ownership');
+  }));
+
+  it('keeps ownership across a long sleep, before the first check after it', () => harness({}, async h => {
+    await h.monitor.checkNow();
+    h.at.now = NOW + 3 * DAY;
+    assert.deepEqual(h.monitor.ownedProviders(), ['openai']);
+  }));
+
+  it('releases ownership while its own check throws', () => harness({}, async h => {
+    await h.monitor.checkNow();
+    const good = h.respond.current;
+    h.respond.current = () => [null as never];
+    h.at.now = NOW + DAY;
+    await h.monitor.checkNow();
+    assert.deepEqual(h.monitor.ownedProviders(), []);
+    h.respond.current = good;
+    h.at.now = NOW + 2 * DAY;
+    // Another window's successful check is enough; this one need not win the next check itself.
+    const other = new BonusFuelMonitor(h.deps);
+    await other.checkNow();
+    other.dispose();
+    assert.deepEqual(h.monitor.ownedProviders(), ['openai']);
   }));
 
   it('owns nothing with popups off', () => harness({ notifications: false }, async h => {

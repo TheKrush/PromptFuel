@@ -38,9 +38,18 @@ export function initRefillService(context: vscode.ExtensionContext): void {
     .catch(() => logPromptFuel('Reading the refill ledger failed'));
 }
 
+const providerHome = (provider: RefillProvider): string =>
+  provider === 'codex' ? codexHomeFingerprint() : claudeHomeFingerprint();
+
+/**
+ * The ledger is shared by every window of one installation, and windows can point at different
+ * provider homes. A window only shows and announces what was recorded for its own.
+ */
+const ownEvents = (): RefillEvent[] => events.filter(event => event.home === providerHome(event.provider));
+
 export function getRefillContext(): RefillContext {
   const { fiveHour, sevenDay, mutedInWindow } = readPrefs();
-  return { events, prefs: { fiveHour, sevenDay, mutedInWindow } };
+  return { events: ownEvents(), prefs: { fiveHour, sevenDay, mutedInWindow } };
 }
 
 export async function toggleRefillMute(): Promise<void> {
@@ -52,13 +61,13 @@ export async function observeRefills(provider: RefillProvider, state: ProviderUs
   const stateDirectory = getConfig().stateDirectory;
   await observeLiveQuota(stateDirectory, {
     provider,
-    home: provider === 'codex' ? codexHomeFingerprint() : claudeHomeFingerprint(),
+    home: providerHome(provider),
     readings: liveReadings(provider, state, Date.now()),
     rebaseline: accountChanged
   });
   events = (await readLedger(stateDirectory)).events;
   // Another window may have recorded the refill, so every window looks at the ledger; the claim and age limits stop repeats.
-  for (const event of events) {
+  for (const event of ownEvents()) {
     if (event.provider !== provider || !shouldNotify(event, readPrefs()) || !await claimAlert(stateDirectory, event.id)) continue;
     const label = getConfig().normalizedSources[event.provider]?.label ?? (event.provider === 'claude' ? 'Claude' : 'Codex');
     void vscode.window.showInformationMessage(refillMessage(event, label), 'View Refills', 'Mute in this window')

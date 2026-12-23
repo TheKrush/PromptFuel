@@ -2219,7 +2219,8 @@
 
   function formatWhen(iso) {
     var date = new Date(iso);
-    return isNaN(date.getTime()) ? '' : date.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    // History keeps 90 days, so a weekday alone does not say which week.
+    return isNaN(date.getTime()) ? '' : date.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
 
   function renderRefillRail(model, tabKey) {

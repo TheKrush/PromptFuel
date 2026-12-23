@@ -8,6 +8,8 @@ const SNAPSHOT_SELF_WRITE_IGNORE_MS = 5_000;
 
 let fileWatchers: vscode.FileSystemWatcher[] = [];
 let watcherDebounceTimer: NodeJS.Timeout | undefined;
+/** Whether the pending debounced refresh saw anything besides the shared snapshot folder. */
+let pendingLocalChange = false;
 let refreshTimer: NodeJS.Timeout | undefined;
 
 const snapshotSelfWriteIgnore = {
@@ -18,7 +20,11 @@ const snapshotSelfWriteIgnore = {
 let _onRefresh: WatcherDeps['onRefresh'] | undefined;
 
 export interface WatcherDeps {
-  onRefresh: (trigger: 'timer' | 'watcher') => void;
+  /**
+   * `skipSnapshotWrite` is set when only the shared snapshot folder changed. Writing back then would
+   * wake every other window and machine watching that folder, and each would write again, without end.
+   */
+  onRefresh: (trigger: 'timer' | 'watcher', skipSnapshotWrite?: boolean) => void;
   onClearResetRefresh: () => void;
 }
 
@@ -75,39 +81,42 @@ function shouldIgnoreSnapshotSelfWrite(filePath: string): boolean {
   return false;
 }
 
-function scheduleDebouncedRefresh(uri?: vscode.Uri): void {
+function scheduleDebouncedRefresh(shared: boolean, uri?: vscode.Uri): void {
   if (uri && shouldIgnoreSnapshotSelfWrite(uri.fsPath)) {
     return;
   }
   if (watcherDebounceTimer) {
     clearTimeout(watcherDebounceTimer);
   }
+  pendingLocalChange ||= !shared;
   watcherDebounceTimer = setTimeout(() => {
     watcherDebounceTimer = undefined;
-    _onRefresh?.('watcher');
+    const skipSnapshotWrite = !pendingLocalChange;
+    pendingLocalChange = false;
+    _onRefresh?.('watcher', skipSnapshotWrite);
   }, WATCHER_DEBOUNCE_MS);
 }
 
-function watchPattern(pattern: vscode.GlobPattern, label: string): void {
+function watchPattern(pattern: vscode.GlobPattern, label: string, shared: boolean): void {
   try {
     const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-    watcher.onDidCreate(uri => scheduleDebouncedRefresh(uri));
-    watcher.onDidChange(uri => scheduleDebouncedRefresh(uri));
-    watcher.onDidDelete(uri => scheduleDebouncedRefresh(uri));
+    watcher.onDidCreate(uri => scheduleDebouncedRefresh(shared, uri));
+    watcher.onDidChange(uri => scheduleDebouncedRefresh(shared, uri));
+    watcher.onDidDelete(uri => scheduleDebouncedRefresh(shared, uri));
     fileWatchers.push(watcher);
   } catch (err) {
     logSwallowedError(`${label} watcher registration`, err);
   }
 }
 
-function watchPathPattern(basePath: string, filePattern: string, label: string): void {
+function watchPathPattern(basePath: string, filePattern: string, label: string, shared = false): void {
   if (!basePath) {
     return;
   }
 
   try {
     const pattern = new vscode.RelativePattern(vscode.Uri.file(path.resolve(basePath)), filePattern);
-    watchPattern(pattern, label);
+    watchPattern(pattern, label, shared);
   } catch (err) {
     logSwallowedError(`${label} watcher setup`, err);
   }
@@ -118,6 +127,7 @@ export function cancelDebouncedRefresh(): void {
     clearTimeout(watcherDebounceTimer);
     watcherDebounceTimer = undefined;
   }
+  pendingLocalChange = false;
 }
 
 export function disposeWatchers(): void {
@@ -179,8 +189,8 @@ export function configureWatchers(_context: vscode.ExtensionContext, deps: Watch
   watchPathPattern(cfg.stateDirectory, 'codex.json', 'state codex');
   watchPathPattern(cfg.stateDirectory, 'codex-completed-turns.json', 'state codex completed turns');
   if (cfg.snapshot.path) {
-    watchPathPattern(cfg.snapshot.path, '*-latest.json', 'snapshot latest');
-    watchPathPattern(path.join(cfg.snapshot.path, 'archive'), '**/*.json', 'snapshot archive');
+    watchPathPattern(cfg.snapshot.path, '*-latest.json', 'snapshot latest', true);
+    watchPathPattern(path.join(cfg.snapshot.path, 'archive'), '**/*.json', 'snapshot archive', true);
   }
   if (cfg.enabledProviders.includes('claude')) {
     watchPathPattern(cfg.claudeProjectsPath, '**/*.jsonl', 'claude projects');

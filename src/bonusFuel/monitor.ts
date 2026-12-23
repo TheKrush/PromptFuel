@@ -129,6 +129,11 @@ export class BonusFuelMonitor {
   private inFlight: Promise<void> | undefined;
   private abort = new AbortController();
   private disposed = false;
+  /**
+   * When a check last threw (a failed fetch is counted separately). Until some window records a later
+   * success, this one cannot be trusted to announce.
+   */
+  private brokenAt: number | undefined;
   private readonly pendingMutes = new Set<string>();
 
   constructor(private readonly deps: BonusFuelDeps) {}
@@ -173,7 +178,10 @@ export class BonusFuelMonitor {
   private check(minGapMs: number): Promise<void> {
     if (this.inFlight) return this.inFlight;
     const run = this.run(minGapMs)
-      .catch(error => this.deps.log(`Bonus Fuel check failed: ${error instanceof Error ? error.message : 'unknown error'}`))
+      .catch(error => {
+        this.brokenAt = this.deps.now?.() ?? Date.now();
+        this.deps.log(`Bonus Fuel check failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      })
       .finally(() => {
         this.inFlight = undefined;
         if (!this.disposed) this.deps.changed?.();
@@ -264,12 +272,17 @@ export class BonusFuelMonitor {
     return { lastSuccessAt: state.lastSuccessAt, failures: state.failures, events: this.readCache() ?? [] };
   }
 
-  /** Providers this install announces for, or none while it is not healthy enough to be relied on. */
+  /**
+   * Providers this install announces for, or none while it cannot be relied on. An old last success alone
+   * does not count: after sleep it is old until the next check, and releasing then would announce twice.
+   */
   ownedProviders(): string[] {
     const config = this.deps.readConfig();
     const state = this.readState();
     const now = this.deps.now?.() ?? Date.now();
-    const healthy = config.enabled && config.notifications && state.baselined && now - state.lastSuccessAt < DAY_MS;
+    const failing = now - state.lastSuccessAt >= DAY_MS && state.failures >= OUTAGE_WARN_FAILURES;
+    const broken = this.brokenAt !== undefined && state.lastSuccessAt <= this.brokenAt;
+    const healthy = config.enabled && config.notifications && state.baselined && !failing && !broken;
     return healthy ? [...config.providers] : [];
   }
 

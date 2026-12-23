@@ -140,7 +140,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   logPromptFuel('Commands registered.');
 
   const watcherDeps = {
-    onRefresh: (trigger: 'timer' | 'watcher') => void refreshNow({ trigger }),
+    onRefresh: (trigger: 'timer' | 'watcher', skipSnapshotWrite?: boolean) => void refreshNow({ trigger, skipSnapshotWrite }),
     onClearResetRefresh: clearResetRefreshTimer
   };
 
