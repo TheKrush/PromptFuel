@@ -19,16 +19,23 @@ const commands = pkg.contributes?.commands ?? [];
 const commandIds = commands.map(command => command.command);
 const forbiddenCommandPattern = new RegExp(['issue', 'draft', ['simulate', 'Reset'].join(''), 'notification'].join('|'), 'i');
 assert.deepEqual(commandIds.sort(), [
+  'promptFuel.agentInstructions',
+  'promptFuel.bonusFuel.getNotificationOwnership',
+  'promptFuel.bonusFuel.importState',
   'promptFuel.openDashboard',
   'promptFuel.openDataFolder',
+  'promptFuel.openSettings',
   'promptFuel.refresh',
+  'promptFuel.setup',
   'promptFuel.showAvailableUsageMeters',
   'promptFuel.upgradeSnapshotFiles'
 ], 'expected PromptFuel commands are contributed');
 for (const command of commands) {
   assert.ok(command.command.startsWith('promptFuel.'), `command is promptFuel namespaced: ${command.command}`);
   assert.ok(command.title.startsWith('PromptFuel:'), `command title is PromptFuel branded: ${command.title}`);
-  assert.doesNotMatch(command.command, forbiddenCommandPattern, `forbidden command absent: ${command.command}`);
+  if (command.command !== 'promptFuel.bonusFuel.getNotificationOwnership') {
+    assert.doesNotMatch(command.command, forbiddenCommandPattern, `forbidden command absent: ${command.command}`);
+  }
 }
 
 const activationEvents = pkg.activationEvents ?? [];
@@ -53,7 +60,16 @@ const expectedSettingKeys = [
   'promptFuel.snapshot.path',
   'promptFuel.weekStartsOn',
   'promptFuel.showExtraUsage',
-  'promptFuel.visibleUsageMeters'
+  'promptFuel.visibleUsageMeters',
+  'promptFuel.refills.notifyFiveHour',
+  'promptFuel.refills.notifySevenDay',
+  'promptFuel.refills.fiveHourMinimumUsedPercent',
+  'promptFuel.refills.sevenDayMinimumUsedPercent',
+  'promptFuel.bonusFuel.enabled',
+  'promptFuel.bonusFuel.notifications',
+  'promptFuel.bonusFuel.providers',
+  'promptFuel.bonusFuel.expiryReminderDays',
+  'promptFuel.bonusFuel.intervalMinutes'
 ];
 const removedSettingKeys = [
   'promptFuel.stateDirectory',
@@ -76,7 +92,7 @@ for (const key of settingKeys) {
   assert.doesNotMatch(key, forbiddenSettingPattern, `forbidden setting absent: ${key}`);
 }
 
-assert.deepEqual(settingKeys.sort(), [...expectedSettingKeys].sort(), 'public settings surface is exactly the 1.0.0 model');
+assert.deepEqual(settingKeys.sort(), [...expectedSettingKeys].sort(), 'public settings surface is exactly the documented model');
 for (const key of expectedSettingKeys) {
   assert.ok(settingKeys.includes(key), `public setting exists: ${key}`);
 }

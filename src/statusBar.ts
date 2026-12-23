@@ -4,6 +4,13 @@ import { nonDefaultCodexHome } from './codexHome';
 
 export { buildRemoteStatusBarItems } from './statusBarBuild';
 
+const TOOLTIP_COMMANDS = [
+  ['Dashboard', 'promptFuel.openDashboard'],
+  ['Refresh', 'promptFuel.refresh'],
+  ['Agent Instructions', 'promptFuel.agentInstructions'],
+  ['Settings', 'promptFuel.openSettings']
+] as const;
+
 export function createStatusBarItem(priority: number, label: string): vscode.StatusBarItem {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, priority);
   item.command = 'promptFuel.openDashboard';
@@ -33,6 +40,9 @@ export function applyStatusBarItem(
       md.appendText(`${label}: ${home}`);
     }
   }
+  // Only these links may run from the tooltip; any other command URI stays inert.
+  md.isTrusted = { enabledCommands: TOOLTIP_COMMANDS.map(([, command]) => command) };
+  md.appendMarkdown(`\n\n${TOOLTIP_COMMANDS.map(([label, command]) => `[${label}](command:${command})`).join(' · ')}`);
   item.tooltip = md;
   item.show();
 }

@@ -2187,6 +2187,11 @@
   function renderUsageDashboardSections(model) {
     var tabKey = currentUsageProviderTab;
     renderHistoryProgressNote(model);
+    syncTabs(model);
+    renderRefillRail(model, tabKey);
+    if (renderExtraTab(model, tabKey)) {
+      return;
+    }
     if (tabKey === 'openai') {
       renderOpenAiAnalyticsTab(model);
       return;
@@ -2197,8 +2202,105 @@
       tabKey: tabKey,
       label: dashboardTabLabel(model, tabKey),
       providers: providers,
+      remoteGroups: model.remoteProviders,
       details: scopedDetails
     });
+  }
+
+  /** Provider tabs follow the enabled sources; the Refills tab needs refill data. */
+  function syncTabs(model) {
+    var known = (model && model.tabs || []).map(function (t) { return t.key; });
+    Array.prototype.slice.call(document.querySelectorAll('.tab')).forEach(function (button) {
+      var key = button.getAttribute('data-provider-tab');
+      var extra = key === 'refills' ? Boolean(model && model.refills) : key === 'bonusFuel' && Boolean(model && model.bonusFuel);
+      button.hidden = !(extra || known.indexOf(key) >= 0 || !model || !model.tabs);
+    });
+  }
+
+  function formatWhen(iso) {
+    var date = new Date(iso);
+    return isNaN(date.getTime()) ? '' : date.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+
+  function renderRefillRail(model, tabKey) {
+    var rail = byId('usageRefillRail');
+    if (!rail) { return; }
+    var refills = model && model.refills;
+    var next = refills && refills.upcoming.filter(function (item) { return item.resetsAtIso; })[0];
+    var latest = refills && refills.latest;
+    rail.hidden = tabKey !== 'overview' || !(next || latest);
+    if (rail.hidden) { rail.innerHTML = ''; return; }
+    rail.innerHTML = (next ? '<span><strong>Next refill:</strong> ' + esc(next.label) + ' ' + esc(next.window) + ', ' + esc(formatWhen(next.resetsAtIso)) + ' \u00b7 ' + esc(next.text) + '</span>' : '')
+      + (latest ? '<span><strong>Latest observed:</strong> ' + esc(latest.label) + ' ' + esc(latest.window) + ', ' + esc(formatWhen(latest.atIso)) + '</span>' : '');
+  }
+
+  function renderRefillsTab(refills) {
+    var upcoming = refills.upcoming.map(function (item) {
+      return '<tr><td>' + esc(item.label) + '</td><td>' + esc(item.window) + '</td><td>' + esc(item.resetsAtIso ? formatWhen(item.resetsAtIso) : '\u2014') + '</td><td>' + esc(item.text) + '</td></tr>';
+    }).join('');
+    var history = refills.history.map(function (item) {
+      var when = item.fromIso ? formatWhen(item.fromIso) + ' to ' + formatWhen(item.atIso) : formatWhen(item.atIso);
+      return '<tr><td>' + esc(item.label) + '</td><td>' + esc(item.window) + '</td><td>' + esc(when) + '</td><td>' + esc(item.text) + '</td></tr>';
+    }).join('');
+    var alerts = '5-hour alerts ' + (refills.alertsFiveHour ? 'on' : 'off') + ', weekly alerts ' + (refills.alertsSevenDay ? 'on' : 'off')
+      + (refills.mutedInWindow ? ', muted in this window' : '') + '.';
+    return '<h3 class="usage-section-title">Upcoming resets</h3>'
+      + (upcoming ? '<table class="usage-table">' + upcoming + '</table>' : '<div class="usage-empty">No reset times are reported yet.</div>')
+      + '<h3 class="usage-section-title">Observed changes</h3>'
+      + (history ? '<table class="usage-table">' + history + '</table>' : '<div class="usage-empty">Nothing observed yet. A refill is recorded only when a live reading confirms it.</div>')
+      + '<p class="muted">' + esc(alerts) + '</p><div class="usage-header-actions">'
+      + '<button type="button" class="btn-secondary" data-extra-action="toggleRefillMute">' + (refills.mutedInWindow ? 'Unmute this window' : 'Mute this window') + '</button>'
+      + '<button type="button" class="btn-secondary" data-extra-action="openSettings">Alert settings</button></div>';
+  }
+
+  function actionButton(action, text, value) {
+    return '<button type="button" class="btn-secondary" data-extra-action="' + escAttr(action) + '"' + (value ? ' data-extra-value="' + escAttr(value) + '"' : '') + '>' + esc(text) + '</button>';
+  }
+
+  function renderBonusFuelTab(view) {
+    var attribution = '<p class="muted">Source: QuotaResets. Public announcements, not your account: check your own account before relying on one. ' + actionButton('openBonusLink', 'quotaresets.com', 'home') + '</p>';
+    if (!view.enabled) {
+      return '<h3 class="usage-section-title">Bonus Fuel</h3><p>Optional announcements of extra, banked or early quota resets from the third-party QuotaResets feed. Off until you enable it; nothing is requested before then. Enabling lets PromptFuel request one public JSON file from quotaresets.com about every 30 minutes. No usage or account data is sent.</p>'
+        + attribution + '<div class="usage-header-actions">' + actionButton('enableBonusFuel', 'Enable Bonus Fuel') + '</div>';
+    }
+    function list(title, items) {
+      if (!items.length) { return ''; }
+      return '<h3 class="usage-section-title">' + esc(title) + '</h3>' + items.map(function (item) {
+        return '<div class="usage-bonus-item"><strong>' + esc(item.title) + '</strong><div class="muted">' + esc(item.meta) + '</div>'
+          + (item.excerpt ? '<div class="muted">\u201c' + esc(item.excerpt) + '\u201d</div>' : '')
+          + '<div class="usage-header-actions">' + actionButton('openBonusLink', 'Details on QuotaResets', item.slug)
+          + (item.usageProvider ? actionButton('openBonusLink', 'Usage settings', 'usage:' + item.usageProvider) : '') + '</div></div>';
+      }).join('');
+    }
+    var body = list('Banked offers', view.offers) + list('Announced, not confirmed', view.upcoming) + list('Recent', view.recent);
+    return attribution + '<p class="muted">' + esc(view.status) + ' Popup alerts ' + (view.notifications ? 'on' : 'off') + '.</p>'
+      + '<div class="usage-header-actions">' + actionButton('checkBonusFuel', 'Check now') + actionButton('openSettings', 'Bonus Fuel settings') + '</div>'
+      + (body || '<div class="usage-empty">No current announcements for the selected providers.</div>');
+  }
+
+  var extraTabRenderers = {
+    refills: function (model) { return model.refills ? renderRefillsTab(model.refills) : ''; },
+    bonusFuel: function (model) { return model.bonusFuel ? renderBonusFuelTab(model.bonusFuel) : ''; }
+  };
+
+  /** Tabs that are not per-provider usage replace the usage sections while selected. */
+  function renderExtraTab(model, tabKey) {
+    var container = byId('usageExtraTab');
+    var render = extraTabRenderers[tabKey];
+    ['usageGlanceSection', 'usageDetails', 'usageSourceModeControls'].forEach(function (id) {
+      var node = byId(id);
+      if (node) { node.hidden = Boolean(render); }
+    });
+    if (!container) { return false; }
+    container.hidden = !render;
+    container.innerHTML = render ? render(model || {}) : '';
+    var actionButtons = container.querySelectorAll ? container.querySelectorAll('[data-extra-action]') : [];
+    Array.prototype.slice.call(actionButtons).forEach(function (button) {
+      button.addEventListener('click', function () {
+        vscode.postMessage({ command: button.getAttribute('data-extra-action'), value: button.getAttribute('data-extra-value') });
+      });
+    });
+    return Boolean(render);
   }
 
   function dashboardTabLabel(model, tabKey) {
@@ -2215,7 +2317,8 @@
     var cards = byId('usageDashboardCards');
     if (cards) {
       cards.className = 'usage-provider-grid';
-      cards.innerHTML = renderGlanceList(providers) + renderQuotaIssuesSection(providers);
+      // Overview shows gauges; provider tabs keep the compact rows.
+      cards.innerHTML = (ctx.tabKey === 'overview' ? renderGaugeOverview(providers, ctx.remoteGroups) : renderGlanceList(providers)) + renderQuotaIssuesSection(providers);
     }
     renderSourceModeControls(ctx);
     renderAtAGlanceTitle(sectionSourceFromProviderWindows(providers));
@@ -2242,12 +2345,14 @@
     lastUsageDashboardModel = model;
     renderHistoryProgressNote(model);
 
-    if (model && model.tabs && !model.tabs.some(function(t) { return t.key === currentUsageProviderTab; })) {
+    if (model && model.tabs && !extraTabRenderers[currentUsageProviderTab] && !model.tabs.some(function(t) { return t.key === currentUsageProviderTab; })) {
       currentUsageProviderTab = 'overview';
     }
 
-    if (!model || !model.providers || !model.providers.length) {
+    if ((!model || !model.providers || !model.providers.length) && !extraTabRenderers[currentUsageProviderTab]) {
       currentUsageProviderTab = 'overview';
+      syncTabs(model);
+      renderRefillRail(model, 'overview');
       cards.className = 'usage-provider-grid';
       renderSourceModeControls(undefined);
       renderAtAGlanceTitle();
@@ -2270,6 +2375,43 @@
       el.hidden = true;
       el.textContent = '';
     }
+  }
+
+  function renderGauge(window, label) {
+    if (!window || !window.available) {
+      return '<div class="usage-gauge"><div class="usage-gauge-head"><span>' + esc(label) + '</span><strong>\u2014</strong></div><div class="usage-progress"></div><div class="muted">No reading</div></div>';
+    }
+    var remaining = clampPercent(window.remainingPercent);
+    var old = window.freshness === 'stale' || window.health === 'stale';
+    var reset = window.resetIso ? new Date(window.resetIso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+    return '<div class="usage-gauge' + (old ? ' is-stale' : '') + '"><div class="usage-gauge-head"><span>' + esc(label) + '</span><strong>' + Math.round(remaining) + '% left' + (old ? ' ~' : '') + '</strong></div>'
+      + '<div class="usage-progress" role="img" aria-label="' + escAttr(label + ' ' + Math.round(remaining) + ' percent remaining' + (old ? ', stale' : '')) + '"><div class="usage-progress-fill' + (window.level ? ' level-' + escAttr(window.level) : '') + '" style="width:' + remaining + '%"></div></div>'
+      + '<div class="muted">' + (reset ? 'Resets ' + esc(reset) : 'No reset time') + '</div></div>';
+  }
+
+  function renderGaugeCard(provider) {
+    var label = provider.label || (provider.provider === 'claude' ? 'Claude' : 'Codex');
+    var windows = provider.windows || [];
+    var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
+    var updated = provider.lastUpdatedIso ? new Date(provider.lastUpdatedIso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+    var reserve = meters.map(function (w) { return renderGauge(w, w.label); }).join('')
+      + (typeof provider.credits === 'number' ? '<div class="usage-gauge-head"><span>Credits (purchased)</span><strong>' + esc(provider.credits.toFixed(2)) + '</strong></div>' : '');
+    return '<article class="usage-gauge-card"><h4>' + esc(label) + '</h4>'
+      + renderGauge(glanceWindowByKey(windows, 'fiveHour'), '5h') + renderGauge(glanceWindowByKey(windows, 'sevenDay'), '7d')
+      + (reserve ? '<div class="usage-gauge-reserve">' + reserve + '</div>' : '')
+      + '<div class="muted">' + (updated ? 'Updated ' + esc(updated) : 'Not updated yet') + (provider.stale ? ' \u00b7 stale' : '') + '</div></article>';
+  }
+
+  function renderGaugeOverview(providers, remoteGroups) {
+    var html = providers && providers.length
+      ? '<div class="usage-gauge-grid">' + providers.map(renderGaugeCard).join('') + '</div>'
+      : '<div class="usage-empty">No provider usage state is available yet.</div>';
+    (remoteGroups || []).forEach(function (group) {
+      if (!group.providers || !group.providers.length) { return; }
+      html += '<h4 class="usage-section-title">' + esc(group.machineLabel) + ' (imported' + (group.stale ? ', stale' : '') + ')</h4>'
+        + '<div class="usage-gauge-grid">' + group.providers.map(renderGaugeCard).join('') + '</div>';
+    });
+    return html;
   }
 
   function renderGlanceList(providers) {
@@ -2783,6 +2925,20 @@
   }
 
   // Init
+  var settingsBtn = byId('settingsBtn');
+  if (settingsBtn) {
+    settingsBtn.addEventListener('click', function () {
+      vscode.postMessage({ command: 'openSettings' });
+    });
+  }
+
+  var agentInstructionsBtn = byId('agentInstructionsBtn');
+  if (agentInstructionsBtn) {
+    agentInstructionsBtn.addEventListener('click', function () {
+      vscode.postMessage({ command: 'openAgentInstructions' });
+    });
+  }
+
   var refreshUsageBtn = byId('refreshUsageBtn');
   if (refreshUsageBtn) {
     refreshUsageBtn.addEventListener('click', requestUsageRefresh);
@@ -2793,7 +2949,7 @@
   window.addEventListener('message', function(event) {
     var msg = event.data;
     if (msg.command === 'focusTab') {
-      activateProviderTab('overview');
+      activateProviderTab(msg.tab === 'refills' || msg.tab === 'bonusFuel' ? msg.tab : 'overview');
     } else if (msg.command === 'refreshUsageStarted') {
       setUsageRefreshStatus('Refreshing usage…');
       setUsageLoading(true);

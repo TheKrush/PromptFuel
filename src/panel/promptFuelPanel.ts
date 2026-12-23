@@ -6,7 +6,7 @@ import { UsageDashboardModel } from './usageDashboardModel';
 let panel: vscode.WebviewPanel | undefined;
 
 interface OpenPromptFuelPanelOptions {
-  focusTab?: 'usage';
+  focusTab?: 'usage' | 'refills' | 'bonusFuel';
 }
 
 interface PromptFuelPanelActions {
@@ -14,11 +14,18 @@ interface PromptFuelPanelActions {
   getUsageDashboardModel: () => UsageDashboardModel;
   /** Refresh provider-reported OpenAI analytics; omitted days keeps the current range (throttled). */
   refreshOpenAiAnalytics?: (days?: number) => Promise<void>;
+  toggleRefillMute?: () => Promise<void>;
+  bonusFuel?: {
+    enable: () => Promise<void>;
+    check: () => Promise<void>;
+    openLink: (target: string) => Promise<void>;
+  };
 }
 
 interface PromptFuelPanelMessage {
   command?: string;
   days?: number;
+  value?: unknown;
 }
 
 export function registerPromptFuelPanelCommands(
@@ -70,6 +77,22 @@ function openPromptFuelPanel(
     (message: PromptFuelPanelMessage) => {
       if (message.command === 'refreshUsage') {
         void refreshPanelUsage(actions, panel?.webview);
+      } else if (message.command === 'toggleRefillMute') {
+        void actions.toggleRefillMute?.().then(() => {
+          if (panel) postUsageDashboardModel(actions, panel.webview);
+        });
+      } else if (message.command === 'enableBonusFuel') {
+        void actions.bonusFuel?.enable().then(() => {
+          if (panel) postUsageDashboardModel(actions, panel.webview);
+        });
+      } else if (message.command === 'checkBonusFuel') {
+        void actions.bonusFuel?.check();
+      } else if (message.command === 'openBonusLink') {
+        if (typeof message.value === 'string') void actions.bonusFuel?.openLink(message.value);
+      } else if (message.command === 'openSettings') {
+        void vscode.commands.executeCommand('promptFuel.openSettings');
+      } else if (message.command === 'openAgentInstructions') {
+        void vscode.commands.executeCommand('promptFuel.agentInstructions');
       } else if (message.command === 'refreshOpenAiAnalytics') {
         void refreshPanelOpenAiAnalytics(actions, panel?.webview, message.days);
       }

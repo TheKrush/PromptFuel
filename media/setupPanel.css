@@ -1,0 +1,52 @@
+body {
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  padding: 16px;
+}
+main { max-width: 690px; margin: 0 auto; }
+h1 { font-size: 1.4em; margin: 0 0 4px; }
+h2 { font-size: 1.1em; margin: 20px 0 8px; }
+.muted { color: var(--vscode-descriptionForeground); }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 8px 0; }
+.stack { display: flex; flex-direction: column; gap: 4px; }
+.grow { flex: 1 1 200px; }
+label.check { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+input, select, textarea, button { font: inherit; }
+input[type="number"], input[type="text"], select, textarea {
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 2px;
+  padding: 4px 6px;
+}
+input[type="number"] { width: 5em; }
+textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+button {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  border-radius: 2px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+button:disabled { opacity: 0.5; cursor: default; }
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px;
+  background: var(--vscode-textCodeBlock-background);
+  font-family: var(--vscode-editor-font-family);
+}
+code { overflow-wrap: anywhere; }
+.banner {
+  border-left: 3px solid var(--vscode-editorWarning-foreground);
+  padding: 8px 10px;
+  margin: 10px 0;
+  background: var(--vscode-textBlockQuote-background);
+}
+.error { color: var(--vscode-errorForeground); min-height: 1.2em; }

@@ -1,11 +1,17 @@
+import { readdirSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { getConfig, setInternalStateDirectory } from './config';
+import { defaultStateDirectory, getConfig, setInternalStateDirectory } from './config';
 import { buildUsageMeterDiscoveryItems, UsageMeterDiscoveryItem } from './display/meterDiscovery';
 import { disposePromptFuelLogger, logPromptFuel } from './logger';
-import { registerPromptFuelPanelCommands } from './panel/promptFuelPanel';
-import { buildUsageDashboardModel } from './panel/usageDashboardModel';
+import { postUsageDashboardRefreshIfOpen, registerPromptFuelPanelCommands } from './panel/promptFuelPanel';
+import { registerSetupPanel } from './panel/setupPanel';
+import { shouldOfferOnboarding } from './panel/settingsModel';
+import { registerSidebar } from './sidebar/sidebar';
+import { checkBonusFuelNow, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel } from './bonusFuel/register';
+import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
+import { buildUsageDashboardModel, type UsageDashboardModel } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import {
   loadOpenAiAnalyticsCache,
@@ -33,12 +39,35 @@ import { formatCountdown } from './usageTime';
 
 let combinedStatusItem: vscode.StatusBarItem;
 
+const ONBOARDING_KEY = 'promptFuel.onboarding.seen';
+
+/** Any stored state or user setting means this is an existing user, who never gets the setup page unasked. */
+function hasPriorState(context: vscode.ExtensionContext): boolean {
+  const cfg = vscode.workspace.getConfiguration('promptFuel');
+  const configured = ((context.extension.packageJSON?.contributes?.configuration?.properties ?? {}) as Record<string, unknown>);
+  const hasSetting = Object.keys(configured).some(key => cfg.inspect(key.slice('promptFuel.'.length))?.globalValue !== undefined);
+  const hasFiles = [context.globalStorageUri.fsPath, defaultStateDirectory()].some(directory => {
+    try {
+      return readdirSync(directory).length > 0;
+    } catch {
+      return false;
+    }
+  });
+  return hasSetting || hasFiles || context.globalState.keys().length > 0;
+}
+
 function logSwallowedError(context: string, err: unknown): void {
   logPromptFuel(`${context} failed`, err);
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   setInternalStateDirectory(context.globalStorageUri.fsPath);
+  // Must run before anything below writes state.
+  const offerOnboarding = shouldOfferOnboarding({
+    seen: context.globalState.get<boolean>(ONBOARDING_KEY) === true,
+    hasPriorState: hasPriorState(context)
+  });
+  void context.globalState.update(ONBOARDING_KEY, true);
   const extensionMode = context.extensionMode === vscode.ExtensionMode.Development
     ? 'development'
     : context.extensionMode === vscode.ExtensionMode.Test
@@ -58,14 +87,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     logSwallowedError('Loading model pricing CSV', err);
   }
 
+  initRefillService(context);
+  const refreshSidebar = registerSidebar(context);
   initRefreshController({
-    onStatusUpdate: (text, tooltip) => applyStatusBarItem(
-      combinedStatusItem,
-      text,
-      tooltip,
-      getConfig().enabledProviders.includes('codex'),
-      getConfig().enabledProviders.includes('claude')
-    ),
+    onLiveQuota: observeRefills,
+    onStatusUpdate: (text, tooltip) => {
+      applyStatusBarItem(
+        combinedStatusItem,
+        text,
+        tooltip,
+        getConfig().enabledProviders.includes('codex'),
+        getConfig().enabledProviders.includes('claude')
+      );
+      refreshSidebar();
+    },
     onHistoryFullyLoaded: () => {
       // A plain info message with no action buttons; VS Code auto-dismisses it
       // into the bell icon after a few seconds, so this never requires interaction.
@@ -84,6 +119,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     .catch(error => logPromptFuel('Loading OpenAI analytics cache failed', error));
 
   registerPromptFuelPanelCommands(context, {
+    toggleRefillMute,
+    bonusFuel: { enable: enableBonusFuel, check: checkBonusFuelNow, openLink: openBonusFuelLink },
     refreshNow: () => refreshNow({ trigger: 'dashboard', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
     refreshOpenAiAnalytics: (days?: number) => {
       const cfg = getConfig();
@@ -94,31 +131,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ...(days !== undefined ? { days, force: true } : {})
       });
     },
-    getUsageDashboardModel: () => {
-      const cfg = getConfig();
-      const state = getLatestUsageState();
-      const historyViews = getHistoryViews();
-      return buildUsageDashboardModel({
-        states: state.providerStates,
-        claudeUsageHistory: historyViews.claudeUsageHistory,
-        codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
-        enabledProviders: cfg.enabledProviders,
-        remoteProviderGroups: state.remoteProviderGroups.length > 0 ? state.remoteProviderGroups : undefined,
-        selectedRemoteProviders: state.selectedRemoteProviders.length > 0 ? state.selectedRemoteProviders : undefined,
-        remoteUsage: state.remoteUsage,
-        aliasMap: cfg.snapshot.remoteMachineLabels,
-        normalizedSources: cfg.normalizedSources,
-        weekStartsOn: cfg.weekStartsOn,
-        historyProgress: state.historyProgress,
-        meterVisibility: cfg.meterVisibility,
-        openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-          codexEnabled: cfg.enabledProviders.includes('codex'),
-          accountLabel: cfg.normalizedSources.codex?.label,
-          liveQuota: liveQuotaFromProviderStates(state.providerStates)
-        })
-      });
-    }
+    getUsageDashboardModel: () => { return dashboardModel(); }
   });
+  registerSetupPanel(context, {
+    refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true })
+  });
+  registerBonusFuel(context, () => postUsageDashboardRefreshIfOpen(dashboardModel()));
   logPromptFuel('Commands registered.');
 
   const watcherDeps = {
@@ -137,7 +155,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   void refreshNow({ trigger: 'startup', allowAuthenticated: true })
     .then(() => logPromptFuel('Startup refresh completed.'))
     .catch(error => logPromptFuel('Startup refresh failed', error));
+  if (offerOnboarding && context.extensionMode === vscode.ExtensionMode.Production) {
+    void vscode.commands.executeCommand('promptFuel.setup');
+  }
   logPromptFuel('Activation completed; startup refresh scheduled.');
+}
+
+function dashboardModel(): UsageDashboardModel {
+  const cfg = getConfig();
+  const state = getLatestUsageState();
+  const historyViews = getHistoryViews();
+  return buildUsageDashboardModel({
+    states: state.providerStates,
+    claudeUsageHistory: historyViews.claudeUsageHistory,
+    codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
+    enabledProviders: cfg.enabledProviders,
+    remoteProviderGroups: state.remoteProviderGroups.length > 0 ? state.remoteProviderGroups : undefined,
+    selectedRemoteProviders: state.selectedRemoteProviders.length > 0 ? state.selectedRemoteProviders : undefined,
+    remoteUsage: state.remoteUsage,
+    aliasMap: cfg.snapshot.remoteMachineLabels,
+    normalizedSources: cfg.normalizedSources,
+    weekStartsOn: cfg.weekStartsOn,
+    historyProgress: state.historyProgress,
+    meterVisibility: cfg.meterVisibility,
+    refills: getRefillContext(),
+    bonusFuel: getBonusFuelView(),
+    openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
+      codexEnabled: cfg.enabledProviders.includes('codex'),
+      accountLabel: cfg.normalizedSources.codex?.label,
+      liveQuota: liveQuotaFromProviderStates(state.providerStates)
+    })
+  });
 }
 
 export function deactivate(): void {

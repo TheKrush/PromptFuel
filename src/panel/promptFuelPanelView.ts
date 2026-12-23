@@ -20,6 +20,8 @@ export function buildPromptFuelPanelHtml(cssUri: string, scriptUri: string, cspS
   <button class="tab" data-tab="usage" data-provider-tab="claude" role="tab" aria-selected="false">Claude</button>
   <button class="tab" data-tab="usage" data-provider-tab="codex" role="tab" aria-selected="false">Codex</button>
   <button class="tab" data-tab="usage" data-provider-tab="openai" role="tab" aria-selected="false">OpenAI Analytics</button>
+  <button class="tab" data-tab="usage" data-provider-tab="refills" role="tab" aria-selected="false">Refills</button>
+  <button class="tab" data-tab="usage" data-provider-tab="bonusFuel" role="tab" aria-selected="false">Bonus Fuel</button>
 </div>
 
 <section id="tab-usage" class="tab-panel active" role="tabpanel">
@@ -29,12 +31,20 @@ export function buildPromptFuelPanelHtml(cssUri: string, scriptUri: string, cspS
         <h2>Usage</h2>
         <p class="muted">Quota windows, today usage, history, and model distribution per provider.</p>
       </div>
-      <button class="btn-primary" id="refreshUsageBtn" type="button">Refresh Usage</button>
+      <div class="usage-header-actions">
+        <button class="btn-secondary" id="settingsBtn" type="button">Settings</button>
+        <button class="btn-secondary" id="agentInstructionsBtn" type="button">Agent Instructions</button>
+        <button class="btn-primary" id="refreshUsageBtn" type="button">Refresh Usage</button>
+      </div>
     </div>
+
+    <div id="usageExtraTab" hidden></div>
 
     <div id="usageSourceModeControls" class="usage-source-mode-controls" aria-live="polite"></div>
 
-    <section class="usage-dashboard-section" aria-label="At a glance">
+    <div id="usageRefillRail" class="usage-refill-rail" hidden></div>
+
+    <section class="usage-dashboard-section" id="usageGlanceSection" aria-label="At a glance">
       <div class="usage-section-head">
         <div id="usageAtAGlanceTitle">
           <h3 class="usage-section-title"><span>At a glance</span></h3>

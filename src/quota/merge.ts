@@ -609,6 +609,7 @@ function annotateExpiredFallbackWindow(window: LimitWindow): LimitWindow {
     return {
       ...window,
       usedPercentage: 0,
+      synthesized: true,
       sourceLabel: expiredSourceLabel(window),
       sourceAuthorityRank: Math.min(window.sourceAuthorityRank ?? AUTHORITY_RANK.cache, AUTHORITY_RANK.cache)
     };
@@ -657,7 +658,8 @@ function clearSuspiciousFreshExhaustedWindow(
 
   return {
     ...window,
-    usedPercentage: 0
+    usedPercentage: 0,
+    synthesized: true
   };
 }
 

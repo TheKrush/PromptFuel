@@ -45,6 +45,8 @@ import { filterSelfSnapshots, filterSelfSourceIds, supplementLocalHistoryWithSel
 import { EMPTY_MACHINE_FOLDS, describeUnresolvedFolds, filterFoldedSnapshots, filterFoldedSourceIds } from './snapshot/machineFold';
 import { createHistoryViewBuilder, type HistoryViewContext } from './snapshot/historyView';
 import type { SanitizedHistorySource } from './snapshot/types';
+import { getRefillContext } from './refills/service';
+import { getBonusFuelView } from './bonusFuel/register';
 import { writeMachineSnapshotIfEnabled, type ModelContributionInput, type ProviderHistoryInput } from './snapshot/writeMachineSnapshot';
 import { type ProviderName, type ProviderUsageState } from './types';
 import { RESET_EXPIRY_GRACE_MS } from './usageTime';
@@ -188,6 +190,7 @@ let scheduledResetRefreshEpochMs: number | undefined;
 
 let _onStatusUpdate: ((text: string, tooltip: string) => void) | undefined;
 let _onHistoryFullyLoaded: (() => void) | undefined;
+let _onLiveQuota: ((provider: ProviderName, state: ProviderUsageState, accountChanged: boolean) => Promise<void>) | undefined;
 
 // Set once the extension is deactivating: background progressive-history stages
 // keep running to completion (so the persisted cache stays consistent), but any
@@ -200,10 +203,16 @@ let disposed = false;
 // every already-complete warm refresh, which would otherwise notify repeatedly.
 let notifiedHistoryFullyLoaded = false;
 
+/** Last Codex account id seen, in memory only. Refill baselines are dropped when it changes. */
+let refillCodexAccount: { id: string | undefined } | undefined;
+let refillRebaselinePending = false;
+
 export function initRefreshController(deps: {
   onStatusUpdate: (text: string, tooltip: string) => void;
   onHistoryFullyLoaded?: () => void;
+  onLiveQuota?: (provider: ProviderName, state: ProviderUsageState, accountChanged: boolean) => Promise<void>;
 }): void {
+  _onLiveQuota = deps.onLiveQuota;
   _onStatusUpdate = deps.onStatusUpdate;
   _onHistoryFullyLoaded = deps.onHistoryFullyLoaded;
   disposed = false;
@@ -589,8 +598,13 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
       trace.enter(provider === 'claude' ? 'fetchClaude' : 'fetchCodex');
       const fetchStartedAt = performance.now();
       const outcome = await fetchAuthenticatedQuota(provider, provider === 'codex' ? { onAccount: account => {
+        // Tracked apart from the credit observation, which forgets the account when auth.json changes.
+        if (refillCodexAccount && refillCodexAccount.id !== account) refillRebaselinePending = true;
+        refillCodexAccount = { id: account };
         if (refreshEpoch === creditLifecycleEpoch && generation === creditObservation.begin()) {
-          if (creditObservation.observeAccount(account)) clearVisibleCodexCredits();
+          if (creditObservation.observeAccount(account)) {
+            clearVisibleCodexCredits();
+          }
           generation = creditObservation.begin();
         }
       } } : {});
@@ -609,6 +623,11 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         authState.backoffEpochMs[provider] = 0;
         authState.consecutiveFailures[provider] = 0;
         outcome.state.nextAuthenticatedRefreshEpochMs = nextRefresh;
+        // Refill detection sees the raw live result, before any merge with cached or local state.
+        const rebaseline = provider === 'codex' && refillRebaselinePending;
+        await _onLiveQuota?.(provider, outcome.state, rebaseline)
+          .then(() => { if (rebaseline) refillRebaselinePending = false; })
+          .catch(() => logPromptFuel('Refill observation failed'));
         authState.cache[provider] = mergeAuthenticatedQuotaSuccess(authState.cache[provider], outcome.state, mergeOptions);
         statesByProvider[provider] = mergeAuthenticatedQuotaSuccess(statesByProvider[provider], outcome.state, mergeOptions);
       } else {
@@ -767,6 +786,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
       weekStartsOn: cfg.weekStartsOn,
       historyProgress: currentHistoryProgress(),
       meterVisibility: cfg.meterVisibility,
+      refills: getRefillContext(),
+      bonusFuel: getBonusFuelView(),
       openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
         codexEnabled: effectiveProviders.includes('codex'),
         accountLabel: cfg.normalizedSources.codex?.label,
@@ -841,6 +862,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
       machineLabel: cfg.snapshot.machineLabel,
       refreshIntervalMinutes: cfg.refreshIntervalMinutes,
       path: cfg.snapshot.path,
+      enabledProviders: cfg.enabledProviders,
     },
     cfg.stateDirectory,
     latest.providerStates,

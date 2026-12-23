@@ -296,13 +296,27 @@ function formatWindow(
       : '';
   const reset = formatInlineReset(window.resetsAtEpochSeconds, resolved.showCountdownInline, resolved.countdownBeforeValue);
   const indicator = resolved.showWindowEmoji ? quotaIndicatorForRemaining(remaining) : '';
+  const staleMark = isStaleReading(window, state) ? STALE_MARK : '';
 
   if (resolved.countdownBeforeValue) {
-    return joinStatusParts([prefix.trim(), reset, `${indicator}${value}${suffix}`]);
+    return joinStatusParts([prefix.trim(), reset, `${indicator}${value}${staleMark}${suffix}`]);
   }
 
-  const valueWithIndicator = `${indicator}${value}${suffix}`;
+  const valueWithIndicator = `${indicator}${value}${staleMark}${suffix}`;
   return `${joinStatusParts([prefix.trim(), valueWithIndicator])}${reset ? ` ${reset}` : ''}`;
+}
+
+/** Appended to a percentage that is old or was filled in rather than measured; zero width when fresh. */
+export const STALE_MARK = '~';
+
+function isStaleReading(window: LimitWindow, state: ProviderUsageState | undefined): boolean {
+  const updated = window.sourceUpdatedEpochMs ?? state?.lastUpdatedEpochMs;
+  return window.synthesized === true || window.sourceKind === 'stale' || (updated !== undefined && isStale(updated));
+}
+
+/** Labels can come from settings or imported snapshots; keep them from forming links, HTML or table cells. */
+export function escapeLabel(label: string): string {
+  return label.replace(/[\\`\[\]<>|]/g, '\\$&');
 }
 
 function formatCountdownValue(epochSeconds: number | undefined): string {
@@ -447,12 +461,35 @@ function formatCombinedTooltip(
     lines.push('', LIVE_QUOTA_ATTENTION_SUMMARY);
   }
 
-  const freshness = formatFreshnessLine(states);
+  const freshness = formatSourceFreshnessLine(states, options, remoteRows);
   if (freshness) {
     lines.push('', freshness);
   }
 
   return lines.join('\n');
+}
+
+/** One age per source, so a fresh source cannot make an old one look current. */
+function formatSourceFreshnessLine(
+  states: ProviderUsageState[],
+  options: FormatOptions,
+  remoteRows?: RemoteQuotaRow[]
+): string | undefined {
+  if (states.length + (remoteRows?.length ?? 0) <= 1 && !remoteRows?.length) {
+    return formatFreshnessLine(states);
+  }
+  const parts = [
+    ...states.flatMap(state => {
+      const epochMs = newestReadingEpochMs(state);
+      return epochMs
+        ? [`${escapeLabel(providerDisplayName(state, options))} ${formatAgeLabel(epochMs)} ago${isStale(epochMs) ? ` ${STALE_MARK}` : ''}`]
+        : [];
+    }),
+    ...(remoteRows ?? []).flatMap(row => row.snapshotAgeLabel
+      ? [`${escapeLabel(row.label)} ${row.snapshotAgeLabel}${row.snapshotAgeLabel === 'just now' ? '' : ' ago'}${row.stale ? ` ${STALE_MARK}` : ''}`]
+      : [])
+  ];
+  return parts.length > 0 ? `Updated: ${parts.join(' · ')}` : undefined;
 }
 
 function formatCombinedQuotaSummaryLines(
@@ -507,6 +544,7 @@ function formatCombinedRemoteQuotaRow(
   resetEpochSeconds: number | undefined,
   options: FormatOptions
 ): string {
+  label = escapeLabel(label);
   if (remainingPercent === undefined) {
     return `| ${label} | ${windowLabel} | ${quotaIndicatorForRemaining(undefined, true)} | — | | — | |`;
   }
@@ -544,7 +582,8 @@ function formatCombinedQuotaWindowRow(
   options: FormatOptions
 ): string {
   const value = window;
-  const provider = providerDisplayName(state, options);
+  const provider = escapeLabel(providerDisplayName(state, options));
+  label = escapeLabel(label);
   if (!value || value.usedPercentage === undefined) {
     return `| ${provider} | ${label} | ${quotaIndicatorForRemaining(undefined, true)} | — | | — | |`;
   }
@@ -563,7 +602,7 @@ function formatCombinedQuotaWindowRow(
 
 function formatProviderTooltip(state: ProviderUsageState, options: FormatOptions): string {
   const label = options.normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex');
-  const lines = [`## ${label} Quota`, '', ...formatQuotaSummaryLines(state, options)];
+  const lines = [`## ${escapeLabel(label)} Quota`, '', ...formatQuotaSummaryLines(state, options)];
   if (state.provider === 'codex') lines.push(...formatCreditLines([{ label, openAiCredits: state.openAiCredits }]));
 
   const freshness = formatFreshnessLine([state]);
@@ -589,7 +628,7 @@ export interface RemoteProviderTooltipInput {
 }
 
 export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): string {
-  const lines: string[] = [`## ${input.label} Quota`];
+  const lines: string[] = [`## ${escapeLabel(input.label)} Quota`];
 
   const fakeState: ProviderUsageState = {
     provider: input.provider,
@@ -632,20 +671,22 @@ export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode
 function formatCreditLines(accounts: ReadonlyArray<{ label: string; openAiCredits?: OpenAiCredits }>): string[] {
   return accounts.flatMap(({ label, openAiCredits }) => {
     const credits = sanitizeOpenAiCredits(openAiCredits);
-    return credits?.balance !== undefined && credits.balance >= 1 ? ['', `${label} OpenAI credits: ${credits.balance.toFixed(2)}`] : [];
+    return credits?.balance !== undefined && credits.balance >= 1 ? ['', `${escapeLabel(label)} OpenAI credits: ${credits.balance.toFixed(2)}`] : [];
   });
 }
 
-function formatFreshnessLine(states: ProviderUsageState[]): string | undefined {
-  const epochMs = Math.max(
-    ...states.flatMap(state => [
-      state.sevenDay?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
-      state.fiveHour?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
-      ...(state.meters ?? []).filter(meter => isStatusBarMeterVisible(state, meter))
-        .map(meter => meter.window.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0),
-      state.lastAuthenticatedRefreshEpochMs ?? 0
-    ])
+function newestReadingEpochMs(state: ProviderUsageState): number {
+  return Math.max(
+    state.sevenDay?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
+    state.fiveHour?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
+    ...(state.meters ?? []).filter(meter => isStatusBarMeterVisible(state, meter))
+      .map(meter => meter.window.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0),
+    state.lastAuthenticatedRefreshEpochMs ?? 0
   );
+}
+
+function formatFreshnessLine(states: ProviderUsageState[]): string | undefined {
+  const epochMs = Math.max(...states.map(newestReadingEpochMs));
   if (!epochMs || epochMs <= 0) {
     return undefined;
   }
@@ -707,6 +748,7 @@ function formatQuotaWindowRow(
   options: FormatOptions
 ): string {
   const value = window;
+  label = escapeLabel(label);
   if (!value || value.usedPercentage === undefined) {
     return `| ${label} | ${quotaIndicatorForRemaining(undefined, true)} | — | | — | |`;
   }

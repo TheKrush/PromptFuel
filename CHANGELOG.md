@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Know how much fuel you have.
+
+**Included in this release:**
+
+* A compact, measurement-only snapshot for coding agents and scripts, written beside the unchanged full snapshot when snapshot writing is on.
+* Agent Instructions: generate and copy instructions with your own remaining-allowance thresholds.
+* A gauge overview, graphical settings, a skippable setup guide for new installs and an optional Activity Bar view.
+* A Refills tab with confirmed refills and opt-in 5-hour and weekly notifications.
+* Bonus Fuel: opt-in public reset announcements from QuotaResets. Off by default.
+* A `~` after stale percentages, per-source freshness and command links in the tooltip, and dashboard tabs that follow enabled sources.
+
+**Scope notes:**
+
+* Refills are confirmed only from live provider readings; imported machines show schedules.
+* Current offers are listed in the Bonus Fuel tab when it is first enabled; popups cover later announcements and later reminder thresholds.
+
 ## 1.0.31
 
 PromptFuel recovers from interrupted quota responses, holds back less of each refresh for the Codex session scan, and tidies the credit display.

@@ -13,6 +13,7 @@ import { sumCostIfComplete } from '../display/apiEquivalentCost';
 import type { RemoteUsageProjection } from '../snapshot/remoteUsageProjection';
 import { formatDetailedAgeLabel, formatEpochToIso, formatEpochSecondsToIso, formatRelativeTime, isStale } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
+import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 
 import {
@@ -27,6 +28,9 @@ import { annotateSourceConfidence } from './dashboard/sourceConfidence';
 import type { OpenAiAnalyticsDashboardModel } from './dashboard/openAiAnalyticsDashboard';
 import { quotaWindowIsFresh } from '../quota/windowFreshness';
 import { formatHistoryProgressNote, type ProviderHistoryProgress } from '../providers/progressiveHistory';
+import { buildRefillView, type RefillScheduleInput, type RefillView } from '../refills/view';
+import type { RefillEvent } from '../refills/detector';
+import type { BonusFuelView } from '../bonusFuel/view';
 
 export interface UsageDashboardTab {
   key: string;
@@ -50,6 +54,8 @@ export interface UsageDashboardModel {
    * data source: never merged into providers/details or local Codex totals.
    */
   openaiAnalytics?: OpenAiAnalyticsDashboardModel;
+  refills?: RefillView;
+  bonusFuel?: BonusFuelView;
 }
 
 export interface GroupedRemoteProvider {
@@ -71,6 +77,8 @@ export interface UsageDashboardProvider {
   nextAuthenticatedRefreshIso?: string;
   windows: UsageDashboardWindow[];
   machineLabel?: string;
+  /** Purchased credit balance, kept apart from the subscription windows. */
+  credits?: number;
 }
 
 export interface UsageDashboardWindow {
@@ -315,6 +323,9 @@ export interface BuildUsageDashboardModelOptions {
   meterVisibility?: MeterVisibilityPolicy;
   /** Pre-built OpenAI Analytics tab view model; its presence adds the tab. */
   openaiAnalytics?: OpenAiAnalyticsDashboardModel;
+  bonusFuel?: BonusFuelView;
+  /** Recorded refill events and alert choices; omitted where refills are not shown. */
+  refills?: { events: RefillEvent[]; prefs: { fiveHour: boolean; sevenDay: boolean; mutedInWindow: boolean } };
 }
 
 export function buildUsageDashboardModel(options: BuildUsageDashboardModelOptions): UsageDashboardModel {
@@ -381,7 +392,7 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     ? allProviders.filter(p => p.provider === scopedToProvider)
     : allProviders;
 
-  const tabs = buildProviderTabs(claudeEnabled, codexEnabled, allProviders, normalizedSources, Boolean(openaiAnalytics) && !scopedToProvider);
+  const tabs = buildProviderTabs(claudeEnabled, codexEnabled, allProviders, normalizedSources, Boolean(openaiAnalytics) && codexEnabled && !scopedToProvider);
 
   const model: UsageDashboardModel = {
     generatedAtIso: new Date().toISOString(),
@@ -396,7 +407,34 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     ...(openaiAnalytics ? { openaiAnalytics } : {})
   };
 
+  if (options.refills) {
+    const groups = model.remoteProviders ?? [];
+    model.refills = buildRefillView(
+      refillSchedules([...model.providers, ...groups.flatMap(group => group.providers.map(p => ({ ...p, machineLabel: p.machineLabel ?? group.machineLabel })))]),
+      options.refills.events,
+      provider => sourceLabel(provider, normalizedSources),
+      options.refills.prefs
+    );
+  }
+
+  if (options.bonusFuel) model.bonusFuel = options.bonusFuel;
+
   return annotateSourceConfidence(model);
+}
+
+/** Imported providers carry a machine label; they contribute schedules, never confirmations. */
+function refillSchedules(providers: UsageDashboardProvider[]): RefillScheduleInput[] {
+  return providers.flatMap(provider => {
+    const machineLabel = (provider as UsageDashboardProvider & { machineLabel?: string }).machineLabel;
+    return provider.windows
+      .filter(window => window.key === 'fiveHour' || window.key === 'sevenDay')
+      .map((window): RefillScheduleInput => ({
+        label: machineLabel && !provider.label.includes(machineLabel) ? `${provider.label} (${machineLabel})` : provider.label,
+        window: window.key === 'fiveHour' ? '5h' : '7d',
+        ...(window.resetIso ? { resetsAtEpochSeconds: Date.parse(window.resetIso) / 1000 } : {}),
+        ...(machineLabel ? { imported: true } : {})
+      }));
+  });
 }
 
 function sourceLabel(provider: string, normalizedSources?: Record<string, SourceConfigEntry>): string {
@@ -457,9 +495,11 @@ function buildProvider(
       .map(meter => buildMeterWindow(meter))
   ];
   const hasLiveWindow = windows.some(window => window.available && window.freshness === 'live');
+  const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits)?.balance : undefined;
 
   return {
     provider: state.provider,
+    ...(credits !== undefined && credits >= 1 ? { credits } : {}),
     label: normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex'),
     stale: Boolean(state.stale) && !hasLiveWindow,
     source: state.source,

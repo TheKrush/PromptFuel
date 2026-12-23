@@ -127,6 +127,19 @@ button{padding:5px 15px;font-size:.88em;border:none;border-radius:3px;cursor:poi
 .btn-primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
 .btn-primary:hover:not(:disabled){background:var(--vscode-button-hoverBackground)}
 .btn-primary:disabled{opacity:.45;cursor:default}
+.btn-secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:none;border-radius:2px;padding:5px 12px;cursor:pointer;font:inherit}
+.usage-header-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tab[hidden],[hidden]#usageExtraTab,#usageRefillRail[hidden],#usageGlanceSection[hidden],#usageDetails[hidden],#usageSourceModeControls[hidden]{display:none}
+.usage-refill-rail{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 10px;margin:0 0 10px;border:1px solid var(--vscode-widget-border,transparent);border-radius:4px}
+.usage-gauge-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;width:100%}
+.usage-gauge-card{border:1px solid var(--vscode-widget-border,transparent);border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.usage-gauge-card h4{margin:0}
+.usage-gauge-head{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+.usage-gauge.is-stale .usage-progress-fill{opacity:.5}
+.usage-gauge-reserve{border-top:1px solid var(--vscode-widget-border,transparent);padding-top:8px;display:flex;flex-direction:column;gap:8px}
+.usage-bonus-item{padding:8px 0;border-bottom:1px solid var(--vscode-widget-border,transparent)}
+.usage-table{width:100%;border-collapse:collapse}
+.usage-table td{padding:4px 10px 4px 0;border-bottom:1px solid var(--vscode-widget-border,transparent);vertical-align:top}
 .btn-sec{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}
 .btn-sec:hover{background:var(--vscode-button-secondaryHoverBackground)}
 .preview-body{flex:1 1 0;min-height:0;overflow:auto;display:flex;flex-direction:column}

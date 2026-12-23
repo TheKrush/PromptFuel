@@ -31,6 +31,8 @@ export interface LimitWindow {
   sourceLabel?: string;
   sourceUpdatedEpochMs?: number;
   sourceAuthorityRank?: number;
+  /** The percentage was filled in by PromptFuel (expired or implausible window), not measured. */
+  synthesized?: boolean;
 }
 
 export type QuotaSourceKind = 'authenticated' | 'statusLine' | 'hook' | 'localSession' | 'cache' | 'stale' | 'unknown';

@@ -16,12 +16,15 @@ import { sanitizeRefreshIntervalSeconds, SNAPSHOT_SCHEMA_V1 } from './types';
 import { hasTokenData } from './tokenMath';
 import { writeSnapshotHistoryArchives } from './historyArchive';
 import { cleanupSnapshotFiles, cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
+import { buildCompactSnapshot, writeCompactSnapshot, type CompactSnapshot } from './compactSnapshot';
 
 export interface SnapshotWriterConfig {
   enabled: boolean;
   machineLabel: string;
   path: string;
   refreshIntervalMinutes?: number;
+  /** Providers whose source is on; others are dropped from the compact snapshot. */
+  enabledProviders?: ProviderUsageState['provider'][];
 }
 
 /** Narrow allowlisted input for per-model contribution data from day-bucket scanners. */
@@ -399,11 +402,18 @@ export async function writeMachineSnapshotIfEnabled(
   const snapshotDir = path.join(stateDirectory, 'snapshots');
   const fileName = `${machineLabel}-latest.json`;
 
+  const compact = buildCompactSnapshot(states, {
+    machineLabel: snapshot.machineLabel,
+    writerVersion: snapshot.writerVersion,
+    refreshIntervalSeconds: snapshot.refreshIntervalSeconds
+  });
+
   onPhase?.('snapshotWrite');
   await cleanupSnapshotFiles(snapshotDir);
   await writeMachineSnapshotToPath(path.join(snapshotDir, fileName), snapshot, creditStillCurrent);
   const diagnostics = (await writeSnapshotHistoryArchives(snapshotDir, snapshot, machineLabel))
     .map(message => `[internal storage] ${message}`);
+  diagnostics.push(...await tryWriteCompact(snapshotDir, compact, '[internal storage]', config.enabledProviders));
 
   if (config.path) {
     onPhase?.('snapshotExport');
@@ -413,8 +423,27 @@ export async function writeMachineSnapshotIfEnabled(
     await writeMachineSnapshotToPath(path.join(syncDir, fileName), snapshot, creditStillCurrent);
     diagnostics.push(...(await writeSnapshotHistoryArchives(syncDir, snapshot, machineLabel))
       .map(message => `[snapshot.path folder] ${message}`));
+    // Without a label, two machines would merge their readings into one unknown.usage.json.
+    diagnostics.push(...config.machineLabel
+      ? await tryWriteCompact(syncDir, compact, '[snapshot.path folder]', config.enabledProviders)
+      : ['[snapshot.path folder] Compact snapshot not written: set promptFuel.snapshot.machineLabel.']);
   }
   return diagnostics;
+}
+
+/** A compact write problem never fails the full snapshot; only a fixed, path-free note is reported. */
+async function tryWriteCompact(
+  dir: string,
+  compact: CompactSnapshot,
+  where: string,
+  enabled: SnapshotWriterConfig['enabledProviders']
+): Promise<string[]> {
+  try {
+    await writeCompactSnapshot(dir, compact, enabled);
+    return [];
+  } catch {
+    return [`${where} Compact snapshot could not be written.`];
+  }
 }
 
 export function isMachineSnapshotPayload(value: unknown): value is PromptFuelMachineSnapshotV2 {

@@ -1,4 +1,4 @@
-import { formatCreditSuffix, formatRemoteProviderTooltip, quotaIndicatorForRemaining, type FormattedProviderStatus } from './display/format';
+import { formatCreditSuffix, formatRemoteProviderTooltip, quotaIndicatorForRemaining, STALE_MARK, type FormattedProviderStatus } from './display/format';
 import type { ValidatedSnapshot } from './snapshot/readMachineSnapshots';
 import { formatSourceLabel, parsePerWindowReset } from './snapshot/remoteSourceHelper';
 import type { DisplayMode, ProviderName, SourceConfigEntry } from './types';
@@ -34,6 +34,7 @@ export function buildRemoteStatusBarItems(
         : fallbackLabel;
       const tooltipLabel = sourceEntry?.label ?? fallbackLabel;
       const windows: string[] = [];
+      const staleMark = snapshotStale ? STALE_MARK : '';
 
       const sevenDay = sp.sevenDayUsedPercent;
       const fiveHour = sp.fiveHourUsedPercent;
@@ -51,18 +52,18 @@ export function buildRemoteStatusBarItems(
         const remaining = Math.max(0, 100 - sevenDay);
         const emoji = quotaIndicatorForRemaining(remaining);
         if (displayMode === 'standard' && sevenDayResetEpoch) {
-          windows.push(`${formatCountdown(sevenDayResetEpoch)} ${emoji}${Math.round(remaining)}%`);
+          windows.push(`${formatCountdown(sevenDayResetEpoch)} ${emoji}${Math.round(remaining)}%${staleMark}`);
         } else {
-          windows.push(`${emoji}${Math.round(remaining)}%`);
+          windows.push(`${emoji}${Math.round(remaining)}%${staleMark}`);
         }
       }
       if (hasFiveHour) {
         const remaining = Math.max(0, 100 - (fiveHour as number));
         const emoji = quotaIndicatorForRemaining(remaining);
         if (displayMode === 'standard' && fiveHourResetEpoch) {
-          windows.push(`${formatCountdown(fiveHourResetEpoch)} ${emoji}${Math.round(remaining)}%`);
+          windows.push(`${formatCountdown(fiveHourResetEpoch)} ${emoji}${Math.round(remaining)}%${staleMark}`);
         } else {
-          windows.push(`${emoji}${Math.round(remaining)}%`);
+          windows.push(`${emoji}${Math.round(remaining)}%${staleMark}`);
         }
       }
 

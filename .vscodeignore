@@ -8,6 +8,13 @@ tmp/**
 temp/**
 .tmp/**
 .scratch/**
+.agents/**
+.codex/**
+handoffs/**
+reports/**
+state/**
+graphify-out/**
+AGENTS.md
 *.vsix
 .vscode/**
 .vscode-test/**
@@ -29,7 +36,8 @@ tsconfig.json
 out/**
 assets/**
 !assets/icon.png
-!docs/images/**
+# The README images are served from the repository, so the banner is not needed in the package.
+docs/images/promptfuel-readme-banner.png
 !LICENSE
 !package.json
 !CHANGELOG.md
@@ -48,4 +56,12 @@ assets/**
 !out/quota/*.js.map
 !out/snapshot/*.js
 !out/snapshot/*.js.map
+!out/agentInstructions/*.js
+!out/agentInstructions/*.js.map
+!out/refills/*.js
+!out/refills/*.js.map
+!out/bonusFuel/*.js
+!out/bonusFuel/*.js.map
+!out/sidebar/*.js
+!out/sidebar/*.js.map
 !media/**

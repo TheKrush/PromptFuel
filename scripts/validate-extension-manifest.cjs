@@ -29,7 +29,8 @@ const expectedCommands = new Set([
 for (const command of commands) {
   if (!command.command?.startsWith('promptFuel.')) fail(`command ${command.command} is not promptFuel namespaced`);
   if (!command.title?.startsWith('PromptFuel:')) fail(`command title ${command.title} is not PromptFuel branded`);
-  if (/issue|draft|simulateReset|notification/i.test(command.command)) fail(`forbidden command ${command.command}`);
+  // The hidden ownership query is the one intended exception.
+  if (command.command !== 'promptFuel.bonusFuel.getNotificationOwnership' && /issue|draft|simulateReset|notification/i.test(command.command)) fail(`forbidden command ${command.command}`);
 }
 for (const command of expectedCommands) {
   if (!commands.some(entry => entry.command === command)) fail(`missing command ${command}`);
@@ -57,7 +58,16 @@ const expectedSettings = [
   'promptFuel.snapshot.path',
   'promptFuel.weekStartsOn',
   'promptFuel.showExtraUsage',
-  'promptFuel.visibleUsageMeters'
+  'promptFuel.visibleUsageMeters',
+  'promptFuel.refills.notifyFiveHour',
+  'promptFuel.refills.notifySevenDay',
+  'promptFuel.refills.fiveHourMinimumUsedPercent',
+  'promptFuel.refills.sevenDayMinimumUsedPercent',
+  'promptFuel.bonusFuel.enabled',
+  'promptFuel.bonusFuel.notifications',
+  'promptFuel.bonusFuel.providers',
+  'promptFuel.bonusFuel.expiryReminderDays',
+  'promptFuel.bonusFuel.intervalMinutes'
 ];
 const removedSettings = [
   'promptFuel.stateDirectory',

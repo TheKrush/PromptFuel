@@ -1018,7 +1018,10 @@ function main() {
       providers,
       details: scopedDetails
     });
-    assert.equal(glanceRowCount(fakeElements.usageDashboardCards.innerHTML), providers.length, `${tabKey} At-a-glance row count matches selected providers`);
+    const summaryCount = tabKey === 'overview'
+      ? (fakeElements.usageDashboardCards.innerHTML.match(/class="usage-gauge-card/g) || []).length
+      : glanceRowCount(fakeElements.usageDashboardCards.innerHTML);
+    assert.equal(summaryCount, providers.length, `${tabKey} At-a-glance summary count matches selected providers`);
     assert.equal(sectionProviderCardCount(fakeElements.usageDetails.innerHTML), 1, `${tabKey} renderer entry keeps one below-glance aggregate set`);
     assert.match(fakeElements.usageDetails.innerHTML, /usage-model-distribution/, `${tabKey} renderer entry uses live model distribution path`);
     assert.equal(

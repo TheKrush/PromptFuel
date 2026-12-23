@@ -1,10 +1,16 @@
 <p align="center">
-  <img src="docs/images/promptfuel-readme-banner.png" alt="PromptFuel — local-first usage dashboard and quota monitor for AI coding tools">
+  <img src="docs/images/promptfuel-readme-banner.png" alt="PromptFuel. Know how much fuel you have.">
 </p>
 
 # PromptFuel
 
-Track AI coding assistant usage history and live quota status from the VS Code status bar.
+**Know how much fuel you have.** Track AI coding assistant usage history and live quota status from the VS Code status bar.
+
+## Install
+
+Download the `prompt-fuel-<version>.vsix` attached to a [GitHub release](https://github.com/TheKrush/PromptFuel/releases), then run **Extensions: Install from VSIX...** in VS Code. You can also build it yourself with `npm install` and `npm run package`. Requires VS Code 1.94 or newer.
+
+PromptFuel works with Claude and Codex accounts you are already signed in to, on the machine where the VS Code extension host runs (including remote hosts such as WSL or SSH, which have their own sign-ins and state). Provider quota endpoints are unofficial and can change.
 
 ## Features
 
@@ -14,12 +20,18 @@ Track AI coding assistant usage history and live quota status from the VS Code s
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
-- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, and OpenAI Analytics tabs. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source for data and shows an unavailable state otherwise.
+- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, OpenAI Analytics, Refills, and Bonus Fuel tabs, showing provider tabs only for enabled sources. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source for data and shows an unavailable state otherwise.
 - **Combined dashboard usage by default** - Overview uses local history plus compatible machine snapshots when snapshot reading is enabled.
 - **Range-driven history** - the History range controls the chart, summary cards, usage distribution, and model distribution below it.
 - **Machine snapshots** - write a sanitized machine snapshot locally, optionally copy it to a shared snapshot folder, and read compatible snapshots from that folder.
 - **Cross-machine imports** - automatically discover compatible snapshot files from other installs, including safe configured machine labels and provider sources.
-- **Manual and auto refresh** - run **PromptFuel: Refresh Now** on demand, or use the configurable auto-refresh interval.
+- **Manual and auto refresh** - run **PromptFuel: Refresh Now** on demand, or use the configurable auto-refresh interval. 2 minutes is a good setting for fresh readings; 1 minute is often rate limited.
+- **Gauge overview and sidebar** - remaining allowance, reset times, extra usage and credits at a glance, in the dashboard and in an optional Activity Bar view.
+- **Honest freshness** - a `~` after a percentage marks a reading that is old or was not measured; the tooltip shows the age of each source.
+- **Refills** - see scheduled resets and the refills live readings actually confirmed, with optional notifications for 5-hour and weekly windows.
+- **Bonus Fuel (optional)** - public announcements of extra or early quota resets, from [QuotaResets](https://quotaresets.com/).
+- **Agent Instructions** - copy a short block that teaches your coding agent to read how much allowance is left and pace its work.
+- **Graphical settings and setup guide** - run **PromptFuel: Settings** or **PromptFuel: Setup Guide**.
 
 ## Screenshots
 
@@ -52,6 +64,9 @@ Break down usage by provider and model, with token share, estimated API-equivale
 - Snapshot files are sanitized JSON; safe machine/source labels may be displayed, while local paths, filenames, usernames, and raw provider payloads are not product data.
 - Live quota reads use existing provider OAuth state when available; PromptFuel does not provide its own auth UI.
 - You can inspect PromptFuel's extension storage via **PromptFuel: Open Data Folder**.
+- Refill history is kept locally (up to 200 entries or 90 days) and contains only percentages and times, no account identifiers.
+- **Bonus Fuel is off by default.** When you enable it, PromptFuel requests `https://quotaresets.com/api/v1/events.json` about every 30 minutes and sends no usage or account data. Announcements are public reports, not statements about your account. Source: QuotaResets.
+- **Agent Instructions** only copies text to your clipboard. PromptFuel never edits instruction files or runs agents. The copied text contains the snapshot folder path, which can include your user name.
 
 ### What PromptFuel reads and contacts
 
@@ -101,6 +116,19 @@ To run two independent Codex environments on one machine (for example a primary 
 | `promptFuel.openDataFolder` | PromptFuel: Open Data Folder |
 | `promptFuel.upgradeSnapshotFiles` | PromptFuel: Validate Snapshot Files for Compatibility |
 | `promptFuel.showAvailableUsageMeters` | PromptFuel: Show Available Usage Meters |
+| `promptFuel.agentInstructions` | PromptFuel: Agent Instructions |
+| `promptFuel.openSettings` | PromptFuel: Settings |
+| `promptFuel.setup` | PromptFuel: Setup Guide |
+
+Two further commands, `promptFuel.bonusFuel.getNotificationOwnership` and `promptFuel.bonusFuel.importState`, are hidden from the Command Palette. They let another notifier for the same feed hand its announcements over without duplicates.
+
+## Refills
+
+A refill is recorded only when a live reading from the provider confirms it; cached, local-session and imported values never do. A reset time that has passed is shown as due until then. Imported machines show schedules only. Notifications are off by default (`promptFuel.refills.notifyFiveHour`, `promptFuel.refills.notifySevenDay`) and can be muted per window from the Refills tab.
+
+## Agents and other tools
+
+With `promptFuel.snapshot.enabled` on, PromptFuel also writes a [compact snapshot](docs/compact-snapshot.md): a small file of current measurements that agents and scripts can read. **PromptFuel: Agent Instructions** generates matching instructions with your own thresholds. Other tools can consume that file, but neither PromptFuel nor such a tool requires the other.
 
 ## Machine Snapshots
 
@@ -198,7 +226,7 @@ Before replacing a previously imported archive file with an updated export, run 
 
 - Live quota can be unavailable when provider quota data, provider auth state, or provider endpoints are unavailable.
 - PromptFuel does not include its own provider sign-in flow.
-- Notifications, additional providers, in-dashboard snapshot upload, and Marketplace publish automation are not part of the MVP.
+- Additional providers, in-dashboard snapshot upload, and Marketplace publish automation are not supported.
 - Snapshot files are read from `promptFuel.snapshot.path`; there is no in-dashboard upload flow yet.
 - Local history and snapshots are aggregate-only and may not include every provider-side detail.
 
@@ -216,6 +244,15 @@ Before replacing a previously imported archive file with an updated export, run 
 | `promptFuel.snapshot.path` | Optional shared folder for reading compatible snapshots and copying this machine's written snapshot | `""` |
 | `promptFuel.showExtraUsage` | Show the Extra usage meter in the status bar, tooltip, and dashboard when a provider reports one. Applies to any provider that reports an extra usage meter, not only Claude. | `true` |
 | `promptFuel.visibleUsageMeters` | Generic provider usage meters to display, listed by normalized meter ID. Empty hides all generic meters; `"*"` shows every generic meter currently reported. | `[]` |
+| `promptFuel.refills.notifyFiveHour` | Notify when a 5-hour window refill is confirmed | `false` |
+| `promptFuel.refills.notifySevenDay` | Notify when a weekly window refill is confirmed | `false` |
+| `promptFuel.refills.fiveHourMinimumUsedPercent` | Minimum used before a 5-hour refill is worth a notification | `50` |
+| `promptFuel.refills.sevenDayMinimumUsedPercent` | Minimum used before a weekly refill is worth a notification | `1` |
+| `promptFuel.bonusFuel.enabled` | Read public reset announcements from QuotaResets (user settings only) | `false` |
+| `promptFuel.bonusFuel.notifications` | Popup alerts and expiry reminders for Bonus Fuel (user settings only) | `false` |
+| `promptFuel.bonusFuel.providers` | Announcement providers to follow; empty follows enabled sources | `[]` |
+| `promptFuel.bonusFuel.expiryReminderDays` | Days before a banked offer expires to remind | `[7, 1]` |
+| `promptFuel.bonusFuel.intervalMinutes` | Minutes between feed checks (minimum 15) | `30` |
 
 ### Usage meters
 
