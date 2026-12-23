@@ -2,7 +2,7 @@
   "name": "prompt-fuel",
   "displayName": "PromptFuel",
   "description": "Track AI coding assistant usage history and live quota status from the VS Code status bar.",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "publisher": "thekrush",
   "author": "TheKrush",
   "license": "MIT",
@@ -259,14 +259,24 @@
           "default": [],
           "items": {
             "type": "string",
-            "enum": ["openai", "anthropic", "gemini", "xai", "xai-bot", "meta"]
+            "enum": [
+              "openai",
+              "anthropic",
+              "gemini",
+              "xai",
+              "xai-bot",
+              "meta"
+            ]
           },
           "description": "Announcement providers to follow. Empty follows the providers enabled in PromptFuel."
         },
         "promptFuel.bonusFuel.expiryReminderDays": {
           "type": "array",
           "scope": "application",
-          "default": [7, 1],
+          "default": [
+            7,
+            1
+          ],
           "items": {
             "type": "number",
             "minimum": 1
