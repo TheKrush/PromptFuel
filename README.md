@@ -35,23 +35,37 @@ PromptFuel works with Claude and Codex accounts you are already signed in to, on
 
 ## Screenshots
 
+Screenshots use the default dark theme and made-up demo data.
+
 ### Dashboard overview
 
-PromptFuel gives you one local-first dashboard for quota windows, usage history, token trends, model distribution, and API-equivalent estimates.
+Remaining allowance and reset times per source, then today's usage and the token trend.
 
-![PromptFuel dashboard overview](docs/images/promptfuel-dashboard-overview.png)
+![PromptFuel dashboard Overview tab: next refill and latest observed refill; remaining-allowance gauges with reset times for Claude, Codex, Claude laptop and Codex laptop; today's messages, tokens and API-equivalent estimate; a one-month token trend chart](docs/images/promptfuel-dashboard-overview.png)
 
 ### Status bar quota monitor
 
-See live quota state from the VS Code status bar, including local providers and configured snapshot sources.
+See quota state from the VS Code status bar, including local providers and configured snapshot sources.
 
-![PromptFuel status bar quota tooltip](docs/images/promptfuel-status-bar-tooltip.png)
+![PromptFuel status bar and tooltip: 7d and 5h remaining percentages, countdowns and reset times for Claude, Codex and an imported Codex laptop source, with Dashboard, Refresh, Agent Instructions and Settings links](docs/images/promptfuel-status-bar-tooltip.png)
 
 ### Model distribution
 
 Break down usage by provider and model, with token share, estimated API-equivalent cost, and configured rate-per-1M values.
 
-![PromptFuel model distribution table](docs/images/promptfuel-model-distribution.png)
+![PromptFuel model distribution chart and table: provider, model, tokens, share, estimated API cost and rate per 1M for five Claude and Codex models](docs/images/promptfuel-model-distribution.png)
+
+### Refills
+
+![PromptFuel Refills tab: upcoming resets marked as not yet confirmed, including imported schedules; observed refills with the used percentage before and after; 5-hour and weekly alerts off](docs/images/promptfuel-refills.png)
+
+### Settings
+
+![PromptFuel Settings page: status bar density, week start, sources, refresh interval, refill notifications, Bonus Fuel (off), usage meters, snapshot options and privacy note](docs/images/promptfuel-settings.png)
+
+### Agent Instructions
+
+![PromptFuel Agent Instructions page: compact snapshot folder, machine, provider and allowance choices, remaining-percentage thresholds, a preview of the instruction text and a Copy Agent Instructions button](docs/images/promptfuel-agent-instructions.png)
 
 ## Privacy & Data
 
