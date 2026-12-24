@@ -198,7 +198,7 @@
         "promptFuel.statusBarCompactShowCredits": {
           "type": "boolean",
           "default": false,
-          "description": "Show the OpenAI credit balance suffix (for example ' · 1247cr') in compact and summary status bar density, for local and imported Codex sources. Standard density always shows it. A balance whose own observation is stale is hidden instead of shown unmarked in compact and summary density; the tooltip and dashboard still show every balance."
+          "description": "Show the OpenAI credit balance suffix (for example ' · 1247cr') in compact and summary status bar density, for local and imported Codex sources. Standard density always shows it. In compact and summary density a balance whose own observation is stale is shown with a '~' mark (for example ' · ~1247cr') instead of unmarked; the tooltip and dashboard still show every balance with its age."
         },
         "promptFuel.snapshot.enabled": {
           "type": "boolean",

@@ -154,11 +154,44 @@ describe('OpenAI credit display', () => {
     assert.ok(on.text.endsWith(' · 450cr'));
   });
 
-  it('hides a stale balance in compact density instead of showing it unmarked', () => {
+  it('marks a stale balance with ~ in compact density instead of hiding it', () => {
     const old = { ...credits(3.25), availability: 'cached' as const, observedAtEpochMs: Date.now() - 3_600_000 };
     const result = formatStatus([state(old)], { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: true });
-    assert.doesNotMatch(result.text, /\dcr/);
+    assert.ok(result.text.endsWith(' · ~3cr'));
     assert.deepEqual(creditLines(result.tooltip), ['Codex OpenAI credits: 3.25']);
+  });
+
+  it('renders a known balance that aged past the staleness threshold between gated polls', async () => {
+    // Regression for the A1 acceptance defect: the credit observation only advances on successful
+    // authenticated fetches, which are poll-gated after a success and backed off after failures
+    // (refreshController), so a known balance routinely crosses the 20-minute staleness threshold
+    // while the status bar keeps rendering it from the store's cached path. It must stay visible
+    // with a ~ mark instead of disappearing from compact and summary density.
+    const marker = path.join(os.tmpdir(), `pf-credit-gate-${process.pid}-${Date.now()}`);
+    await fs.writeFile(marker, 'synthetic auth state');
+    try {
+      const before = await readAuthRevision(marker);
+      const store = createCreditObservation();
+      const parsed = parseCodexQuotaPayload({ rate_limit: { primary_window: { used_percent: 25 } }, credits: { balance: '488.75' } })!;
+      store.observeAccount('synthetic-account');
+      store.complete(store.begin(), before, before, parsed.openAiCredits);
+      const fresh = store.current(await readAuthRevision(marker), true);
+      assert.equal(fresh?.balance, 488.75, 'the completed observation is known and renderable');
+      const aged = { ...fresh!, availability: 'cached' as const, observedAtEpochMs: Date.now() - 21 * 60_000 };
+      const render = formatStatus([state(aged)], { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: true });
+      assert.ok(render.text.endsWith(' · ~488cr'), `stale known balance stays visible: ${render.text}`);
+      assert.equal(creditLines(render.tooltip).length, 1);
+    } finally {
+      await fs.rm(marker, { force: true });
+    }
+  });
+
+  it('marks an imported source balance stale consistently in summary density', () => {
+    const aged = { ...credits(17.5), availability: 'cached' as const, observedAtEpochMs: Date.now() - 3_600_000 };
+    const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [{ ...state(aged), fiveHour: { usedPercentage: 95 } }]);
+    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'summary', undefined, true);
+    assert.ok(!remote[0].summaryCollapsed, 'the exhausted source renders detail');
+    assert.ok(remote[0].text.includes(' · ~17cr'), `at-risk summary segment carries the marked balance: ${remote[0].text}`);
   });
 
   it('keeps credits off collapsed summary dots and on at-risk summary segments', () => {

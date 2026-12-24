@@ -754,15 +754,16 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
 }
 
 // The compact and summary tiers omit credits unless `promptFuel.statusBarCompactShowCredits` opts in.
-// In those tiers a balance whose own observation is stale is hidden rather than shown unmarked, so a
-// cached balance can never read as current there; standard density, the tooltip, and the dashboard
-// still show every balance exactly as before.
+// A known balance always renders there; when its own observation is stale it carries a `~` mark
+// (for example ` · ~120cr`) so a cached balance can never read as current, and an unknown or
+// unavailable balance renders nothing. Standard density, the tooltip, and the dashboard are unchanged.
 export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode, showCreditsInCompact = false): string {
   if (displayMode !== 'standard' && !showCreditsInCompact) return '';
   const credits = sanitizeOpenAiCredits(value);
-  if (displayMode !== 'standard' && credits?.availability === 'stale') return '';
   const balance = credits?.balance;
-  return balance !== undefined && balance >= 1 ? ` · ${Math.floor(balance)}cr` : '';
+  if (!credits || balance === undefined || balance < 1) return '';
+  const staleMark = displayMode !== 'standard' && credits.availability === 'stale' ? '~' : '';
+  return ` · ${staleMark}${Math.floor(balance)}cr`;
 }
 
 // One blank-line-separated paragraph per account: single newlines collapse in the Markdown tooltip.
