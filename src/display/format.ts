@@ -33,8 +33,10 @@ export interface FormatOptions {
   modelBreakdown?: ModelBreakdownData;
   normalizedSources?: Record<string, SourceConfigEntry>;
   meterVisibility?: MeterVisibilityPolicy;
-  /** Opt-in `promptFuel.statusBarCompactShowCredits`: show the credit suffix in compact and summary density. */
+  /** `promptFuel.statusBarCompactShowCredits` (default true): show the credit suffix in compact and summary density. */
   compactShowCredits?: boolean;
+  /** `promptFuel.statusBarCompactShowExtraUsage` (default true): show the Claude extra usage meter in compact and summary density. */
+  compactShowExtraUsage?: boolean;
 }
 
 export type StatusSeverity = 'normal' | 'low' | 'warning' | 'critical';
@@ -294,7 +296,7 @@ function formatProviderWindows(
   options: FormatOptions,
   resolved: ResolvedDisplayParts
 ): string[] {
-  const displayedWindows = getDisplayedWindows(state, resolved);
+  const displayedWindows = getDisplayedWindows(state, resolved, options);
   return displayedWindows
     .filter(window => isUsableWindow(window.value))
     .map(window => formatWindow(window.label, window.value, options, resolved, state));
@@ -312,7 +314,7 @@ function formatProviderSummaryStatus(
   options: FormatOptions,
   resolved: ResolvedDisplayParts
 ): { text: string; collapsed: boolean } | undefined {
-  const windows = getDisplayedWindows(state, resolved)
+  const windows = getDisplayedWindows(state, resolved, options)
     .filter(window => isUsableWindow(window.value));
   if (windows.length === 0) {
     return undefined;
@@ -347,7 +349,8 @@ function formatProviderSummaryStatus(
 
 function getDisplayedWindows(
   state: ProviderUsageState,
-  resolved: ResolvedDisplayParts
+  resolved: ResolvedDisplayParts,
+  options?: FormatOptions
 ): Array<{ key?: AuthenticatedQuotaWindowKey; label: string; value: LimitWindow | undefined }> {
   const windows: Array<{ key?: AuthenticatedQuotaWindowKey; label: string; value: LimitWindow | undefined }> = [];
   if (resolved.sevenDayFirst) {
@@ -358,10 +361,21 @@ function getDisplayedWindows(
     if (resolved.showSevenDay) windows.push({ key: 'sevenDay', label: '7d', value: state.sevenDay });
   }
 
+  // `promptFuel.statusBarCompactShowExtraUsage` opts the Claude extra usage meter out of the
+  // compact and summary tiers only. Tooltips, the dashboard, and standard density keep the meter;
+  // this filter never touches acquisition or tracking.
+  const hideCompactExtraUsage = options !== undefined
+    && options.displayMode !== 'standard'
+    && options.compactShowExtraUsage === false;
+
   for (const meter of state.meters ?? []) {
-    if (isStatusBarMeterVisible(state, meter)) {
-      windows.push({ label: meter.label, value: meter.window });
+    if (!isStatusBarMeterVisible(state, meter)) {
+      continue;
     }
+    if (hideCompactExtraUsage && isClaudeExtraUsageMeter(state, meter)) {
+      continue;
+    }
+    windows.push({ label: meter.label, value: meter.window });
   }
 
   return windows;
@@ -439,7 +453,7 @@ function providerAlertSeverity(
   options: FormatOptions,
   resolved = resolveDisplayParts(options)
 ): StatusSeverity {
-  const displayedWindows = getDisplayedWindows(state, resolved)
+  const displayedWindows = getDisplayedWindows(state, resolved, options)
     .map(window => derivePresentableQuotaWindowState(state, window.value, options, window.key));
   const critical = displayedWindows.some(window => window.severity === 'critical');
 
@@ -753,11 +767,11 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
   return lines.join('\n');
 }
 
-// The compact and summary tiers omit credits unless `promptFuel.statusBarCompactShowCredits` opts in.
-// A known balance always renders there; when its own observation is stale it carries a `~` mark
-// (for example ` · ~120cr`) so a cached balance can never read as current, and an unknown or
-// unavailable balance renders nothing. Standard density, the tooltip, and the dashboard are unchanged.
-export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode, showCreditsInCompact = false): string {
+// The compact and summary tiers show credits by default; `promptFuel.statusBarCompactShowCredits`
+// can opt out. A known balance always renders there; when its own observation is stale it carries a
+// `~` mark (for example ` · ~120cr`) so a cached balance can never read as current, and an unknown
+// or unavailable balance renders nothing. Standard density, the tooltip, and the dashboard are unchanged.
+export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode, showCreditsInCompact = true): string {
   if (displayMode !== 'standard' && !showCreditsInCompact) return '';
   const credits = sanitizeOpenAiCredits(value);
   const balance = credits?.balance;
@@ -910,17 +924,21 @@ function isUsableWindow(window: LimitWindow | undefined): boolean {
   return window?.usedPercentage !== undefined;
 }
 
+/** True for the Claude extra usage meter specifically (normalized id or label); other providers' meters are not affected. */
+function isClaudeExtraUsageMeter(state: ProviderUsageState, meter: UsageMeter): boolean {
+  if (state.provider !== 'claude') {
+    return false;
+  }
+  const id = normalizeStatusMeterId(meter.id);
+  const label = normalizeStatusMeterLabel(meter.label);
+  return id === 'extra-usage' || label === 'extra usage';
+}
+
 function isStatusBarMeterVisible(state: ProviderUsageState, meter: UsageMeter): boolean {
   if (!isUsableWindow(meter.window)) {
     return false;
   }
-  if (state.provider !== 'claude') {
-    return true;
-  }
-  const id = normalizeStatusMeterId(meter.id);
-  const label = normalizeStatusMeterLabel(meter.label);
-  const isClaudeExtraUsage = id === 'extra-usage' || label === 'extra usage';
-  if (!isClaudeExtraUsage) {
+  if (!isClaudeExtraUsageMeter(state, meter)) {
     return true;
   }
   const used = meter.window.usedPercentage ?? 0;

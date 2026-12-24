@@ -10,7 +10,7 @@ export function buildRemoteStatusBarItems(
   aliasMap: Record<string, string>,
   displayMode: DisplayMode,
   normalizedSources?: Record<string, SourceConfigEntry>,
-  compactShowCredits = false
+  compactShowCredits = true
 ): FormattedProviderStatus[] {
   if (!statusBarSourceIds || statusBarSourceIds.length === 0) {
     return [];

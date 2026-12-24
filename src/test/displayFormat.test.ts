@@ -601,3 +601,30 @@ describe('summary density', () => {
     assert.equal(text, `${quotaIndicatorForRemaining(80)} +1 healthy`);
   });
 });
+
+describe('compact extra usage visibility', () => {
+  it('shows the Claude extra usage meter in compact text by default', () => {
+    const text = formatStatus(claudeStateWithExtraUsage(40), baseOptions()).text;
+    assert.match(text, /60%/);
+  });
+
+  it('hides the Claude extra usage meter from compact text on explicit opt-out while keeping tooltips', () => {
+    const status = formatStatus(claudeStateWithExtraUsage(40), { ...baseOptions(), compactShowExtraUsage: false });
+    assert.doesNotMatch(status.text, /60%/);
+    assert.match(status.providers[0].tooltip, /\| Extra usage \|/);
+    assert.match(status.tooltip, /\| Claude \| Extra usage \|/);
+  });
+
+  it('keeps the extra usage meter in standard density regardless of the compact opt-out', () => {
+    const status = formatStatus(claudeStateWithExtraUsage(40), { displayMode: 'standard', statusMode: 'remaining', compactShowExtraUsage: false });
+    assert.match(status.text, /60%/);
+  });
+
+  it('excludes an opted-out extra usage meter from summary worst-window selection', () => {
+    const visible = formatStatus(claudeStateWithExtraUsage(95), { displayMode: 'summary', statusMode: 'remaining' });
+    assert.ok(visible.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `extra usage drives the summary segment when visible: ${visible.text}`);
+    const optedOut = formatStatus(claudeStateWithExtraUsage(95), { displayMode: 'summary', statusMode: 'remaining', compactShowExtraUsage: false });
+    assert.ok(!optedOut.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `opted-out extra usage does not leak into the summary segment: ${optedOut.text}`);
+    assert.ok(optedOut.text.endsWith('+1 healthy'), 'the healthy quota windows collapse normally without the hidden meter');
+  });
+});

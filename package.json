@@ -197,8 +197,13 @@
         },
         "promptFuel.statusBarCompactShowCredits": {
           "type": "boolean",
-          "default": false,
-          "description": "Show the OpenAI credit balance suffix (for example ' · 1247cr') in compact and summary status bar density, for local and imported Codex sources. Standard density always shows it. In compact and summary density a balance whose own observation is stale is shown with a '~' mark (for example ' · ~1247cr') instead of unmarked; the tooltip and dashboard still show every balance with its age."
+          "default": true,
+          "description": "Show the OpenAI credit balance suffix (for example ' · 1247cr') in compact and summary status bar density, for local and imported Codex sources. On by default; disable to omit the suffix from those tiers. Standard density always shows it. In compact and summary density a balance whose own observation is stale is shown with a '~' mark (for example ' · ~1247cr') instead of unmarked; the tooltip and dashboard always show every balance with its age. Presentation only: acquisition, tracking, tooltip details, and dashboard information are unaffected."
+        },
+        "promptFuel.statusBarCompactShowExtraUsage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Claude extra usage meter in compact and summary status bar density. On by default; disable to omit the meter from those tiers. Standard density, the tooltip, and the dashboard always keep the meter, and the global promptFuel.showExtraUsage setting still applies everywhere. Presentation only: acquisition, tracking, tooltip details, and dashboard information are unaffected."
         },
         "promptFuel.snapshot.enabled": {
           "type": "boolean",

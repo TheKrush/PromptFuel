@@ -13,7 +13,8 @@ import { mergeAuthenticatedQuotaSuccess, mergeLocalAndAuthenticated } from '../q
 import type { OpenAiCredits, ProviderUsageState } from '../types';
 
 describe('OpenAI credit display', () => {
-  const options = { displayMode: 'compact', statusMode: 'remaining' } as const;
+  // Explicit opt-out; the formatter-level default (matching promptFuel.statusBarCompactShowCredits: true) is tested without this flag.
+  const options = { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: false } as const;
   const credits = (balance: number): OpenAiCredits => ({ balance, observedAtEpochMs: Date.now(), availability: 'live' });
   const state = (value?: OpenAiCredits): ProviderUsageState => ({ provider: 'codex', fiveHour: { usedPercentage: 25 }, openAiCredits: value });
 
@@ -65,9 +66,9 @@ describe('OpenAI credit display', () => {
     assert.equal(snapshot.providerUsage?.[0].openAiCredits?.balance, 17.5);
   });
 
-  it('hides credits from the compact status bar but not from tooltips', () => {
+  it('respects an explicit compact credit opt-out for local and imported sources while keeping tooltips', () => {
     const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
-    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact');
+    const remote = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact', undefined, false);
     const result = formatStatus([state(credits(42.75))], options, remote);
     assert.doesNotMatch(result.text, /\dcr|42|17\b/);
     assert.ok(result.text.includes('75%'));
@@ -147,11 +148,11 @@ describe('OpenAI credit display', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 
-  it('shows the credit suffix in compact density only when the toggle opts in', () => {
+  it('shows the credit suffix in compact density by default and respects an explicit opt-out', () => {
+    const on = formatStatus([state(credits(450.5))], { displayMode: 'compact', statusMode: 'remaining' });
+    assert.ok(on.text.endsWith(' · 450cr'), `default visibility: ${on.text}`);
     const off = formatStatus([state(credits(450.5))], options);
     assert.doesNotMatch(off.text, /\dcr/);
-    const on = formatStatus([state(credits(450.5))], { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: true });
-    assert.ok(on.text.endsWith(' · 450cr'));
   });
 
   it('marks a stale balance with ~ in compact density instead of hiding it', () => {
@@ -204,12 +205,12 @@ describe('OpenAI credit display', () => {
     assert.ok(atRisk.text.includes(' · 450cr'));
   });
 
-  it('applies the compact credit toggle to imported sources', () => {
+  it('shows the credit suffix on imported sources by default and applies an explicit opt-out', () => {
     const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
-    const off = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact');
+    const on = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact');
+    assert.ok(on[0].text.includes(' · 17cr'), `default imported visibility: ${on[0].text}`);
+    const off = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact', undefined, false);
     assert.doesNotMatch(off[0].text, /cr/);
-    const on = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact', undefined, true);
-    assert.ok(on[0].text.includes(' · 17cr'));
   });
 
 });

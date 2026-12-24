@@ -1159,7 +1159,8 @@ function publishEarlyStatus(cfg: ReturnType<typeof getConfig>, states: ProviderU
     modelBreakdown: undefined,
     normalizedSources: cfg.normalizedSources,
     meterVisibility: cfg.meterVisibility,
-    compactShowCredits: cfg.statusBarCompactShowCredits
+    compactShowCredits: cfg.statusBarCompactShowCredits,
+    compactShowExtraUsage: cfg.statusBarCompactShowExtraUsage
   }, lastStatusContext?.remoteStatusBarItems);
   // Only claim history is loading when a provider session is actually running;
   // a warm refresh of already-loaded history must not assert this on every cycle.
@@ -1232,7 +1233,8 @@ function publishStatusFromLatest(): void {
     modelBreakdown: modelBreakdownData,
     normalizedSources: ctx.cfg.normalizedSources,
     meterVisibility: ctx.cfg.meterVisibility,
-    compactShowCredits: ctx.cfg.statusBarCompactShowCredits
+    compactShowCredits: ctx.cfg.statusBarCompactShowCredits,
+    compactShowExtraUsage: ctx.cfg.statusBarCompactShowExtraUsage
   }, ctx.remoteStatusBarItems);
   _onStatusUpdate?.(
     formatted.text,

@@ -53,6 +53,7 @@ const expectedSettings = [
   'promptFuel.refreshIntervalMinutes',
   'promptFuel.statusBarDensity',
   'promptFuel.statusBarCompactShowCredits',
+  'promptFuel.statusBarCompactShowExtraUsage',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
   'promptFuel.snapshot.foldedMachines',
@@ -99,7 +100,10 @@ if (JSON.stringify(densitySetting?.enum ?? []) !== JSON.stringify(['standard', '
 if (densitySetting?.default !== 'standard') fail('promptFuel.statusBarDensity default must be standard');
 const compactCreditsSetting = properties['promptFuel.statusBarCompactShowCredits'];
 if (compactCreditsSetting?.type !== 'boolean') fail('promptFuel.statusBarCompactShowCredits must be a boolean setting');
-if (compactCreditsSetting?.default !== false) fail('promptFuel.statusBarCompactShowCredits default must be false');
+if (compactCreditsSetting?.default !== true) fail('promptFuel.statusBarCompactShowCredits default must be true');
+const compactExtraUsageSetting = properties['promptFuel.statusBarCompactShowExtraUsage'];
+if (compactExtraUsageSetting?.type !== 'boolean') fail('promptFuel.statusBarCompactShowExtraUsage must be a boolean setting');
+if (compactExtraUsageSetting?.default !== true) fail('promptFuel.statusBarCompactShowExtraUsage default must be true');
 const weekStartsOnSetting = properties['promptFuel.weekStartsOn'];
 if (weekStartsOnSetting?.type !== 'string') fail('promptFuel.weekStartsOn must be a string setting');
 if (JSON.stringify(weekStartsOnSetting?.enum ?? []) !== JSON.stringify(['sunday', 'monday', 'saturday'])) {

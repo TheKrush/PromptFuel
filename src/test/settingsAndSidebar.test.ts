@@ -10,6 +10,8 @@ describe('settings writes', () => {
     assert.ok(!validSettingUpdate('statusBarDensity', 'huge'));
     assert.ok(validSettingUpdate('statusBarCompactShowCredits', true));
     assert.ok(!validSettingUpdate('statusBarCompactShowCredits', 'yes'));
+    assert.ok(validSettingUpdate('statusBarCompactShowExtraUsage', false));
+    assert.ok(!validSettingUpdate('statusBarCompactShowExtraUsage', 'nope'));
     assert.ok(!validSettingUpdate('refreshIntervalMinutes', 0));
     for (const key of ['sources', 'snapshot.foldedMachines', '__proto__', 'constructor']) {
       assert.ok(!validSettingUpdate(key, {}), key);

@@ -16,6 +16,7 @@ const text = (max: number): Check => value => typeof value === 'string' && value
 const WRITABLE: Readonly<Record<string, Check>> = {
   'statusBarDensity': oneOf('standard', 'compact', 'summary'),
   'statusBarCompactShowCredits': flag,
+  'statusBarCompactShowExtraUsage': flag,
   'weekStartsOn': oneOf('sunday', 'monday', 'saturday'),
   'refreshIntervalMinutes': numberIn(1, 1440),
   'showExtraUsage': flag,

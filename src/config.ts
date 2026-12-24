@@ -29,8 +29,10 @@ export interface PromptFuelConfig {
   authenticatedQuota: AuthenticatedQuotaConfig;
   codexSessionsPath: string;
   displayMode: DisplayMode;
-  /** Shows the OpenAI credit suffix in the compact and summary status bar tiers when true. */
+  /** Shows the OpenAI credit suffix in the compact and summary status bar tiers when true (default). */
   statusBarCompactShowCredits: boolean;
+  /** Shows the Claude extra usage meter in the compact and summary status bar tiers when true (default). */
+  statusBarCompactShowExtraUsage: boolean;
   statusMode: 'remaining' | 'used';
   freshResetToleranceSeconds: number;
   snapshot: SnapshotConfig;
@@ -69,7 +71,10 @@ export function getConfig(): PromptFuelConfig {
   const cfg = vscode.workspace.getConfiguration('promptFuel');
   const configuredSnapshotPath = cfg.get<string>('snapshot.path') ?? '';
   const displayMode = normalizeStatusBarDensity(cfg.get<unknown>('statusBarDensity'));
-  const statusBarCompactShowCredits = cfg.get<boolean>('statusBarCompactShowCredits') ?? false;
+  // Defaults true: users see credit balances and Claude extra usage in the compact tiers without editing settings.
+  // Explicit user overrides (false) are preserved; only unset settings fall back to the default.
+  const statusBarCompactShowCredits = cfg.get<boolean>('statusBarCompactShowCredits') ?? true;
+  const statusBarCompactShowExtraUsage = cfg.get<boolean>('statusBarCompactShowExtraUsage') ?? true;
 
   const rawSources = resolveConfiguredSourcesFromInspection(
     cfg.inspect<Record<string, Partial<SourceConfigEntry>>>('sources')
@@ -96,6 +101,7 @@ export function getConfig(): PromptFuelConfig {
     codexSessionsPath: resolveCodexSessionsPath(),
     displayMode,
     statusBarCompactShowCredits,
+    statusBarCompactShowExtraUsage,
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {
