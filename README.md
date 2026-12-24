@@ -16,7 +16,7 @@ PromptFuel works with Claude and Codex accounts you are already signed in to, on
 
 - **Unified source configuration** — a non-empty `promptFuel.sources` object is the complete source set. It replaces the default local Claude and Codex entries; omitted sources are not added automatically.
 - **Live quota first** - the status bar and dashboard prioritize live 5h/7d quota when provider auth state and provider APIs are available.
-- **Status bar density** - choose the standard full-label display or compact short-label display with `promptFuel.statusBarDensity`.
+- **Status bar density** - choose the standard full-label display, compact short-label display, or summary attention display with `promptFuel.statusBarDensity`.
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
@@ -46,6 +46,8 @@ Remaining allowance and reset times per source, then today's usage and the token
 ### Status bar quota monitor
 
 See quota state from the VS Code status bar, including local providers and configured snapshot sources.
+
+`promptFuel.statusBarDensity` selects the presentation: `standard` shows full source labels, every quota window, and reset countdowns; `compact` shows `shortLabel` values and per-window percentages without countdowns; `summary` is an attention tier where a source whose worst displayed window keeps at least 50% remaining and is fresh collapses to its indicator dot, with a `+N healthy` count at the end, while at-risk or stale sources keep `shortLabel`, the worst window's percentage, and its countdown. Summary also considers visible usage meters such as Claude extra usage when picking the worst window. Sources follow `promptFuel.sources` order and windows always render 7d before 5h. Hiding a source from the status bar with its `statusBar` field only hides display: collection, notifications, sync, and dashboard visibility are unaffected.
 
 ![PromptFuel status bar and tooltip: 7d and 5h remaining percentages, countdowns and reset times for Claude, Codex and an imported Codex laptop source, with Dashboard, Refresh, Agent Instructions and Settings links](docs/images/promptfuel-status-bar-tooltip.png)
 
@@ -94,7 +96,7 @@ When live quota is enabled for a provider, PromptFuel reads that provider's exis
 #### Codex
 
 - Reads: `~/.codex/auth.json`, or `$CODEX_HOME/auth.json` when the `CODEX_HOME` environment variable is set to a non-empty value (the same selected home provides the `sessions/` tree scanned for local Codex history)
-- Contacts: `chatgpt.com/backend-api/wham/usage`. When the response reports at least one OpenAI credit, the status bar and tooltip show the balance. Shared snapshots include it; a filesystem failure can leave an outdated balance in a snapshot until the next refresh.
+- Contacts: `chatgpt.com/backend-api/wham/usage`. When the response reports at least one OpenAI credit, the status bar and tooltip show the balance. Shared snapshots include it; a filesystem failure can leave an outdated balance in a snapshot until the next refresh. In compact and summary density the balance appears only when `promptFuel.statusBarCompactShowCredits` is enabled and its own observation is fresh; a stale balance is hidden rather than shown unmarked, and the tooltip and dashboard still show it with its age.
 - Also contacts for the OpenAI Analytics dashboard tab (same bearer token, read-only, throttled to at most one fetch every 10 minutes; choosing a different date range fetches immediately, and re-requesting the same range is limited to once every 30 seconds):
   - `chatgpt.com/backend-api/wham/usage/plan_limit_history?days=N`
   - `chatgpt.com/backend-api/wham/usage/daily-token-usage-breakdown?start_date=…&end_date=…&group_by=day`
@@ -250,7 +252,8 @@ Before replacing a previously imported archive file with an updated export, run 
 | --- | --- | --- |
 | `promptFuel.sources` | Complete source configuration. A non-empty object replaces the default local source set; include `claude` and `codex` entries to keep them enabled. An empty object uses the defaults. Each entry supports `enabled`, `label`, `shortLabel`, and `statusBar` fields. | `{ "claude": { "enabled": true, "label": "Claude", "shortLabel": "C", "statusBar": true }, "codex": { "enabled": true, "label": "Codex", "shortLabel": "X", "statusBar": true } }` |
 | `promptFuel.refreshIntervalMinutes` | Minimum interval in minutes for periodic refresh (local scanning and authenticated quota). | `5` |
-| `promptFuel.statusBarDensity` | Status bar label density: `standard` uses full source labels and reset countdowns; `compact` uses source `shortLabel` values and compact quota windows. | `"standard"` |
+| `promptFuel.statusBarDensity` | Status bar label density: `standard` uses full source labels and reset countdowns; `compact` uses source `shortLabel` values and compact quota windows; `summary` collapses healthy sources to indicator dots with a `+N healthy` count and keeps short-label detail only for at-risk or stale sources. | `"standard"` |
+| `promptFuel.statusBarCompactShowCredits` | Show the OpenAI credit balance suffix in compact and summary status bar density for local and imported Codex sources. Standard density always shows it. A balance whose own observation is stale is hidden instead of shown unmarked in compact and summary density. | `false` |
 | `promptFuel.weekStartsOn` | First day of week for the historical "By Day of Week" breakdown. Affects display order only; totals and percentages are unaffected. | `"sunday"` |
 | `promptFuel.snapshot.enabled` | Enable sanitized machine snapshot writing | `false` |
 | `promptFuel.snapshot.machineLabel` | Safe machine label included in snapshot payload and filename | `""` |

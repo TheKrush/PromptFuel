@@ -198,6 +198,7 @@ describe('status bar density config', () => {
   it('maps public density values to display modes', () => {
     assert.equal(normalizeStatusBarDensity('standard'), 'standard');
     assert.equal(normalizeStatusBarDensity('compact'), 'compact');
+    assert.equal(normalizeStatusBarDensity('summary'), 'summary');
     assert.equal(normalizeStatusBarDensity('countdown'), 'standard');
     assert.equal(normalizeStatusBarDensity(undefined), 'standard');
   });

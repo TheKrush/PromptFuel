@@ -1,4 +1,4 @@
-import { formatCreditSuffix, formatRemoteProviderTooltip, quotaIndicatorForRemaining, STALE_MARK, type FormattedProviderStatus } from './display/format';
+import { formatCreditSuffix, formatRemoteProviderTooltip, quotaIndicatorForRemaining, STALE_MARK, SUMMARY_HEALTHY_REMAINING_PERCENT, type FormattedProviderStatus } from './display/format';
 import type { ValidatedSnapshot } from './snapshot/readMachineSnapshots';
 import { formatSourceLabel, parsePerWindowReset } from './snapshot/remoteSourceHelper';
 import type { DisplayMode, ProviderName, SourceConfigEntry } from './types';
@@ -9,7 +9,8 @@ export function buildRemoteStatusBarItems(
   statusBarSourceIds: string[],
   aliasMap: Record<string, string>,
   displayMode: DisplayMode,
-  normalizedSources?: Record<string, SourceConfigEntry>
+  normalizedSources?: Record<string, SourceConfigEntry>,
+  compactShowCredits = false
 ): FormattedProviderStatus[] {
   if (!statusBarSourceIds || statusBarSourceIds.length === 0) {
     return [];
@@ -30,7 +31,7 @@ export function buildRemoteStatusBarItems(
       const sourceEntry = normalizedSources?.[sourceId];
       const fallbackLabel = formatSourceLabel(sp.provider, machineLabel, aliasMap);
       const statusBarLabel = sourceEntry
-        ? (displayMode === 'compact' ? sourceEntry.shortLabel : sourceEntry.label)
+        ? (displayMode === 'standard' ? sourceEntry.label : sourceEntry.shortLabel)
         : fallbackLabel;
       const tooltipLabel = sourceEntry?.label ?? fallbackLabel;
       const windows: string[] = [];
@@ -68,9 +69,31 @@ export function buildRemoteStatusBarItems(
       }
 
       const windowSeparator = ' · ';
-      const text = (windows.length > 0
-        ? `${statusBarLabel} ${windows.join(windowSeparator)}`
-        : `${statusBarLabel} unavailable`) + formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined, displayMode);
+      const creditsSuffix = formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined, displayMode, compactShowCredits);
+      let text: string;
+      let summaryCollapsed = false;
+      if (displayMode === 'summary') {
+        // One segment for the worst window. A healthy, fresh source collapses to its dot
+        // (credits stay in the tooltip); anything at-risk, stale, or windowless keeps detail.
+        const worst = [
+          ...(hasSevenDay ? [{ remaining: Math.max(0, 100 - (sevenDay as number)), resetEpoch: sevenDayResetEpoch }] : []),
+          ...(hasFiveHour ? [{ remaining: Math.max(0, 100 - (fiveHour as number)), resetEpoch: fiveHourResetEpoch }] : [])
+        ].sort((left, right) => left.remaining - right.remaining)[0];
+        if (worst && worst.remaining >= SUMMARY_HEALTHY_REMAINING_PERCENT && !snapshotStale) {
+          text = quotaIndicatorForRemaining(worst.remaining);
+          summaryCollapsed = true;
+        } else if (worst) {
+          const staleSuffix = snapshotStale ? STALE_MARK : '';
+          const resetPrefix = worst.resetEpoch ? `${formatCountdown(worst.resetEpoch)} ` : '';
+          text = `${statusBarLabel} ${resetPrefix}${quotaIndicatorForRemaining(worst.remaining)}${Math.round(worst.remaining)}%${staleSuffix}${creditsSuffix}`;
+        } else {
+          text = `${statusBarLabel} unavailable${creditsSuffix}`;
+        }
+      } else {
+        text = (windows.length > 0
+          ? `${statusBarLabel} ${windows.join(windowSeparator)}`
+          : `${statusBarLabel} unavailable`) + creditsSuffix;
+      }
 
       const snapshotAgeMs = vs.snapshot.generatedAtEpochMs;
       const ageStr = formatAgeLabel(snapshotAgeMs, true);
@@ -94,6 +117,7 @@ export function buildRemoteStatusBarItems(
         text,
         tooltip,
         severity: snapshotStale ? 'warning' : 'normal',
+        ...(summaryCollapsed ? { summaryCollapsed: true } : {}),
         remoteQuotaData: {
           label: tooltipLabel,
           provider: sp.provider,

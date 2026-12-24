@@ -54,6 +54,7 @@ const expectedSettingKeys = [
   'promptFuel.sources',
   'promptFuel.refreshIntervalMinutes',
   'promptFuel.statusBarDensity',
+  'promptFuel.statusBarCompactShowCredits',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
   'promptFuel.snapshot.foldedMachines',
@@ -97,7 +98,9 @@ for (const key of expectedSettingKeys) {
   assert.ok(settingKeys.includes(key), `public setting exists: ${key}`);
 }
 assert.equal(settings['promptFuel.statusBarDensity']?.type, 'string', 'statusBarDensity is a string setting');
-assert.deepEqual(settings['promptFuel.statusBarDensity']?.enum, ['standard', 'compact'], 'statusBarDensity supports standard and compact');
+assert.deepEqual(settings['promptFuel.statusBarDensity']?.enum, ['standard', 'compact', 'summary'], 'statusBarDensity supports standard, compact and summary');
+assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.type, 'boolean', 'statusBarCompactShowCredits is a boolean setting');
+assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.default, false, 'statusBarCompactShowCredits defaults to false');
 assert.equal(settings['promptFuel.statusBarDensity']?.default, 'standard', 'statusBarDensity defaults to standard');
 assert.equal(settings['promptFuel.weekStartsOn']?.type, 'string', 'weekStartsOn is a string setting');
 assert.deepEqual(settings['promptFuel.weekStartsOn']?.enum, ['sunday', 'monday', 'saturday'], 'weekStartsOn supports sunday, monday, saturday');

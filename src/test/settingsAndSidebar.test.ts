@@ -6,7 +6,10 @@ import { buildSidebarRows, gaugeText } from '../sidebar/rows';
 describe('settings writes', () => {
   it('accepts only allowlisted keys with valid values', () => {
     assert.ok(validSettingUpdate('statusBarDensity', 'compact'));
+    assert.ok(validSettingUpdate('statusBarDensity', 'summary'));
     assert.ok(!validSettingUpdate('statusBarDensity', 'huge'));
+    assert.ok(validSettingUpdate('statusBarCompactShowCredits', true));
+    assert.ok(!validSettingUpdate('statusBarCompactShowCredits', 'yes'));
     assert.ok(!validSettingUpdate('refreshIntervalMinutes', 0));
     for (const key of ['sources', 'snapshot.foldedMachines', '__proto__', 'constructor']) {
       assert.ok(!validSettingUpdate(key, {}), key);

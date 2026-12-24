@@ -184,14 +184,21 @@
           "type": "string",
           "enum": [
             "standard",
-            "compact"
+            "compact",
+            "summary"
           ],
           "enumDescriptions": [
             "Standard: provider name, quota windows, and countdown.",
-            "Compact: shorter display with provider short labels and quota windows, no countdown."
+            "Compact: shorter display with provider short labels and quota windows, no countdown.",
+            "Summary: healthy sources collapse to their indicator dot with a '+N healthy' count; only at-risk or stale sources keep short-label detail with the worst window and its countdown."
           ],
           "default": "standard",
-          "description": "Controls status bar label density. Use standard for full source labels and reset countdowns, or compact for short source labels and compact quota windows."
+          "description": "Controls status bar label density. Use standard for full source labels and reset countdowns, compact for short source labels and compact quota windows, or summary to collapse healthy sources to indicator dots and keep detail only for sources that need attention. Sources follow promptFuel.sources order; windows always render 7d before 5h."
+        },
+        "promptFuel.statusBarCompactShowCredits": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the OpenAI credit balance suffix (for example ' · 1247cr') in compact and summary status bar density, for local and imported Codex sources. Standard density always shows it. A balance whose own observation is stale is hidden instead of shown unmarked in compact and summary density; the tooltip and dashboard still show every balance."
         },
         "promptFuel.snapshot.enabled": {
           "type": "boolean",

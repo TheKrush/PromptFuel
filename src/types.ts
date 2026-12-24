@@ -8,7 +8,7 @@ export interface OpenAiCredits {
   availability: 'live' | 'cached' | 'stale';
 }
 
-export type DisplayMode = 'compact' | 'standard';
+export type DisplayMode = 'compact' | 'standard' | 'summary';
 
 export interface SourceConfigEntry {
   enabled: boolean;

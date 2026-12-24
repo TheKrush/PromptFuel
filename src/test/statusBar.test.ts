@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatStatus, type FormatOptions } from '../display/format';
+import { formatStatus, quotaIndicatorForRemaining, type FormatOptions } from '../display/format';
 import { getEnabledProvidersFromSources, resolveSourcesFromRaw } from '../configSources';
 import { buildRemoteStatusBarItems } from '../statusBarBuild';
 import type { ValidatedSnapshot } from '../snapshot/readMachineSnapshots';
@@ -303,5 +303,59 @@ describe('buildRemoteStatusBarItems', () => {
 
     assert.equal(items[0].severity, 'normal');
     assert.equal(items[0].remoteQuotaData?.stale, false);
+  });
+});
+
+describe('buildRemoteStatusBarItems summary density', () => {
+  const watcherSources = { 'WATCHER/codex': { enabled: true, label: 'Codex · WATCHER', shortLabel: 'XW', statusBar: true } };
+
+  it('collapses a healthy remote source to its dot and marks it collapsed', () => {
+    const items = buildRemoteStatusBarItems(
+      [makeSnapshot('WATCHER', 'codex', 35, 40)],
+      ['WATCHER/codex'],
+      emptyAliasMap,
+      'summary',
+      watcherSources
+    );
+
+    assert.equal(items.length, 1);
+    assert.equal(items[0].text, quotaIndicatorForRemaining(60));
+    assert.equal(items[0].summaryCollapsed, true);
+  });
+
+  it('keeps at-risk remote detail on the worst window and counts it in the combined suffix', () => {
+    const remote = buildRemoteStatusBarItems(
+      [makeSnapshot('WATCHER', 'codex', 35, 78)],
+      ['WATCHER/codex'],
+      emptyAliasMap,
+      'summary',
+      watcherSources
+    );
+
+    assert.ok(remote[0].text.startsWith('XW '));
+    assert.ok(remote[0].text.includes(`${quotaIndicatorForRemaining(22)}22%`));
+    assert.ok(!remote[0].text.includes('65%'));
+    assert.equal(remote[0].summaryCollapsed, undefined);
+
+    const text = formatStatus([makeLocalState('claude', 84, 20)], { displayMode: 'summary', statusMode: 'remaining' }, remote).text;
+    assert.ok(text.startsWith('C '));
+    assert.ok(text.includes(' | XW '));
+    assert.ok(!text.includes('+1 healthy'), 'nothing collapsed, so no healthy suffix');
+  });
+
+  it('does not collapse a stale remote source even when its windows are healthy', () => {
+    const stale = { ...makeSnapshot('WATCHER', 'codex', 35, 40), stale: true };
+    const items = buildRemoteStatusBarItems([stale], ['WATCHER/codex'], emptyAliasMap, 'summary', watcherSources);
+    assert.ok(items[0].text.startsWith('XW '), 'a stale source keeps short-label detail');
+    assert.ok(items[0].text.includes('~'), 'the stale mark is shown');
+    assert.equal(items[0].summaryCollapsed, undefined);
+  });
+
+  it('renders a windowless remote source as unavailable instead of collapsing it', () => {
+    // Negative percents fail the builder's `>= 0` window check, modeling a snapshot without usable windows.
+    const noWindows = makeSnapshot('WATCHER', 'codex', -1, -1);
+    const items = buildRemoteStatusBarItems([noWindows], ['WATCHER/codex'], emptyAliasMap, 'summary', watcherSources);
+    assert.equal(items[0].text, 'XW unavailable');
+    assert.equal(items[0].summaryCollapsed, undefined);
   });
 });

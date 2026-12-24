@@ -84,5 +84,8 @@ export function getSnapshotSourcesFromSources(sources: Record<string, SourceConf
 }
 
 export function normalizeStatusBarDensity(value: unknown): DisplayMode {
+  if (value === 'summary') {
+    return 'summary';
+  }
   return value === 'compact' ? 'compact' : 'standard';
 }

@@ -29,6 +29,17 @@ describe('stale cue', () => {
     });
   }
 
+  it('does not silently collapse a stale healthy source in summary density', () => {
+    const options = { displayMode: 'summary' as const, statusMode: 'remaining' as const };
+    const old = formatStatus([state('claude', 60 * 60_000)], options).text;
+    assert.ok(old.startsWith('C '), 'a stale source keeps short-label detail');
+    assert.ok(old.includes('~'), 'the stale mark is shown');
+    assert.ok(!old.includes('+1 healthy'), 'a stale source is not counted as healthy');
+    const fresh = formatStatus([state('claude', 0)], options).text;
+    assert.ok(!fresh.includes('~'));
+    assert.ok(fresh.endsWith('+1 healthy'));
+  });
+
   it('gives each source its own age in the combined tooltip and keeps labels inert', () => {
     const status = formatStatus([state('claude', 60 * 60_000), state('codex', 0)], {
       displayMode: 'standard',

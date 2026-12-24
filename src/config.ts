@@ -29,6 +29,8 @@ export interface PromptFuelConfig {
   authenticatedQuota: AuthenticatedQuotaConfig;
   codexSessionsPath: string;
   displayMode: DisplayMode;
+  /** Shows the OpenAI credit suffix in the compact and summary status bar tiers when true. */
+  statusBarCompactShowCredits: boolean;
   statusMode: 'remaining' | 'used';
   freshResetToleranceSeconds: number;
   snapshot: SnapshotConfig;
@@ -67,6 +69,7 @@ export function getConfig(): PromptFuelConfig {
   const cfg = vscode.workspace.getConfiguration('promptFuel');
   const configuredSnapshotPath = cfg.get<string>('snapshot.path') ?? '';
   const displayMode = normalizeStatusBarDensity(cfg.get<unknown>('statusBarDensity'));
+  const statusBarCompactShowCredits = cfg.get<boolean>('statusBarCompactShowCredits') ?? false;
 
   const rawSources = resolveConfiguredSourcesFromInspection(
     cfg.inspect<Record<string, Partial<SourceConfigEntry>>>('sources')
@@ -92,6 +95,7 @@ export function getConfig(): PromptFuelConfig {
     },
     codexSessionsPath: resolveCodexSessionsPath(),
     displayMode,
+    statusBarCompactShowCredits,
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {

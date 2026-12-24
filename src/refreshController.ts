@@ -736,7 +736,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     Array.from(selectedStatusBarSourceSet),
     aliasMap,
     cfg.displayMode,
-    cfg.normalizedSources
+    cfg.normalizedSources,
+    cfg.statusBarCompactShowCredits
   );
 
   trace.enter('historyCacheLoad');
@@ -1157,7 +1158,8 @@ function publishEarlyStatus(cfg: ReturnType<typeof getConfig>, states: ProviderU
     nextResetRefreshEpochMs: scheduledResetRefreshEpochMs,
     modelBreakdown: undefined,
     normalizedSources: cfg.normalizedSources,
-    meterVisibility: cfg.meterVisibility
+    meterVisibility: cfg.meterVisibility,
+    compactShowCredits: cfg.statusBarCompactShowCredits
   }, lastStatusContext?.remoteStatusBarItems);
   // Only claim history is loading when a provider session is actually running;
   // a warm refresh of already-loaded history must not assert this on every cycle.
@@ -1229,7 +1231,8 @@ function publishStatusFromLatest(): void {
     nextResetRefreshEpochMs: scheduledResetRefreshEpochMs,
     modelBreakdown: modelBreakdownData,
     normalizedSources: ctx.cfg.normalizedSources,
-    meterVisibility: ctx.cfg.meterVisibility
+    meterVisibility: ctx.cfg.meterVisibility,
+    compactShowCredits: ctx.cfg.statusBarCompactShowCredits
   }, ctx.remoteStatusBarItems);
   _onStatusUpdate?.(
     formatted.text,

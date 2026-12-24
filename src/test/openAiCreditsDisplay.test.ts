@@ -147,4 +147,36 @@ describe('OpenAI credit display', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 
+  it('shows the credit suffix in compact density only when the toggle opts in', () => {
+    const off = formatStatus([state(credits(450.5))], options);
+    assert.doesNotMatch(off.text, /\dcr/);
+    const on = formatStatus([state(credits(450.5))], { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: true });
+    assert.ok(on.text.endsWith(' · 450cr'));
+  });
+
+  it('hides a stale balance in compact density instead of showing it unmarked', () => {
+    const old = { ...credits(3.25), availability: 'cached' as const, observedAtEpochMs: Date.now() - 3_600_000 };
+    const result = formatStatus([state(old)], { displayMode: 'compact', statusMode: 'remaining', compactShowCredits: true });
+    assert.doesNotMatch(result.text, /\dcr/);
+    assert.deepEqual(creditLines(result.tooltip), ['Codex OpenAI credits: 3.25']);
+  });
+
+  it('keeps credits off collapsed summary dots and on at-risk summary segments', () => {
+    const summaryOn = { displayMode: 'summary', statusMode: 'remaining', compactShowCredits: true } as const;
+    const healthy = formatStatus([state(credits(450.5))], summaryOn);
+    assert.doesNotMatch(healthy.text, /\dcr/);
+    assert.ok(healthy.text.includes('+1 healthy'));
+    assert.deepEqual(creditLines(healthy.tooltip), ['Codex OpenAI credits: 450.50']);
+    const atRisk = formatStatus([{ ...state(credits(450.5)), fiveHour: { usedPercentage: 95 } }], summaryOn);
+    assert.ok(atRisk.text.includes(' · 450cr'));
+  });
+
+  it('applies the compact credit toggle to imported sources', () => {
+    const snapshot = buildMachineSnapshot({ enabled: true, machineLabel: 'remote', writePath: '' } as never, [state(credits(17.5))]);
+    const off = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact');
+    assert.doesNotMatch(off[0].text, /cr/);
+    const on = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false }], ['remote/codex'], {}, 'compact', undefined, true);
+    assert.ok(on[0].text.includes(' · 17cr'));
+  });
+
 });

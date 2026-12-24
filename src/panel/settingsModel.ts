@@ -14,7 +14,8 @@ const text = (max: number): Check => value => typeof value === 'string' && value
 
 /** Every setting the pages may write. `sources` and `foldedMachines` are deliberately not here. */
 const WRITABLE: Readonly<Record<string, Check>> = {
-  'statusBarDensity': oneOf('standard', 'compact'),
+  'statusBarDensity': oneOf('standard', 'compact', 'summary'),
+  'statusBarCompactShowCredits': flag,
   'weekStartsOn': oneOf('sunday', 'monday', 'saturday'),
   'refreshIntervalMinutes': numberIn(1, 1440),
   'showExtraUsage': flag,

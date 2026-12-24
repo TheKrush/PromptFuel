@@ -545,3 +545,59 @@ describe('hiding generic meters does not affect primary quota rendering', () => 
     assert.doesNotMatch(withHiddenMeter.tooltip, /Nimbus Quill/);
   });
 });
+
+describe('summary density', () => {
+  const summaryOptions = (): FormatOptions => ({ displayMode: 'summary', statusMode: 'remaining' });
+
+  it('collapses a healthy source to its worst-window dot and counts it in the suffix', () => {
+    const text = formatStatus(makeState(30, 40), summaryOptions()).text;
+    assert.equal(text, `${quotaIndicatorForRemaining(60)} +1 healthy`);
+  });
+
+  it('keeps short-label detail with the worst window for an at-risk source', () => {
+    const text = formatStatus(makeState(35, 63), summaryOptions()).text;
+    assert.ok(text.startsWith('C '), 'the at-risk source keeps its short label');
+    assert.ok(text.includes(`${quotaIndicatorForRemaining(37)}37%`), 'the worst window renders');
+    assert.ok(!text.includes('65%'), 'the healthy window is not shown');
+    assert.ok(!text.includes('+'), 'no healthy suffix when nothing collapsed');
+  });
+
+  it('mixes at-risk detail with collapsed dots and one healthy count', () => {
+    const reset = Math.floor(Date.now() / 1000) + 86_400;
+    const atRisk = makeState(84, 20)[0];
+    const healthy = {
+      provider: 'codex' as const,
+      lastUpdatedEpochMs: Date.now(),
+      sevenDay: { usedPercentage: 30, resetsAtEpochSeconds: reset },
+      fiveHour: { usedPercentage: 40, resetsAtEpochSeconds: reset }
+    };
+    const text = formatStatus([atRisk, healthy], summaryOptions()).text;
+    const segments = text.split(' | ');
+    assert.equal(segments.length, 2);
+    assert.ok(segments[0].startsWith('C '));
+    assert.ok(segments[0].includes(`${quotaIndicatorForRemaining(16)}16%`));
+    assert.ok(segments[1].startsWith(quotaIndicatorForRemaining(60)), 'the healthy source collapses to its dot');
+    assert.ok(text.endsWith(' +1 healthy'));
+  });
+
+  it('renders a source without usable windows as unavailable instead of collapsing it', () => {
+    const result = formatStatus([{ provider: 'codex' }], summaryOptions());
+    assert.equal(result.text, 'X unavailable');
+  });
+
+  it('keeps status bar source visibility rules in summary mode', () => {
+    const options: FormatOptions = {
+      ...summaryOptions(),
+      normalizedSources: {
+        claude: { enabled: true, label: 'Claude', shortLabel: 'C', statusBar: false },
+        codex: { enabled: true, label: 'Codex', shortLabel: 'X', statusBar: true }
+      }
+    };
+    const text = formatStatus([
+      { provider: 'claude', sevenDay: { usedPercentage: 95 }, fiveHour: { usedPercentage: 90 } },
+      { provider: 'codex', sevenDay: { usedPercentage: 20 }, fiveHour: { usedPercentage: 10 } }
+    ], options).text;
+    assert.ok(!text.includes('5%'), 'a statusBar-hidden source contributes no detail');
+    assert.equal(text, `${quotaIndicatorForRemaining(80)} +1 healthy`);
+  });
+});

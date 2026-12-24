@@ -33,6 +33,8 @@ export interface FormatOptions {
   modelBreakdown?: ModelBreakdownData;
   normalizedSources?: Record<string, SourceConfigEntry>;
   meterVisibility?: MeterVisibilityPolicy;
+  /** Opt-in `promptFuel.statusBarCompactShowCredits`: show the credit suffix in compact and summary density. */
+  compactShowCredits?: boolean;
 }
 
 export type StatusSeverity = 'normal' | 'low' | 'warning' | 'critical';
@@ -50,6 +52,9 @@ export type PresentableQuotaIncident =
   | 'provider_error';
 
 const STATUS_EMPTY_THRESHOLD = 1;
+
+/** In summary density, a source collapses to its indicator dot when every displayed window keeps at least this much remaining and the reading is fresh. */
+export const SUMMARY_HEALTHY_REMAINING_PERCENT = 50;
 
 export interface PresentableQuotaWindowState {
   value: LimitWindow | undefined;
@@ -76,6 +81,8 @@ export interface FormattedProviderStatus {
   tooltip: string;
   severity: StatusSeverity;
   remoteQuotaData?: RemoteQuotaRow;
+  /** Summary density only: the source was healthy and collapsed to its indicator dot. */
+  summaryCollapsed?: boolean;
 }
 
 export interface FormattedStatus {
@@ -139,9 +146,15 @@ export function formatStatus(
   const remoteText = remoteSources && remoteSources.length > 0
     ? remoteSources.map(r => r.text).join(separator)
     : '';
-  const text = localText && remoteText
+  let text = localText && remoteText
     ? `${localText}${separator}${remoteText}`
     : localText || remoteText;
+  if (options.displayMode === 'summary') {
+    const collapsed = allProviders.filter(provider => provider.summaryCollapsed).length;
+    if (collapsed > 0) {
+      text = `${text} +${collapsed} healthy`;
+    }
+  }
 
   const remoteQuotaRows = remoteSources
     ? remoteSources.map(r => r.remoteQuotaData).filter((d): d is RemoteQuotaRow => d !== undefined)
@@ -172,6 +185,23 @@ function isStatusBarSourceVisible(state: ProviderUsageState, options: FormatOpti
 
 function formatProviderStatus(state: ProviderUsageState, options: FormatOptions): FormattedProviderStatus {
   const resolved = resolveDisplayParts(options);
+  if (options.displayMode === 'summary') {
+    const summary = formatProviderSummaryStatus(state, options, resolved);
+    if (summary) {
+      // A collapsed dot carries no credit suffix: detail lives in the tooltip, and the
+      // count suffix already says how many sources the dots represent.
+      const credits = summary.collapsed
+        ? ''
+        : formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode, options.compactShowCredits);
+      return {
+        provider: state.provider,
+        text: summary.text + credits,
+        tooltip: formatProviderTooltip(state, options),
+        severity: providerAlertSeverity(state, options, resolved),
+        ...(summary.collapsed ? { summaryCollapsed: true } : {})
+      };
+    }
+  }
   const label = formatProviderLabel(state, resolved, options);
   const windows = formatProviderWindows(state, options, resolved);
   const severity = providerAlertSeverity(state, options, resolved);
@@ -186,7 +216,7 @@ function formatProviderStatus(state: ProviderUsageState, options: FormatOptions)
 
   return {
     provider: state.provider,
-    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode),
+    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode, options.compactShowCredits),
     tooltip: formatProviderTooltip(state, options),
     severity
   };
@@ -209,6 +239,25 @@ function resolveDisplayParts(options: FormatOptions): ResolvedDisplayParts {
         showWindowLabels: false,
         showWindowEmoji: true,
         countdownBeforeValue: false,
+        windowSeparator: ' \u00B7 '
+      };
+    case 'summary':
+      // Compact-style parts, but with the reset countdown inline so an at-risk source
+      // keeps its full detail. Source-level collapse is handled by formatProviderSummaryStatus.
+      return {
+        showEmoji: false,
+        showProviderNames: false,
+        showFiveHour: true,
+        showSevenDay: true,
+        sevenDayFirst: true,
+        showPercentSymbol: true,
+        showCountdownInline: true,
+        showSourceInline: false,
+        showStaleInline: false,
+        providerNameStyle: 'short',
+        showWindowLabels: false,
+        showWindowEmoji: true,
+        countdownBeforeValue: true,
         windowSeparator: ' \u00B7 '
       };
     case 'standard':
@@ -249,6 +298,51 @@ function formatProviderWindows(
   return displayedWindows
     .filter(window => isUsableWindow(window.value))
     .map(window => formatWindow(window.label, window.value, options, resolved, state));
+}
+
+/**
+ * Summary density: one segment per source instead of per window. A healthy, fresh source
+ * collapses to the indicator dot of its worst window (counted by the `+N healthy` suffix in
+ * formatStatus); anything at-risk, stale, or without usable windows keeps short-label detail
+ * so nothing can read as healthier or fresher than it is. Returns undefined when the source
+ * has no usable window, so the ordinary unavailable presentation applies.
+ */
+function formatProviderSummaryStatus(
+  state: ProviderUsageState,
+  options: FormatOptions,
+  resolved: ResolvedDisplayParts
+): { text: string; collapsed: boolean } | undefined {
+  const windows = getDisplayedWindows(state, resolved)
+    .filter(window => isUsableWindow(window.value));
+  if (windows.length === 0) {
+    return undefined;
+  }
+
+  let worstIndex = 0;
+  let worstRemaining = Number.POSITIVE_INFINITY;
+  windows.forEach((window, index) => {
+    const remaining = 100 - clamp(window.value!.usedPercentage as number, 0, 100);
+    if (remaining < worstRemaining) {
+      worstRemaining = remaining;
+      worstIndex = index;
+    }
+  });
+  const worst = windows[worstIndex];
+  const stale = isStaleReading(worst.value!, state);
+  if (worstRemaining >= SUMMARY_HEALTHY_REMAINING_PERCENT && !stale) {
+    return { text: quotaIndicatorForRemaining(worstRemaining), collapsed: true };
+  }
+
+  const label = formatProviderLabel(state, resolved, options);
+  const emoji = quotaIndicatorForRemaining(worstRemaining);
+  const shown = options.statusMode === 'remaining' ? worstRemaining : 100 - worstRemaining;
+  const value = formatWindowPercent(shown, resolved.showPercentSymbol, options.statusMode === 'remaining');
+  const reset = formatInlineReset(worst.value!.resetsAtEpochSeconds, resolved.showCountdownInline, resolved.countdownBeforeValue);
+  const staleMark = stale ? STALE_MARK : '';
+  return {
+    text: joinStatusParts([label, reset, `${emoji}${value}${staleMark}`]),
+    collapsed: false
+  };
 }
 
 function getDisplayedWindows(
@@ -659,10 +753,15 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
   return lines.join('\n');
 }
 
-// The compact status bar omits credits; the tooltip and dashboard still show them.
-export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode): string {
-  if (displayMode === 'compact') return '';
-  const balance = sanitizeOpenAiCredits(value)?.balance;
+// The compact and summary tiers omit credits unless `promptFuel.statusBarCompactShowCredits` opts in.
+// In those tiers a balance whose own observation is stale is hidden rather than shown unmarked, so a
+// cached balance can never read as current there; standard density, the tooltip, and the dashboard
+// still show every balance exactly as before.
+export function formatCreditSuffix(value: OpenAiCredits | undefined, displayMode: DisplayMode, showCreditsInCompact = false): string {
+  if (displayMode !== 'standard' && !showCreditsInCompact) return '';
+  const credits = sanitizeOpenAiCredits(value);
+  if (displayMode !== 'standard' && credits?.availability === 'stale') return '';
+  const balance = credits?.balance;
   return balance !== undefined && balance >= 1 ? ` · ${Math.floor(balance)}cr` : '';
 }
 
