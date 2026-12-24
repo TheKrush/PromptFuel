@@ -33,3 +33,12 @@ export function sanitizeOpenAiCredits(value: unknown, cached = false): OpenAiCre
   const availability = cached ? (isStale(input.observedAtEpochMs) ? 'stale' : 'cached') : input.availability === 'live' ? 'live' : isStale(input.observedAtEpochMs) ? 'stale' : 'cached';
   return { ...(amount !== undefined ? { balance: amount } : {}), ...(unlimited ? { unlimited: true } : {}), ...(fundingSource ? { fundingSource } : {}), observedAtEpochMs: input.observedAtEpochMs, availability };
 }
+
+/**
+ * Whether a known credit balance's own observation is old. `sanitizeOpenAiCredits` guarantees an
+ * observation timestamp whenever a balance exists, so an absent timestamp is treated as old rather
+ * than guessed fresh. One shared rule for the status bar suffix, the Fuel sidebar, and the overview.
+ */
+export function creditObservationStale(observedAtEpochMs: number | undefined, nowEpochMs = Date.now()): boolean {
+  return observedAtEpochMs === undefined || isStale(observedAtEpochMs, nowEpochMs);
+}

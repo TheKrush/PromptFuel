@@ -111,7 +111,8 @@ describe('fuel sidebar model', () => {
       ]
     })]).sources;
     const extra = sources[0].windows.find(window => window.key === 'meter:extra_usage')!;
-    assert.equal(extra.label, 'Extra usage');
+    assert.equal(extra.label, 'Extra', 'the meter row is shortened for narrow sidebar widths');
+    assert.equal(extra.fullLabel, 'Extra usage');
     assert.equal(extra.remainingPercent, 5);
     assert.equal(sources[0].summaryRemainingPercent, 5, 'the extra usage meter drives the summary when it is the worst window');
   });
@@ -128,6 +129,28 @@ describe('fuel sidebar model', () => {
     assert.equal(sources[0].error, 'auth expired');
     assert.equal(sources[0].lastUpdatedIso, iso);
     assert.equal(sources[0].stale, true);
+  });
+
+  it('shortens the Extra usage row label to Extra with the full label kept for hover', () => {
+    const sources = buildFuelSidebarModel([provider({
+      windows: [
+        { key: 'sevenDay', label: '7d', remainingPercent: 70, level: 'green', available: true },
+        { key: 'meter:extra_usage', label: 'Extra usage', remainingPercent: 40, level: 'yellow', available: true }
+      ]
+    })]).sources;
+    const extra = sources[0].windows.find(window => window.key === 'meter:extra_usage')!;
+    assert.equal(extra.label, 'Extra', 'the row label is shortened for narrow widths');
+    assert.equal(extra.fullLabel, 'Extra usage', 'the full description survives for hover');
+    const ordinary = sources[0].windows.find(window => window.key === 'sevenDay')!;
+    assert.equal(ordinary.label, '7d');
+    assert.equal(ordinary.fullLabel, undefined, 'ordinary labels are not annotated');
+  });
+
+  it('carries the showSourceTags flag with a shown-by-default experience', () => {
+    const shown = buildFuelSidebarModel([provider()]);
+    assert.equal(shown.showSourceTags, true, 'tags render by default');
+    const hidden = buildFuelSidebarModel([provider()], { showSourceTags: false });
+    assert.equal(hidden.showSourceTags, false, 'an explicit opt-out hides the tags');
   });
 });
 

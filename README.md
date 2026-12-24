@@ -17,6 +17,7 @@ PromptFuel works with Claude and Codex accounts you are already signed in to, on
 - **Unified source configuration** — a non-empty `promptFuel.sources` object is the complete source set. It replaces the default local Claude and Codex entries; omitted sources are not added automatically.
 - **Live quota first** - the status bar and dashboard prioritize live 5h/7d quota when provider auth state and provider APIs are available.
 - **Status bar density** - choose the standard full-label display, compact short-label display, or summary attention display with `promptFuel.statusBarDensity`.
+- **Usage overview** - **PromptFuel: Show Usage Overview** lists every source's windows, next reset, and credit balances in one quick pick, worst first; bind the status bar click to it with `promptFuel.statusBarClickAction`.
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
@@ -56,7 +57,7 @@ See quota state from the VS Code status bar, including local providers and confi
 
 The Fuel view is a persistent monitoring surface for every enabled local and imported source, designed to stay open in the primary or secondary sidebar. Each source is a collapsible group with its configured label, a worst-window summary, and one row per quota window or usage meter: a graphical progress bar, the remaining percentage, the reset countdown (with the absolute reset time on hover), and a `~` mark when a reading is old or was not measured. Claude extra usage appears as its own row, Codex sources carry their credit balance with the balance's own observation time (stale balances are marked, never hidden while known), and unavailable windows render as an explicit unknown rather than zero.
 
-Sources follow `promptFuel.sources` order and labels; a source hidden from the status bar with its `statusBar` field still appears in the sidebar, because that setting controls status bar presentation only. The sidebar renders from the same shared state as the status bar and dashboard: opening or revealing it never triggers a provider request, and updates arrive through the normal refresh pipeline. Expansion preferences persist across hides, reopens, and VS Code reloads. The footer keeps Refresh and Dashboard actions one click away; Settings and Agent Instructions remain available from the status bar tooltip and the dashboard.
+Sources follow `promptFuel.sources` order and labels; a source hidden from the status bar with its `statusBar` field still appears in the sidebar, because that setting controls status bar presentation only. Each source also has an independent `sidebar` field for Fuel sidebar visibility, and the local/imported tag can be hidden for all sources with `promptFuel.sidebarShowSourceTags` (on by default). The Extra usage row is labeled `Extra` to fit narrow layouts, with the full description on hover. The sidebar renders from the same shared state as the status bar and dashboard: opening or revealing it never triggers a provider request, and updates arrive through the normal refresh pipeline. Expansion preferences persist across hides, reopens, and VS Code reloads. The footer keeps Refresh and Dashboard actions one click away; Settings and Agent Instructions remain available from the status bar tooltip and the dashboard, and the status bar click action itself is configurable with `promptFuel.statusBarClickAction`.
 
 ### Model distribution
 
@@ -136,6 +137,7 @@ To run two independent Codex environments on one machine (for example a primary 
 | --- | --- |
 | `promptFuel.openDashboard` | PromptFuel: Open Usage Dashboard |
 | `promptFuel.refresh` | PromptFuel: Refresh Now |
+| `promptFuel.showUsageOverview` | PromptFuel: Show Usage Overview |
 | `promptFuel.openDataFolder` | PromptFuel: Open Data Folder |
 | `promptFuel.upgradeSnapshotFiles` | PromptFuel: Validate Snapshot Files for Compatibility |
 | `promptFuel.showAvailableUsageMeters` | PromptFuel: Show Available Usage Meters |
@@ -257,9 +259,11 @@ Before replacing a previously imported archive file with an updated export, run 
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| `promptFuel.sources` | Complete source configuration. A non-empty object replaces the default local source set; include `claude` and `codex` entries to keep them enabled. An empty object uses the defaults. Each entry supports `enabled`, `label`, `shortLabel`, and `statusBar` fields. | `{ "claude": { "enabled": true, "label": "Claude", "shortLabel": "C", "statusBar": true }, "codex": { "enabled": true, "label": "Codex", "shortLabel": "X", "statusBar": true } }` |
+| `promptFuel.sources` | Complete source configuration. A non-empty object replaces the default local source set; include `claude` and `codex` entries to keep them enabled. An empty object uses the defaults. Each entry supports `enabled`, `label`, `shortLabel`, `statusBar`, and `sidebar` fields. | `{ "claude": { "enabled": true, "label": "Claude", "shortLabel": "C", "statusBar": true }, "codex": { "enabled": true, "label": "Codex", "shortLabel": "X", "statusBar": true } }` |
 | `promptFuel.refreshIntervalMinutes` | Minimum interval in minutes for periodic refresh (local scanning and authenticated quota). | `5` |
 | `promptFuel.statusBarDensity` | Status bar label density: `standard` uses full source labels and reset countdowns; `compact` uses source `shortLabel` values and compact quota windows; `summary` collapses healthy sources to indicator dots with a `+N healthy` count and keeps short-label detail only for at-risk or stale sources. | `"standard"` |
+| `promptFuel.statusBarClickAction` | What clicking the PromptFuel status bar item opens: `dashboard` (the established behavior) or `overview` (a quick pick of every source's windows, next reset, and credit balances, with refresh and density actions). | `"dashboard"` |
+| `promptFuel.sidebarShowSourceTags` | Show the local/imported tag next to each source in the Fuel sidebar. On by default; disable for a more compact header. Presentation only. | `true` |
 | `promptFuel.statusBarCompactShowCredits` | Show the OpenAI credit balance suffix in compact and summary status bar density for local and imported Codex sources. On by default; disable to omit the suffix from those tiers. Standard density always shows it. A balance whose own observation is stale is shown with a `~` mark (for example ` · ~120cr`) instead of unmarked. Presentation only: acquisition, tracking, tooltip details, and the dashboard are unaffected. | `true` |
 | `promptFuel.statusBarCompactShowExtraUsage` | Show the Claude extra usage meter in compact and summary status bar density. On by default; disable to omit the meter from those tiers. Standard density, the tooltip, and the dashboard always keep the meter, and the global `promptFuel.showExtraUsage` setting still applies everywhere. Presentation only. | `true` |
 | `promptFuel.weekStartsOn` | First day of week for the historical "By Day of Week" breakdown. Affects display order only; totals and percentages are unaffected. | `"sunday"` |

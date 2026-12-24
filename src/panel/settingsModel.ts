@@ -15,8 +15,10 @@ const text = (max: number): Check => value => typeof value === 'string' && value
 /** Every setting the pages may write. `sources` and `foldedMachines` are deliberately not here. */
 const WRITABLE: Readonly<Record<string, Check>> = {
   'statusBarDensity': oneOf('standard', 'compact', 'summary'),
+  'statusBarClickAction': oneOf('dashboard', 'overview'),
   'statusBarCompactShowCredits': flag,
   'statusBarCompactShowExtraUsage': flag,
+  'sidebarShowSourceTags': flag,
   'weekStartsOn': oneOf('sunday', 'monday', 'saturday'),
   'refreshIntervalMinutes': numberIn(1, 1440),
   'showExtraUsage': flag,
@@ -50,7 +52,7 @@ export function applySourceUpdate(
   value: unknown
 ): RawSources | undefined {
   if (typeof id !== 'string' || !LOCAL_PROVIDER_IDS.has(id)) return undefined;
-  const allowed = field === 'enabled' || field === 'statusBar' ? flag(value)
+  const allowed = field === 'enabled' || field === 'statusBar' || field === 'sidebar' ? flag(value)
     : (field === 'label' || field === 'shortLabel') && text(40)(value);
   if (!allowed) return undefined;
   const base: RawSources = current && Object.keys(current).length > 0 ? { ...current } : {};

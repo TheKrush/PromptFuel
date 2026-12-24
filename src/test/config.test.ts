@@ -5,7 +5,8 @@ import {
   resolveSourcesFromRaw,
   getEnabledProvidersFromSources,
   getSnapshotSourcesFromSources,
-  normalizeStatusBarDensity
+  normalizeStatusBarDensity,
+  normalizeStatusBarClickAction
 } from '../configSources';
 import type { SourceConfigEntry } from '../types';
 
@@ -201,5 +202,26 @@ describe('status bar density config', () => {
     assert.equal(normalizeStatusBarDensity('summary'), 'summary');
     assert.equal(normalizeStatusBarDensity('countdown'), 'standard');
     assert.equal(normalizeStatusBarDensity(undefined), 'standard');
+  });
+});
+
+describe('source sidebar visibility resolution', () => {
+  it('defaults the sidebar field to true and preserves an explicit false', () => {
+    const defaults = resolveSourcesFromRaw(undefined);
+    assert.equal(defaults.claude.sidebar, true);
+    const configured = resolveSourcesFromRaw({ claude: { enabled: true, sidebar: false } });
+    assert.equal(configured.claude.sidebar, false, 'an explicit sidebar opt-out is preserved');
+    assert.equal(configured.claude.statusBar, true, 'sidebar visibility is independent of status bar visibility');
+    const remoteEntry = resolveSourcesFromRaw({ 'WATCHER/codex': { enabled: true, label: 'Codex Work' } });
+    assert.equal(remoteEntry['WATCHER/codex'].sidebar, true, 'unset sidebar visibility defaults to shown');
+  });
+});
+
+describe('status bar click action config', () => {
+  it('maps public click actions conservatively', () => {
+    assert.equal(normalizeStatusBarClickAction('dashboard'), 'dashboard');
+    assert.equal(normalizeStatusBarClickAction('overview'), 'overview');
+    assert.equal(normalizeStatusBarClickAction('menu'), 'dashboard');
+    assert.equal(normalizeStatusBarClickAction(undefined), 'dashboard');
   });
 });

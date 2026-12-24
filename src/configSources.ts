@@ -39,7 +39,8 @@ export function resolveSourcesFromRaw(raw: Record<string, Partial<SourceConfigEn
         enabled: entry.enabled ?? defaults?.enabled ?? true,
         label: entry.label || defaults?.label || id,
         shortLabel: entry.shortLabel || defaults?.shortLabel || id.charAt(0).toUpperCase(),
-        statusBar: entry.statusBar ?? defaults?.statusBar ?? true
+        statusBar: entry.statusBar ?? defaults?.statusBar ?? true,
+        sidebar: entry.sidebar ?? defaults?.sidebar ?? true
       };
     }
   } else {
@@ -88,4 +89,11 @@ export function normalizeStatusBarDensity(value: unknown): DisplayMode {
     return 'summary';
   }
   return value === 'compact' ? 'compact' : 'standard';
+}
+
+/** What the status bar item opens when clicked: the dashboard (established behavior) or the usage overview. */
+export type StatusBarClickAction = 'dashboard' | 'overview';
+
+export function normalizeStatusBarClickAction(value: unknown): StatusBarClickAction {
+  return value === 'overview' ? 'overview' : 'dashboard';
 }

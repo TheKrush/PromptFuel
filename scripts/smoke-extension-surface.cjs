@@ -28,6 +28,7 @@ assert.deepEqual(commandIds.sort(), [
   'promptFuel.refresh',
   'promptFuel.setup',
   'promptFuel.showAvailableUsageMeters',
+  'promptFuel.showUsageOverview',
   'promptFuel.upgradeSnapshotFiles'
 ], 'expected PromptFuel commands are contributed');
 for (const command of commands) {
@@ -43,7 +44,8 @@ for (const event of [
   'onStartupFinished',
   'onCommand:promptFuel.openDashboard',
   'onCommand:promptFuel.refresh',
-  'onCommand:promptFuel.openDataFolder'
+  'onCommand:promptFuel.openDataFolder',
+  'onCommand:promptFuel.showUsageOverview'
 ]) {
   assert.ok(activationEvents.includes(event), `activation event exists: ${event}`);
 }
@@ -54,8 +56,10 @@ const expectedSettingKeys = [
   'promptFuel.sources',
   'promptFuel.refreshIntervalMinutes',
   'promptFuel.statusBarDensity',
+  'promptFuel.statusBarClickAction',
   'promptFuel.statusBarCompactShowCredits',
   'promptFuel.statusBarCompactShowExtraUsage',
+  'promptFuel.sidebarShowSourceTags',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
   'promptFuel.snapshot.foldedMachines',
@@ -108,6 +112,12 @@ assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.type, 'boolean'
 assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.default, true, 'statusBarCompactShowCredits defaults to true');
 assert.equal(settings['promptFuel.statusBarCompactShowExtraUsage']?.type, 'boolean', 'statusBarCompactShowExtraUsage is a boolean setting');
 assert.equal(settings['promptFuel.statusBarCompactShowExtraUsage']?.default, true, 'statusBarCompactShowExtraUsage defaults to true');
+assert.deepEqual(settings['promptFuel.statusBarClickAction']?.enum, ['dashboard', 'overview'], 'statusBarClickAction supports dashboard and overview');
+assert.equal(settings['promptFuel.statusBarClickAction']?.default, 'dashboard', 'statusBarClickAction defaults to dashboard');
+assert.equal(settings['promptFuel.sidebarShowSourceTags']?.type, 'boolean', 'sidebarShowSourceTags is a boolean setting');
+assert.equal(settings['promptFuel.sidebarShowSourceTags']?.default, true, 'sidebarShowSourceTags defaults to true');
+const sourcesDescription = settings['promptFuel.sources']?.description ?? '';
+assert.ok(sourcesDescription.includes('sidebar'), 'sources description mentions the sidebar field');
 assert.equal(settings['promptFuel.statusBarDensity']?.default, 'standard', 'statusBarDensity defaults to standard');
 assert.equal(settings['promptFuel.weekStartsOn']?.type, 'string', 'weekStartsOn is a string setting');
 assert.deepEqual(settings['promptFuel.weekStartsOn']?.enum, ['sunday', 'monday', 'saturday'], 'weekStartsOn supports sunday, monday, saturday');

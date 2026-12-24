@@ -9,9 +9,11 @@ import { postUsageDashboardRefreshIfOpen, registerPromptFuelPanelCommands } from
 import { registerSetupPanel } from './panel/setupPanel';
 import { shouldOfferOnboarding } from './panel/settingsModel';
 import { registerFuelSidebarView } from './sidebar/fuelSidebarView';
+import { buildFuelSidebarModel } from './sidebar/fuelSidebarModel';
+import { buildUsageOverviewItems, nextDensity, type UsageOverviewAction, type UsageOverviewItem } from './usageOverview';
 import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
 import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
-import { buildUsageDashboardModel, buildUsageProviders, type UsageDashboardModel } from './panel/usageDashboardModel';
+import { buildUsageDashboardModel, buildUsageProviders, type UsageDashboardModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import {
   loadOpenAiAnalyticsCache,
@@ -79,6 +81,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   logPromptFuel(`Activation started mode=${extensionMode} version=${extensionVersion}.`);
   combinedStatusItem = createStatusBarItem(1, 'PromptFuel loading...');
   context.subscriptions.push(combinedStatusItem);
+  combinedStatusItem.command = statusBarClickCommand();
 
   try {
     await loadModelPricingCsv(context.extensionPath);
@@ -90,21 +93,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   initRefillService(context);
   const refreshSidebar = registerFuelSidebarView(context, {
     refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true }),
-    getSidebarProviders: () => {
-      const cfg = getConfig();
-      const state = getLatestUsageState();
-      return buildUsageProviders({
-        states: state.providerStates,
-        enabledProviders: cfg.enabledProviders,
-        selectedRemoteProviders: state.selectedRemoteProviders,
-        normalizedSources: cfg.normalizedSources,
-        meterVisibility: cfg.meterVisibility
-      });
-    }
+    getSidebarModel: () => buildFuelSidebarModel(usageProviders(), { showSourceTags: getConfig().sidebarShowSourceTags })
   });
   initRefreshController({
     onLiveQuota: observeRefills,
     onStatusUpdate: (text, tooltip) => {
+      combinedStatusItem.command = statusBarClickCommand();
       applyStatusBarItem(
         combinedStatusItem,
         text,
@@ -122,6 +116,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.refresh', () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true })));
+  context.subscriptions.push(vscode.commands.registerCommand('promptFuel.showUsageOverview', () => showUsageOverview()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.openDataFolder', () => openStateFolder()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.upgradeSnapshotFiles', () => validateSnapshotFiles()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.showAvailableUsageMeters', () => showAvailableUsageMeters()));
@@ -179,6 +174,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void vscode.commands.executeCommand('promptFuel.setup');
   }
   logPromptFuel('Activation completed; startup refresh scheduled.');
+}
+
+function statusBarClickCommand(): string {
+  return getConfig().statusBarClickAction === 'overview' ? 'promptFuel.showUsageOverview' : 'promptFuel.openDashboard';
+}
+
+/** Local (enabled) plus selected remote providers with per-source Fuel sidebar visibility applied. Presentation only. */
+function usageProviders(): UsageDashboardProvider[] {
+  const cfg = getConfig();
+  const state = getLatestUsageState();
+  return buildUsageProviders({
+    states: state.providerStates,
+    enabledProviders: cfg.enabledProviders,
+    selectedRemoteProviders: state.selectedRemoteProviders,
+    normalizedSources: cfg.normalizedSources,
+    meterVisibility: cfg.meterVisibility
+  }).filter(provider => {
+    const id = provider.machineLabel ? `${provider.machineLabel}/${provider.provider}` : provider.provider;
+    return cfg.normalizedSources[id]?.sidebar ?? true;
+  });
 }
 
 function dashboardModel(): UsageDashboardModel {
@@ -254,6 +269,53 @@ async function validateSnapshotFiles(): Promise<void> {
 
 interface UsageMeterQuickPickItem extends vscode.QuickPickItem {
   meterId: string;
+}
+
+interface UsageOverviewQuickPickItem extends vscode.QuickPickItem {
+  action?: UsageOverviewAction;
+}
+
+/** Reflects current shared state only; picking a row never fetches, and the density switch writes the user setting. */
+async function showUsageOverview(): Promise<void> {
+  try {
+    const cfg = getConfig();
+    const items = buildUsageOverviewItems(usageProviders(), cfg.displayMode);
+    if (items.length === 0) {
+      void vscode.window.showInformationMessage('PromptFuel: no sources are enabled or reporting yet.');
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(items.map(toUsageOverviewQuickPickItem), {
+      title: 'PromptFuel: Usage Overview',
+      placeHolder: 'Select a source or action',
+      matchOnDescription: true,
+      matchOnDetail: true
+    });
+    if (!picked?.action) {
+      return;
+    }
+    if (picked.action === 'refresh') {
+      await refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true });
+    } else if (picked.action === 'openDashboard') {
+      await vscode.commands.executeCommand('promptFuel.openDashboard');
+    } else {
+      await vscode.workspace.getConfiguration('promptFuel')
+        .update('statusBarDensity', nextDensity(cfg.displayMode), vscode.ConfigurationTarget.Global);
+    }
+  } catch (err) {
+    logSwallowedError('Showing usage overview', err);
+  }
+}
+
+function toUsageOverviewQuickPickItem(item: UsageOverviewItem): UsageOverviewQuickPickItem {
+  if (item.kind === 'separator') {
+    return { kind: vscode.QuickPickItemKind.Separator, label: item.label };
+  }
+  return {
+    label: item.label,
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.detail ? { detail: item.detail } : {}),
+    action: item.action
+  };
 }
 
 async function showAvailableUsageMeters(): Promise<void> {

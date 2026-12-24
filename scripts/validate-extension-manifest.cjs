@@ -24,7 +24,8 @@ const expectedCommands = new Set([
   'promptFuel.openDashboard',
   'promptFuel.refresh',
   'promptFuel.openDataFolder',
-  'promptFuel.showAvailableUsageMeters'
+  'promptFuel.showAvailableUsageMeters',
+  'promptFuel.showUsageOverview'
 ]);
 for (const command of commands) {
   if (!command.command?.startsWith('promptFuel.')) fail(`command ${command.command} is not promptFuel namespaced`);
@@ -42,7 +43,8 @@ for (const event of [
   'onCommand:promptFuel.openDashboard',
   'onCommand:promptFuel.refresh',
   'onCommand:promptFuel.openDataFolder',
-  'onCommand:promptFuel.showAvailableUsageMeters'
+  'onCommand:promptFuel.showAvailableUsageMeters',
+  'onCommand:promptFuel.showUsageOverview'
 ]) {
   if (!activationEvents.includes(event)) fail(`missing activation event ${event}`);
 }
@@ -52,8 +54,10 @@ const expectedSettings = [
   'promptFuel.sources',
   'promptFuel.refreshIntervalMinutes',
   'promptFuel.statusBarDensity',
+  'promptFuel.statusBarClickAction',
   'promptFuel.statusBarCompactShowCredits',
   'promptFuel.statusBarCompactShowExtraUsage',
+  'promptFuel.sidebarShowSourceTags',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
   'promptFuel.snapshot.foldedMachines',
@@ -108,6 +112,14 @@ if (compactCreditsSetting?.default !== true) fail('promptFuel.statusBarCompactSh
 const compactExtraUsageSetting = properties['promptFuel.statusBarCompactShowExtraUsage'];
 if (compactExtraUsageSetting?.type !== 'boolean') fail('promptFuel.statusBarCompactShowExtraUsage must be a boolean setting');
 if (compactExtraUsageSetting?.default !== true) fail('promptFuel.statusBarCompactShowExtraUsage default must be true');
+const clickActionSetting = properties['promptFuel.statusBarClickAction'];
+if (JSON.stringify(clickActionSetting?.enum ?? []) !== JSON.stringify(['dashboard', 'overview'])) {
+  fail('promptFuel.statusBarClickAction enum must be dashboard, overview');
+}
+if (clickActionSetting?.default !== 'dashboard') fail('promptFuel.statusBarClickAction default must be dashboard');
+const sidebarTagsSetting = properties['promptFuel.sidebarShowSourceTags'];
+if (sidebarTagsSetting?.type !== 'boolean') fail('promptFuel.sidebarShowSourceTags must be a boolean setting');
+if (sidebarTagsSetting?.default !== true) fail('promptFuel.sidebarShowSourceTags default must be true');
 const weekStartsOnSetting = properties['promptFuel.weekStartsOn'];
 if (weekStartsOnSetting?.type !== 'string') fail('promptFuel.weekStartsOn must be a string setting');
 if (JSON.stringify(weekStartsOnSetting?.enum ?? []) !== JSON.stringify(['sunday', 'monday', 'saturday'])) {

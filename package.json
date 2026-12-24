@@ -52,7 +52,8 @@
     "onCommand:promptFuel.openDashboard",
     "onCommand:promptFuel.refresh",
     "onCommand:promptFuel.openDataFolder",
-    "onCommand:promptFuel.showAvailableUsageMeters"
+    "onCommand:promptFuel.showAvailableUsageMeters",
+    "onCommand:promptFuel.showUsageOverview"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -64,6 +65,10 @@
       {
         "command": "promptFuel.refresh",
         "title": "PromptFuel: Refresh Now"
+      },
+      {
+        "command": "promptFuel.showUsageOverview",
+        "title": "PromptFuel: Show Usage Overview"
       },
       {
         "command": "promptFuel.openDataFolder",
@@ -170,10 +175,15 @@
                 "type": "boolean",
                 "default": true,
                 "description": "Whether this source appears in the status bar summary."
+              },
+              "sidebar": {
+                "type": "boolean",
+                "default": true,
+                "description": "Whether this source appears in the Fuel sidebar. Independent of statusBar; presentation only."
               }
             }
           },
-          "description": "Complete source configuration. A non-empty object replaces the default local source set, so include \"claude\" and \"codex\" entries when they should remain enabled; an empty object uses the defaults. Each key is a source ID (for example, \"claude\", \"codex\", or a snapshot source like \"desktop/codex\"). Controls enablement, display labels, and status bar visibility."
+          "description": "Complete source configuration. A non-empty object replaces the default local source set, so include \"claude\" and \"codex\" entries when they should remain enabled; an empty object uses the defaults. Each key is a source ID (for example, \"claude\", \"codex\", or a snapshot source like \"desktop/codex\"). Controls enablement, display labels, status bar visibility, and Fuel sidebar visibility."
         },
         "promptFuel.refreshIntervalMinutes": {
           "type": "number",
@@ -205,6 +215,24 @@
           "type": "boolean",
           "default": true,
           "description": "Show the Claude extra usage meter in compact and summary status bar density. On by default; disable to omit the meter from those tiers. Standard density, the tooltip, and the dashboard always keep the meter, and the global promptFuel.showExtraUsage setting still applies everywhere. Presentation only: acquisition, tracking, tooltip details, and dashboard information are unaffected."
+        },
+        "promptFuel.statusBarClickAction": {
+          "type": "string",
+          "enum": [
+            "dashboard",
+            "overview"
+          ],
+          "enumDescriptions": [
+            "Dashboard: open the full usage dashboard.",
+            "Usage overview: open a quick pick of every source with refresh and density actions."
+          ],
+          "default": "dashboard",
+          "description": "What clicking the PromptFuel status bar item opens. The dashboard is the established behavior; the usage overview is a transient quick pick showing every source's windows, next reset, and credit balances from current shared state."
+        },
+        "promptFuel.sidebarShowSourceTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the local/imported tag next to each source in the Fuel sidebar. On by default; disable for a more compact header. Presentation only: source identity and grouping are unaffected."
         },
         "promptFuel.snapshot.enabled": {
           "type": "boolean",
@@ -349,7 +377,7 @@
     "smoke:dashboard": "node scripts/smoke-dashboard-hide-disabled-providers.cjs && node scripts/smoke-chart-binning.cjs && node scripts/smoke-chart-tooltip.cjs && node scripts/smoke-dashboard-rendering.cjs && node scripts/smoke-dashboard-pricing-cards.cjs && node scripts/smoke-model-distribution-no-other.cjs && node scripts/smoke-openai-analytics.cjs",
     "smoke:snapshots": "node scripts/smoke-remote-sources.cjs && node scripts/smoke-remote-history-merge.cjs",
     "smoke:codex": "node scripts/smoke-codex-correlated-day-bucket-scanner.cjs",
-    "test:unit": "node --test out/test/compactSnapshot.test.js out/test/agentInstructions.test.js out/test/staleCue.test.js out/test/refills.test.js out/test/multiWindow.test.js out/test/codexAccountSwitch.test.js out/test/bonusFuel.test.js out/test/settingsAndSidebar.test.js out/test/openAiCreditsDisplay.test.js out/test/openAiCreditsRefresh.test.js out/test/config.test.js out/test/codexHome.test.js out/test/claudeHome.test.js out/test/claudeHomeRefresh.test.js out/test/authenticatedQuota.test.js out/test/authenticatedStatus.test.js out/test/codexState.test.js out/test/codexSessionScanner.test.js out/test/codexCorrelatedDayBucketScanner.test.js out/test/displayFormat.test.js out/test/incrementalHistoryCache.test.js out/test/modelPricing.test.js out/test/pricing.test.js out/test/quotaFallback.test.js out/test/meterVisibility.test.js out/test/refreshPolicy.test.js out/test/refreshDiagnostics.test.js out/test/quotaFetchInterruption.test.js out/test/quotaRefreshRecovery.test.js out/test/resetRefresh.test.js out/test/snapshotWriter.test.js out/test/snapshotReader.test.js out/test/selfArchiveSupplement.test.js out/test/statusBar.test.js out/test/tokenMath.test.js out/test/providerTabs.test.js out/test/usageHistoryBinning.test.js out/test/usageTime.test.js out/test/weekdayActivity.test.js out/test/modelDistribution.test.js out/test/historyCacheStore.test.js out/test/progressiveHistory.test.js out/test/historySessionGate.test.js out/test/machineFold.test.js out/test/archivePersistence.test.js out/test/openAiAnalytics.test.js out/test/openAiAnalyticsDashboard.test.js out/test/openAiAnalyticsPrivacy.test.js out/test/dashboardPublish.test.js out/test/watchers.test.js out/test/fuelSidebarModel.test.js",
+    "test:unit": "node --test out/test/compactSnapshot.test.js out/test/agentInstructions.test.js out/test/staleCue.test.js out/test/refills.test.js out/test/multiWindow.test.js out/test/codexAccountSwitch.test.js out/test/bonusFuel.test.js out/test/settingsAndSidebar.test.js out/test/openAiCreditsDisplay.test.js out/test/openAiCreditsRefresh.test.js out/test/config.test.js out/test/codexHome.test.js out/test/claudeHome.test.js out/test/claudeHomeRefresh.test.js out/test/authenticatedQuota.test.js out/test/authenticatedStatus.test.js out/test/codexState.test.js out/test/codexSessionScanner.test.js out/test/codexCorrelatedDayBucketScanner.test.js out/test/displayFormat.test.js out/test/incrementalHistoryCache.test.js out/test/modelPricing.test.js out/test/pricing.test.js out/test/quotaFallback.test.js out/test/meterVisibility.test.js out/test/refreshPolicy.test.js out/test/refreshDiagnostics.test.js out/test/quotaFetchInterruption.test.js out/test/quotaRefreshRecovery.test.js out/test/resetRefresh.test.js out/test/snapshotWriter.test.js out/test/snapshotReader.test.js out/test/selfArchiveSupplement.test.js out/test/statusBar.test.js out/test/tokenMath.test.js out/test/providerTabs.test.js out/test/usageHistoryBinning.test.js out/test/usageTime.test.js out/test/weekdayActivity.test.js out/test/modelDistribution.test.js out/test/historyCacheStore.test.js out/test/progressiveHistory.test.js out/test/historySessionGate.test.js out/test/machineFold.test.js out/test/archivePersistence.test.js out/test/openAiAnalytics.test.js out/test/openAiAnalyticsDashboard.test.js out/test/openAiAnalyticsPrivacy.test.js out/test/dashboardPublish.test.js out/test/watchers.test.js out/test/fuelSidebarModel.test.js out/test/usageOverview.test.js",
     "package": "npx --yes @vscode/vsce package --no-dependencies",
     "maintenance:normalize-snapshot-schema": "node scripts/normalize-snapshot-schema-v1.cjs"
   },

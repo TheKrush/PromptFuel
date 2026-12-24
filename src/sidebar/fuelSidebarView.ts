@@ -1,14 +1,13 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { logPromptFuel } from '../logger';
-import { buildFuelSidebarModel, parseFuelSidebarCommand, type FuelSidebarModel } from './fuelSidebarModel';
-import type { UsageDashboardProvider } from '../panel/usageDashboardModel';
+import { parseFuelSidebarCommand, type FuelSidebarModel } from './fuelSidebarModel';
 
 export interface FuelSidebarViewDeps {
   /** Runs the existing refresh pipeline; the resulting onStatusUpdate posts the new sidebar model. */
   refreshNow: () => Promise<void>;
-  /** Local (config-ordered) and selected remote providers, already aliased and health-classified. */
-  getSidebarProviders: () => UsageDashboardProvider[];
+  /** Builds the current sidebar model from shared state and config; never fetches. */
+  getSidebarModel: () => FuelSidebarModel;
 }
 
 /**
@@ -82,7 +81,7 @@ function postFuelSidebarModelTo(view: vscode.WebviewView, deps: FuelSidebarViewD
   }
   let model: FuelSidebarModel;
   try {
-    model = buildFuelSidebarModel(deps.getSidebarProviders());
+    model = deps.getSidebarModel();
   } catch (error) {
     logPromptFuel('Building sidebar model failed', error);
     return;

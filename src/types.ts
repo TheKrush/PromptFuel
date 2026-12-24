@@ -15,11 +15,13 @@ export interface SourceConfigEntry {
   label: string;
   shortLabel: string;
   statusBar: boolean;
+  /** Fuel sidebar visibility, independent of status bar visibility. Presentation only; defaults to true when unset. */
+  sidebar?: boolean;
 }
 
 export const KNOWN_PROVIDERS: Record<string, SourceConfigEntry> = {
-  claude: { enabled: true, label: 'Claude', shortLabel: 'C', statusBar: true },
-  codex: { enabled: true, label: 'Codex', shortLabel: 'X', statusBar: true }
+  claude: { enabled: true, label: 'Claude', shortLabel: 'C', statusBar: true, sidebar: true },
+  codex: { enabled: true, label: 'Codex', shortLabel: 'X', statusBar: true, sidebar: true }
 };
 
 export const LOCAL_PROVIDER_IDS = new Set<string>(['claude', 'codex']);

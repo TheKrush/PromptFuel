@@ -9,7 +9,9 @@ import {
   resolveSourcesFromRaw,
   getEnabledProvidersFromSources,
   getSnapshotSourcesFromSources,
-  normalizeStatusBarDensity
+  normalizeStatusBarDensity,
+  normalizeStatusBarClickAction,
+  type StatusBarClickAction
 } from './configSources';
 import {
   MeterVisibilityPolicy,
@@ -29,10 +31,14 @@ export interface PromptFuelConfig {
   authenticatedQuota: AuthenticatedQuotaConfig;
   codexSessionsPath: string;
   displayMode: DisplayMode;
+  /** What the status bar item opens when clicked. */
+  statusBarClickAction: StatusBarClickAction;
   /** Shows the OpenAI credit suffix in the compact and summary status bar tiers when true (default). */
   statusBarCompactShowCredits: boolean;
   /** Shows the Claude extra usage meter in the compact and summary status bar tiers when true (default). */
   statusBarCompactShowExtraUsage: boolean;
+  /** Shows the local/imported tag next to each Fuel sidebar source when true (default). */
+  sidebarShowSourceTags: boolean;
   statusMode: 'remaining' | 'used';
   freshResetToleranceSeconds: number;
   snapshot: SnapshotConfig;
@@ -75,6 +81,8 @@ export function getConfig(): PromptFuelConfig {
   // Explicit user overrides (false) are preserved; only unset settings fall back to the default.
   const statusBarCompactShowCredits = cfg.get<boolean>('statusBarCompactShowCredits') ?? true;
   const statusBarCompactShowExtraUsage = cfg.get<boolean>('statusBarCompactShowExtraUsage') ?? true;
+  const sidebarShowSourceTags = cfg.get<boolean>('sidebarShowSourceTags') ?? true;
+  const statusBarClickAction = normalizeStatusBarClickAction(cfg.get<unknown>('statusBarClickAction'));
 
   const rawSources = resolveConfiguredSourcesFromInspection(
     cfg.inspect<Record<string, Partial<SourceConfigEntry>>>('sources')
@@ -100,8 +108,10 @@ export function getConfig(): PromptFuelConfig {
     },
     codexSessionsPath: resolveCodexSessionsPath(),
     displayMode,
+    statusBarClickAction,
     statusBarCompactShowCredits,
     statusBarCompactShowExtraUsage,
+    sidebarShowSourceTags,
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {

@@ -1,11 +1,13 @@
 /** Pure view model for the Fuel sidebar webview. No `vscode` import; no acquisition, normalization, or accounting logic lives here. */
 
-import { isStale } from '../usageTime';
+import { creditObservationStale } from '../quota/openAiCredits';
 import type { UsageDashboardLevel, UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 
 export interface FuelSidebarWindow {
   key: string;
   label: string;
+  /** The full, unshortened label when `label` was shortened for narrow layouts (shown on hover). */
+  fullLabel?: string;
   /** Remaining percent; undefined when the window is unavailable. Never fabricated. */
   remainingPercent?: number;
   level?: UsageDashboardLevel;
@@ -48,15 +50,24 @@ export interface FuelSidebarSource {
 export interface FuelSidebarModel {
   generatedAtIso: string;
   sources: FuelSidebarSource[];
+  /** `promptFuel.sidebarShowSourceTags` (default true): render the local/imported tag per source. */
+  showSourceTags: boolean;
+}
+
+export interface BuildFuelSidebarModelOptions {
+  nowEpochMs?: Date;
+  /** Defaults true; false hides the local/imported tags in the rendered view. */
+  showSourceTags?: boolean;
 }
 
 export function buildFuelSidebarModel(
   providers: UsageDashboardProvider[],
-  nowEpochMs: Date = new Date()
+  options: BuildFuelSidebarModelOptions = {}
 ): FuelSidebarModel {
   return {
-    generatedAtIso: nowEpochMs.toISOString(),
-    sources: providers.map(sourceFromProvider)
+    generatedAtIso: (options.nowEpochMs ?? new Date()).toISOString(),
+    sources: providers.map(sourceFromProvider),
+    showSourceTags: options.showSourceTags ?? true
   };
 }
 
@@ -84,9 +95,12 @@ function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource
 }
 
 function windowFromWindow(window: UsageDashboardWindow): FuelSidebarWindow {
+  // The Extra usage row's label is shortened for narrow sidebar widths; the full label stays on hover.
+  const shorten = window.label === 'Extra usage';
   return {
     key: window.key,
-    label: window.label,
+    label: shorten ? 'Extra' : window.label,
+    ...(shorten ? { fullLabel: window.label } : {}),
     ...(window.remainingPercent !== undefined ? { remainingPercent: window.remainingPercent, level: window.level } : {}),
     ...(window.resetLabel ? { resetLabel: window.resetLabel } : {}),
     ...(window.resetIso ? { resetIso: window.resetIso } : {}),
@@ -101,13 +115,10 @@ function creditsFromProvider(provider: UsageDashboardProvider): { credits?: Fuel
     return {};
   }
   const observedAt = provider.creditsObservedAtEpochMs;
-  // sanitizeOpenAiCredits guarantees an observation timestamp whenever a balance exists; an
-  // absent timestamp is treated as old rather than guessed fresh.
-  const stale = observedAt === undefined || isStale(observedAt);
   return {
     credits: {
       balance: provider.credits,
-      stale,
+      stale: creditObservationStale(observedAt),
       ...(observedAt !== undefined && Number.isFinite(observedAt) && observedAt > 0
         ? { observedAtIso: new Date(observedAt).toISOString() }
         : {})

@@ -135,12 +135,15 @@
 
   const statusBarControls = model => [
     el('div', { class: 'row' },
-      settingSelect(model, 'statusBarDensity', 'Status bar density', [['standard', 'Standard: names and countdowns'], ['compact', 'Compact: short labels']]),
-      settingSelect(model, 'weekStartsOn', 'Week starts on', [['sunday', 'Sunday'], ['monday', 'Monday'], ['saturday', 'Saturday']]))
+      settingSelect(model, 'statusBarDensity', 'Status bar density', [['standard', 'Standard: names and countdowns'], ['compact', 'Compact: short labels'], ['summary', 'Summary: healthy sources collapse to dots']]),
+      settingSelect(model, 'statusBarClickAction', 'Status bar click opens', [['dashboard', 'Dashboard'], ['overview', 'Usage overview']]),
+      settingSelect(model, 'weekStartsOn', 'Week starts on', [['sunday', 'Sunday'], ['monday', 'Monday'], ['saturday', 'Saturday']])),
+    settingToggle(model, 'sidebarShowSourceTags', 'Show the local/imported tag next to each Fuel sidebar source')
   ];
   const sourceControls = model => model.sources.map(source => el('div', { class: 'row' },
     toggle(source.enabled, source.label + ' enabled', value => post('setSource', { id: source.id, field: 'enabled', value })),
     toggle(source.statusBar, 'Show in status bar', value => post('setSource', { id: source.id, field: 'statusBar', value })),
+    toggle(source.sidebar, 'Show in Fuel sidebar', value => post('setSource', { id: source.id, field: 'sidebar', value })),
     field('Label', el('input', { type: 'text', value: source.label, on: { change: e => post('setSource', { id: source.id, field: 'label', value: e.target.value }) } })),
     field('Short label', el('input', { type: 'text', value: source.shortLabel, on: { change: e => post('setSource', { id: source.id, field: 'shortLabel', value: e.target.value }) } }))));
   const refreshControls = model => [

@@ -27,6 +27,14 @@ describe('settings writes', () => {
     assert.equal(partial?.claude.label, 'Work');
     assert.equal(applySourceUpdate(undefined, 'other', 'enabled', true), undefined);
     assert.equal(applySourceUpdate(undefined, 'codex', 'enabled', 'yes'), undefined);
+    const sidebarHidden = applySourceUpdate({ claude: { enabled: true } }, 'claude', 'sidebar', false);
+    assert.equal(sidebarHidden?.claude.sidebar, false, 'the sidebar field is writable');
+    assert.equal(sidebarHidden?.claude.enabled, true, 'existing explicit fields are kept; unset fields stay for the resolver to default');
+    assert.equal(applySourceUpdate(undefined, 'claude', 'sidebar', 'no'), undefined, 'non-boolean sidebar values are rejected');
+    assert.ok(validSettingUpdate('statusBarClickAction', 'overview'));
+    assert.ok(!validSettingUpdate('statusBarClickAction', 'menu'));
+    assert.ok(validSettingUpdate('sidebarShowSourceTags', false));
+    assert.ok(!validSettingUpdate('sidebarShowSourceTags', 'no'));
   });
 
   it('offers onboarding only to a brand new install', () => {

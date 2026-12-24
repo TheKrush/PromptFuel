@@ -55,6 +55,7 @@
   function render(model) {
     root.textContent = '';
     var sources = model.sources || [];
+    var showSourceTags = model.showSourceTags !== false;
     if (!sources.length) {
       var empty = el('div', 'fuel-empty');
       empty.textContent = 'No sources are enabled or reporting yet.';
@@ -62,11 +63,11 @@
       return;
     }
     sources.forEach(function (source) {
-      root.appendChild(renderSource(source));
+      root.appendChild(renderSource(source, showSourceTags));
     });
   }
 
-  function renderSource(source) {
+  function renderSource(source, showSourceTags) {
     var collapsedNow = isCollapsed(source.id);
     var group = el('section', 'fuel-group' + (collapsedNow ? ' collapsed' : ''));
 
@@ -77,8 +78,6 @@
     chevron.textContent = collapsedNow ? '\u25B8' : '\u25BE';
     var name = el('span', 'fuel-source-name');
     name.textContent = source.label;
-    var kind = el('span', 'fuel-source-kind');
-    kind.textContent = source.kind === 'remote' ? 'imported' : 'local';
     var badge = el('span', 'fuel-summary');
     badge.textContent = summaryText(source);
     if (source.summaryLevel) {
@@ -86,7 +85,11 @@
     }
     header.appendChild(chevron);
     header.appendChild(name);
-    header.appendChild(kind);
+    if (showSourceTags) {
+      var kind = el('span', 'fuel-source-kind');
+      kind.textContent = source.kind === 'remote' ? 'imported' : 'local';
+      header.appendChild(kind);
+    }
     header.appendChild(badge);
     header.addEventListener('click', function () {
       toggle(source.id);
@@ -161,6 +164,9 @@
     row.appendChild(value);
     row.appendChild(reset);
     var titleParts = [];
+    if (window.fullLabel) {
+      titleParts.push(window.fullLabel);
+    }
     if (!window.missing && window.resetIso) {
       titleParts.push('Resets ' + new Date(window.resetIso).toLocaleString());
     }
