@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { applySourceUpdate, shouldOfferOnboarding, validSettingUpdate } from '../panel/settingsModel';
-import { buildSidebarRows, gaugeText } from '../sidebar/rows';
 
 describe('settings writes', () => {
   it('accepts only allowlisted keys with valid values', () => {
@@ -34,21 +33,5 @@ describe('settings writes', () => {
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: false }), true);
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: true }), false);
     assert.equal(shouldOfferOnboarding({ seen: true, hasPriorState: false }), false);
-  });
-});
-
-describe('sidebar rows', () => {
-  it('shows gauges, the next reset and commands without a dashboard', () => {
-    const now = Date.now();
-    const rows = buildSidebarRows([{
-      provider: 'claude',
-      lastUpdatedEpochMs: now,
-      fiveHour: { usedPercentage: 30, resetsAtEpochSeconds: now / 1000 + 3600 }
-    }], () => 'Claude', [], now);
-    assert.match(rows[0].description ?? '', /▰▰▰▰▰▰▰▱▱▱ 70% left/);
-    assert.equal(rows[1].description, 'unknown');
-    assert.ok(rows.some(row => row.label === 'Next refill'));
-    assert.ok(rows.some(row => row.command === 'promptFuel.agentInstructions'));
-    assert.match(gaugeText({ usedPercentage: 0, synthesized: true }, now, now), /~/);
   });
 });

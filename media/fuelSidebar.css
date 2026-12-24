@@ -1,0 +1,195 @@
+/* Fuel sidebar: compact monitoring surface. Colors come from VS Code theme variables so
+   light, dark, and high-contrast themes all work; level fallbacks match the dashboard palette. */
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 6px 8px 8px;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+}
+
+.fuel-sidebar { display: flex; flex-direction: column; gap: 4px; }
+
+.fuel-empty {
+  color: var(--vscode-descriptionForeground);
+  padding: 8px 4px;
+  line-height: 1.4;
+}
+
+/* --- source group --- */
+
+.fuel-group {
+  border: 1px solid var(--vscode-panel-border, rgba(127, 127, 127, 0.25));
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.fuel-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: none;
+  background: var(--vscode-sideBarSectionHeader-background, rgba(127, 127, 127, 0.1));
+  color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fuel-group-header:hover { background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, 0.18)); }
+.fuel-group-header:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+
+.fuel-chevron {
+  flex: none;
+  width: 12px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+}
+
+.fuel-source-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.fuel-source-kind {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.fuel-summary {
+  flex: none;
+  margin-left: auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* --- group body --- */
+
+.fuel-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 6px 20px;
+}
+
+.fuel-group.collapsed .fuel-group-body { display: none; }
+
+.fuel-error {
+  color: var(--vscode-errorForeground);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.fuel-unavailable {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+
+.fuel-window {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.6;
+}
+
+.fuel-window-label {
+  flex: none;
+  width: 64px;
+  color: var(--vscode-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fuel-bar {
+  flex: 1 1 auto;
+  min-width: 24px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--vscode-input-background, rgba(127, 127, 127, 0.2));
+  overflow: hidden;
+}
+
+.fuel-bar-fill { height: 100%; border-radius: 3px; }
+.fuel-bar-missing .fuel-bar-fill { width: 0%; }
+.fuel-bar-empty { background: transparent; }
+
+.fuel-window-value {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fuel-window-reset {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fuel-window-stale .fuel-window-label,
+.fuel-window-stale .fuel-window-value { opacity: 0.75; }
+
+.fuel-updated {
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+}
+
+/* --- level colors (summary badge and bar fill) --- */
+
+.fuel-level-purple { color: var(--vscode-charts-purple, #a06ee1); background-color: var(--vscode-charts-purple, #a06ee1); }
+.fuel-level-blue   { color: var(--vscode-charts-blue,   #3794ff); background-color: var(--vscode-charts-blue,   #3794ff); }
+.fuel-level-green  { color: var(--vscode-charts-green,  #89d185); background-color: var(--vscode-charts-green,  #89d185); }
+.fuel-level-yellow { color: var(--vscode-charts-yellow, #cca700); background-color: var(--vscode-charts-yellow, #cca700); }
+.fuel-level-orange { color: var(--vscode-charts-orange, #f9a15c); background-color: var(--vscode-charts-orange, #f9a15c); }
+.fuel-level-red    { color: var(--vscode-charts-red,    #f14c4c); background-color: var(--vscode-charts-red,    #f14c4c); }
+
+.fuel-summary.fuel-level-purple { background-color: transparent; }
+.fuel-summary.fuel-level-blue   { background-color: transparent; }
+.fuel-summary.fuel-level-green  { background-color: transparent; }
+.fuel-summary.fuel-level-yellow { background-color: transparent; }
+.fuel-summary.fuel-level-orange { background-color: transparent; }
+.fuel-summary.fuel-level-red    { background-color: transparent; }
+
+/* --- footer actions --- */
+
+.fuel-actions {
+  display: flex;
+  gap: 6px;
+  padding: 8px 0 0;
+}
+
+.fuel-btn {
+  flex: 1 1 auto;
+  padding: 3px 10px;
+  border: 1px solid var(--vscode-button-secondaryBorder, rgba(127, 127, 127, 0.4));
+  background: var(--vscode-button-secondaryBackground, rgba(127, 127, 127, 0.15));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.fuel-btn:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.25)); }
+.fuel-btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); }

@@ -8,10 +8,10 @@ import { disposePromptFuelLogger, logPromptFuel } from './logger';
 import { postUsageDashboardRefreshIfOpen, registerPromptFuelPanelCommands } from './panel/promptFuelPanel';
 import { registerSetupPanel } from './panel/setupPanel';
 import { shouldOfferOnboarding } from './panel/settingsModel';
-import { registerSidebar } from './sidebar/sidebar';
+import { registerFuelSidebarView } from './sidebar/fuelSidebarView';
 import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
 import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
-import { buildUsageDashboardModel, type UsageDashboardModel } from './panel/usageDashboardModel';
+import { buildUsageDashboardModel, buildUsageProviders, type UsageDashboardModel } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import {
   loadOpenAiAnalyticsCache,
@@ -88,7 +88,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
 
   initRefillService(context);
-  const refreshSidebar = registerSidebar(context);
+  const refreshSidebar = registerFuelSidebarView(context, {
+    refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true }),
+    getSidebarProviders: () => {
+      const cfg = getConfig();
+      const state = getLatestUsageState();
+      return buildUsageProviders({
+        states: state.providerStates,
+        enabledProviders: cfg.enabledProviders,
+        selectedRemoteProviders: state.selectedRemoteProviders,
+        normalizedSources: cfg.normalizedSources,
+        meterVisibility: cfg.meterVisibility
+      });
+    }
+  });
   initRefreshController({
     onLiveQuota: observeRefills,
     onStatusUpdate: (text, tooltip) => {

@@ -79,6 +79,8 @@ export interface UsageDashboardProvider {
   machineLabel?: string;
   /** Purchased credit balance, kept apart from the subscription windows. */
   credits?: number;
+  /** When the credit balance was observed; lets the Fuel sidebar (and later #19) show the balance's own freshness. */
+  creditsObservedAtEpochMs?: number;
 }
 
 export interface UsageDashboardWindow {
@@ -328,6 +330,23 @@ export interface BuildUsageDashboardModelOptions {
   refills?: { events: RefillEvent[]; prefs: { fiveHour: boolean; sevenDay: boolean; mutedInWindow: boolean } };
 }
 
+/**
+ * Local (enabled-filtered) plus selected remote providers in dashboard order. Shared by the full
+ * dashboard model build and slim consumers such as the Fuel sidebar, which need per-source quota
+ * state without the full publish payload.
+ */
+export function buildUsageProviders(
+  options: Pick<BuildUsageDashboardModelOptions, 'states' | 'enabledProviders' | 'selectedRemoteProviders' | 'normalizedSources' | 'meterVisibility'>
+): UsageDashboardProvider[] {
+  const { states, enabledProviders, selectedRemoteProviders, normalizedSources, meterVisibility } = options;
+  const enabled = new Set(enabledProviders ?? states.map(state => state.provider));
+  const localStates = enabledProviders ? states.filter(state => enabled.has(state.provider)) : states;
+  const localProviders = localStates.map(state => buildProvider(state, normalizedSources, meterVisibility));
+  return selectedRemoteProviders && selectedRemoteProviders.length > 0
+    ? [...localProviders, ...selectedRemoteProviders]
+    : localProviders;
+}
+
 export function buildUsageDashboardModel(options: BuildUsageDashboardModelOptions): UsageDashboardModel {
   const {
     states,
@@ -360,10 +379,7 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
   const codexEnabled = ep.has('codex') || hasRemoteCodex;
 
   const localStates = enabledProviders ? states.filter(s => ep.has(s.provider)) : states;
-  const localProviders = localStates.map(s => buildProvider(s, normalizedSources, meterVisibility));
-  const allProviders = selectedRemoteProviders && selectedRemoteProviders.length > 0
-    ? [...localProviders, ...selectedRemoteProviders]
-    : localProviders;
+  const allProviders = buildUsageProviders({ states, enabledProviders, selectedRemoteProviders, normalizedSources, meterVisibility });
 
   const selectedSourceKeys = new Set(
     (selectedRemoteProviders ?? [])
@@ -495,11 +511,13 @@ function buildProvider(
       .map(meter => buildMeterWindow(meter))
   ];
   const hasLiveWindow = windows.some(window => window.available && window.freshness === 'live');
-  const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits)?.balance : undefined;
+  const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits) : undefined;
 
   return {
     provider: state.provider,
-    ...(credits !== undefined && credits >= 1 ? { credits } : {}),
+    ...(credits?.balance !== undefined && credits.balance >= 1
+      ? { credits: credits.balance, creditsObservedAtEpochMs: credits.observedAtEpochMs }
+      : {}),
     label: normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex'),
     stale: Boolean(state.stale) && !hasLiveWindow,
     source: state.source,

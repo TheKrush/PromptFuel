@@ -92,6 +92,10 @@ if (JSON.stringify(settingKeys) !== JSON.stringify([...expectedSettings].sort())
 for (const key of expectedSettings) {
   if (!Object.prototype.hasOwnProperty.call(properties, key)) fail(`missing setting ${key}`);
 }
+const fuelViews = pkg.contributes?.views?.promptFuel ?? [];
+if (fuelViews.length !== 1) fail('exactly one Fuel view must be contributed');
+if (fuelViews[0]?.id !== 'promptFuel.sidebar') fail('the Fuel view id must stay promptFuel.sidebar');
+if (fuelViews[0]?.type !== 'webview') fail('the Fuel view must be a webview view');
 const densitySetting = properties['promptFuel.statusBarDensity'];
 if (densitySetting?.type !== 'string') fail('promptFuel.statusBarDensity must be a string setting');
 if (JSON.stringify(densitySetting?.enum ?? []) !== JSON.stringify(['standard', 'compact', 'summary'])) {

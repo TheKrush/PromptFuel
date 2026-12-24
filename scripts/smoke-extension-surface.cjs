@@ -99,6 +99,10 @@ for (const key of expectedSettingKeys) {
   assert.ok(settingKeys.includes(key), `public setting exists: ${key}`);
 }
 assert.equal(settings['promptFuel.statusBarDensity']?.type, 'string', 'statusBarDensity is a string setting');
+const fuelViews = pkg.contributes?.views?.promptFuel ?? [];
+assert.equal(fuelViews.length, 1, 'one Fuel view is contributed');
+assert.equal(fuelViews[0]?.id, 'promptFuel.sidebar', 'the Fuel view keeps its established id');
+assert.equal(fuelViews[0]?.type, 'webview', 'the Fuel view is a webview view');
 assert.deepEqual(settings['promptFuel.statusBarDensity']?.enum, ['standard', 'compact', 'summary'], 'statusBarDensity supports standard, compact and summary');
 assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.type, 'boolean', 'statusBarCompactShowCredits is a boolean setting');
 assert.equal(settings['promptFuel.statusBarCompactShowCredits']?.default, true, 'statusBarCompactShowCredits defaults to true');

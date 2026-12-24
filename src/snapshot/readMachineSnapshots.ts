@@ -639,11 +639,13 @@ export function snapshotProviderToDashboardProvider(
       : {})
   }));
 
-  const credits = snapProvider.provider === 'codex' ? sanitizeOpenAiCredits(snapProvider.openAiCredits)?.balance : undefined;
+  const credits = snapProvider.provider === 'codex' ? sanitizeOpenAiCredits(snapProvider.openAiCredits) : undefined;
 
   return {
     provider: snapProvider.provider === 'claude' ? 'claude' : snapProvider.provider === 'codex' ? 'codex' : 'codex',
-    ...(credits !== undefined && credits >= 1 ? { credits } : {}),
+    ...(credits?.balance !== undefined && credits.balance >= 1
+      ? { credits: credits.balance, creditsObservedAtEpochMs: credits.observedAtEpochMs }
+      : {}),
     label: snapProvider.sourceLabel,
     stale,
     source: snapshotEpochMs === undefined

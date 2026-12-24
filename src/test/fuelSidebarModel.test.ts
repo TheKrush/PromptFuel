@@ -1,0 +1,144 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildFuelSidebarModel, parseFuelSidebarCommand } from '../sidebar/fuelSidebarModel';
+import type { UsageDashboardProvider } from '../panel/usageDashboardModel';
+
+function provider(overrides: Partial<UsageDashboardProvider> = {}): UsageDashboardProvider {
+  return {
+    provider: 'claude',
+    label: 'Claude',
+    stale: false,
+    windows: [
+      { key: 'sevenDay', label: '7d', remainingPercent: 65, level: 'green', resetLabel: 'in 4d', resetIso: new Date(Date.now() + 4 * 86_400_000).toISOString(), available: true },
+      { key: 'fiveHour', label: '5h', remainingPercent: 45, level: 'yellow', resetLabel: 'in 2h', resetIso: new Date(Date.now() + 2 * 3_600_000).toISOString(), available: true }
+    ],
+    ...overrides
+  };
+}
+
+describe('fuel sidebar model', () => {
+  it('maps a local source with aliases, windows, and a worst-window summary', () => {
+    const sources = buildFuelSidebarModel([provider({ label: 'Claude Pro' })]).sources;
+    assert.equal(sources.length, 1);
+    const source = sources[0];
+    assert.equal(source.id, 'claude');
+    assert.equal(source.kind, 'local');
+    assert.equal(source.label, 'Claude Pro');
+    assert.equal(source.available, true);
+    assert.equal(source.summaryRemainingPercent, 45);
+    assert.equal(source.summaryLevel, 'yellow');
+    assert.equal(source.windows.length, 2);
+    const sevenDay = source.windows.find(window => window.key === 'sevenDay')!;
+    assert.equal(sevenDay.remainingPercent, 65);
+    assert.equal(sevenDay.level, 'green');
+    assert.equal(sevenDay.stale, false);
+    assert.equal(sevenDay.missing, false);
+    assert.equal(sevenDay.resetLabel, 'in 4d');
+    assert.ok(sevenDay.resetIso);
+  });
+
+  it('keeps imported sources distinct with machine-scoped ids', () => {
+    const sources = buildFuelSidebarModel([
+      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'WATCHER' }),
+      provider({ provider: 'codex', label: 'Codex' })
+    ]).sources;
+    assert.equal(sources[0].id, 'WATCHER/codex');
+    assert.equal(sources[0].kind, 'remote');
+    assert.equal(sources[0].label, 'Codex Work');
+    assert.equal(sources[1].id, 'codex');
+    assert.equal(sources[1].kind, 'local');
+  });
+
+  it('marks stale and missing windows without fabricating values', () => {
+    const sources = buildFuelSidebarModel([provider({
+      windows: [
+        { key: 'sevenDay', label: '7d', remainingPercent: 80, level: 'blue', health: 'stale', available: true },
+        { key: 'fiveHour', label: '5h', available: false, health: 'missing' }
+      ]
+    })]).sources;
+    const windows = sources[0].windows;
+    assert.equal(windows[0].stale, true);
+    assert.equal(windows[0].missing, false);
+    assert.equal(windows[1].stale, false);
+    assert.equal(windows[1].missing, true);
+    assert.equal(windows[1].remainingPercent, undefined);
+    assert.equal(sources[0].available, true, 'one usable window keeps the source available');
+    assert.equal(sources[0].summaryRemainingPercent, 80);
+  });
+
+  it('reports a fully unavailable source honestly', () => {
+    const sources = buildFuelSidebarModel([provider({
+      windows: [
+        { key: 'sevenDay', label: '7d', available: false },
+        { key: 'fiveHour', label: '5h', available: false }
+      ]
+    })]).sources;
+    assert.equal(sources[0].available, false);
+    assert.equal(sources[0].summaryRemainingPercent, undefined);
+    assert.equal(sources[0].summaryLevel, undefined);
+  });
+
+  it('carries credit balances with their own freshness observation', () => {
+    const fresh = buildFuelSidebarModel([provider({
+      provider: 'codex',
+      credits: 1247.5,
+      creditsObservedAtEpochMs: Date.now() - 60_000
+    })]).sources;
+    assert.equal(fresh[0].credits?.balance, 1247.5);
+    assert.equal(fresh[0].credits?.stale, false);
+    assert.ok(fresh[0].credits?.observedAtIso);
+
+    const aged = buildFuelSidebarModel([provider({
+      provider: 'codex',
+      credits: 3.25,
+      creditsObservedAtEpochMs: Date.now() - 21 * 60_000
+    })]).sources;
+    assert.equal(aged[0].credits?.stale, true, 'a known balance past the threshold is marked, not hidden');
+
+    const unknownAge = buildFuelSidebarModel([provider({ provider: 'codex', credits: 5 })]).sources;
+    assert.equal(unknownAge[0].credits?.stale, true, 'a balance without an observation time is never guessed fresh');
+
+    const none = buildFuelSidebarModel([provider({ provider: 'codex' })]).sources;
+    assert.equal(none[0].credits, undefined);
+  });
+
+  it('passes usage meters such as Claude extra usage through as windows', () => {
+    const sources = buildFuelSidebarModel([provider({
+      windows: [
+        { key: 'sevenDay', label: '7d', remainingPercent: 90, level: 'blue', available: true },
+        { key: 'fiveHour', label: '5h', remainingPercent: 80, level: 'green', available: true },
+        { key: 'meter:extra_usage', label: 'Extra usage', remainingPercent: 5, level: 'red', available: true }
+      ]
+    })]).sources;
+    const extra = sources[0].windows.find(window => window.key === 'meter:extra_usage')!;
+    assert.equal(extra.label, 'Extra usage');
+    assert.equal(extra.remainingPercent, 5);
+    assert.equal(sources[0].summaryRemainingPercent, 5, 'the extra usage meter drives the summary when it is the worst window');
+  });
+
+  it('preserves provider order and renders an empty model', () => {
+    assert.deepEqual(buildFuelSidebarModel([]).sources, []);
+    const sources = buildFuelSidebarModel([provider({ label: 'A' }), provider({ provider: 'codex', label: 'B' })]).sources;
+    assert.deepEqual(sources.map(source => source.label), ['A', 'B']);
+  });
+
+  it('keeps source errors and update times for honest state display', () => {
+    const iso = new Date(Date.now() - 5 * 60_000).toISOString();
+    const sources = buildFuelSidebarModel([provider({ error: 'auth expired', lastUpdatedIso: iso, stale: true })]).sources;
+    assert.equal(sources[0].error, 'auth expired');
+    assert.equal(sources[0].lastUpdatedIso, iso);
+    assert.equal(sources[0].stale, true);
+  });
+});
+
+describe('fuel sidebar command validation', () => {
+  it('accepts only the three known commands', () => {
+    assert.equal(parseFuelSidebarCommand({ command: 'refresh' }), 'refresh');
+    assert.equal(parseFuelSidebarCommand({ command: 'openDashboard' }), 'openDashboard');
+    assert.equal(parseFuelSidebarCommand({ command: 'openSettings' }), 'openSettings');
+    assert.equal(parseFuelSidebarCommand({ command: 'nope', value: 'x' }), undefined);
+    assert.equal(parseFuelSidebarCommand('refresh'), undefined);
+    assert.equal(parseFuelSidebarCommand(undefined), undefined);
+    assert.equal(parseFuelSidebarCommand({}), undefined);
+  });
+});
