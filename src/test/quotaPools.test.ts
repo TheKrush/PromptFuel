@@ -241,7 +241,8 @@ describe('showing imported Antigravity pools', () => {
     const pool = gemini({}, { observedAtEpochMs: Date.now() - 3 * HOUR, stale: true });
     const item = show(pool, 'compact');
     assert.match(item.text, /^DG \S*60% · \S*75%~$/);
-    assert.equal(item.tooltip.match(/~/g)?.length, 1, item.tooltip);
+    // Marked by the other machine although it is recent, so the mark cannot come from its age.
+    assert.equal(show(gemini({}, { stale: true }), 'compact').tooltip.match(/~/g)?.length, 1);
     const { tooltip } = formatStatus([], { displayMode: 'compact', statusMode: 'remaining', normalizedSources: sources }, [item]);
     assert.match(tooltip, /\| Desk Gemini \| 7d \|[^|]*\| \*\*60%\*\*/);
     assert.match(tooltip, /\| Desk Gemini \| 5h \|[^|]*\| \*\*75%~\*\*/);
