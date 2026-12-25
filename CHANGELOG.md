@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.1.0 (Pending review)
+
+**User-facing features:**
+
+* **Summary status bar density (`summary`):** Collapses healthy, fresh sources to `<shortLabel> <dot>` while keeping detailed windows, countdowns, and `~` stale marks for at-risk, stale, or unavailable sources.
+* **Compact credit and extra-usage visibility:** `promptFuel.statusBarCompactShowCredits` and `promptFuel.statusBarCompactShowExtraUsage` both default to `true`, keeping Codex credit balances (marked `~Ncr` when stale) and Claude extra usage visible in compact and summary status bar modes with explicit opt-out.
+* **Persistent Fuel sidebar:** Replaced the text-only TreeView with a theme-aware WebviewView (`promptFuel.sidebar`) featuring collapsible local and imported source groups, level-colored progress bars, reset countdowns, Claude `Extra` usage rows, Codex credit balances, and Refresh / Dashboard / Settings actions.
+* **Usage Overview quick pick:** Added `PromptFuel: Show Usage Overview` (`promptFuel.showUsageOverview`) and `promptFuel.statusBarClickAction` (`dashboard` or `overview`).
+* **Antigravity quota integration (opt-in, Windows-native):** Added independent `AGY Gemini` (`AG`) and `AGY Claude/GPT` (`AC`) quota pools acquired via `%USERPROFILE%\.gemini\bin\agy.exe usage --json`, integrated across status bar, tooltips, Fuel sidebar, Usage Overview, Dashboard Overview, and a dedicated `Antigravity` dashboard tab.
+* **Graphical source management & Settings parity:** Separated **Local sources** and **Imported sources** in Settings, added per-source Fuel sidebar visibility (`sidebar`) and `promptFuel.sidebarShowSourceTags`, added `Add imported source` (`machine/provider`) pre-configuration, and added compact status bar toggles.
+* **Simplified editor-tab icon:** Added an amber/gold 16x16 fuel-drop icon for PromptFuel editor tabs while preserving `assets/icon.png` Marketplace artwork.
+
+**Reliability improvements:**
+
+* **Centralized quota freshness & timestamp hardening:** Consolidated staleness classification in `src/quota/freshness.ts` (preserving 20m quota/credit and 2h imported-snapshot thresholds, keeping exhausted `100%` distinct from unavailable, and keeping credit freshness independent of primary quota refreshes) and hardened `src/usageTime.ts` / `parseResetEpochSeconds` against `NaN`, non-finite, zero, negative, and future-skewed timestamps.
+* **Shared sidebar refresh-failure footer:** Replaced the extra error banner above sidebar quota meters with a concise failure footer (`Refresh timed out` / `Refresh failed` + preserved observation age), retaining full failure details and the last successful observation timestamp in the footer tooltip while preserving last-known-valid readings across recovery.
+* **Bounded Antigravity acquisition:** Single-flight subprocess coalescing, isolated per-waiter `AbortSignal` cancellation, child-process ownership until termination, `shell: false`, closed stdin, 15s timeout, and 256 KiB output cap.
+* **Immediate imported status-bar reformatting:** Density switches reformat cached remote snapshots synchronously without waiting for a new snapshot poll.
+
+**Corrections:**
+
+* Showed Codex credit balances with independent observed ages on Dashboard Overview and provider tabs (`431.79 cr` formatting) and associated Claude extra usage inline beneath each Claude source label.
+* Restored reset countdowns for imported snapshot sources in the Fuel sidebar.
+* Kept `promptFuel.showUsageOverview` independent of Fuel sidebar visibility (`sidebar: false`).
+
+**Optional telemetry capabilities:**
+
+* **OpenCode consumption dashboard tab (`promptFuel.opencode.enabled`, default `false`):** Read-only `node:sqlite` aggregate reader against `session_v2` displaying session counts and the six independent token/cost counters without mixing into Claude, Codex, or Antigravity subscription accounting.
+
+**Known limitations:**
+
+* Antigravity historical token/cost analytics are not currently available; the `Antigravity` tab displays live quota pools only.
+* Cross-machine snapshot sharing for Antigravity (`G3`) is pending independent architectural review; Antigravity pools are currently local-only and excluded from machine snapshots.
+* OpenCode consumption is session-start-based and aggregate-only (no per-model attribution or daily breakdown), and requires Node `node:sqlite` support in the VS Code extension host.
+
 ## Unreleased
 
 Know how much fuel you have.

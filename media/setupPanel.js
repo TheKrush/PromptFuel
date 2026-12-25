@@ -154,13 +154,31 @@
   ];
   const importedSourceControls = model => {
     const imported = model.importedSources || [];
-    if (!imported.length) {
-      return [note('No imported snapshot sources discovered yet. Set a Shared snapshot folder below to discover remote machines automatically.')];
-    }
-    return [
-      ...imported.map(source => el('div', {},
+    const machineInput = el('input', { type: 'text', placeholder: 'machine-label' });
+    const providerSelect = select([['codex', 'Codex'], ['claude', 'Claude']], 'codex', () => {});
+    const addError = el('div', { class: 'error', role: 'alert' });
+    const addRow = el('div', { class: 'row' },
+      field('Machine label', machineInput),
+      field('Provider', providerSelect),
+      button('Add imported source', () => {
+        const machine = String(/** @type {HTMLInputElement} */ (machineInput).value || '').trim();
+        const provider = /** @type {HTMLSelectElement} */ (providerSelect).value;
+        if (!machine || machine === '.' || machine === '..' || machine.includes('/') || machine.includes('\\') || machine.length > 64 || /[\u0000-\u001f]/.test(machine)) {
+          addError.textContent = 'Enter a valid machine label (letters, numbers, -, _).';
+          return;
+        }
+        addError.textContent = '';
+        post('setSource', { id: machine + '/' + provider, field: 'enabled', value: true });
+      }, true));
+    const list = imported.length
+      ? imported.map(source => el('div', {},
         el('p', { class: 'muted', text: 'Imported source: ' + source.id + ' (' + (source.stale ? 'stale' : 'fresh') + ')' }),
-        sourceRow(source))),
+        sourceRow(source)))
+      : [note('No imported snapshot sources discovered yet. Set a Shared snapshot folder below to discover remote machines automatically, or pre-configure a machine/provider entry here.')];
+    return [
+      ...list,
+      addRow,
+      addError,
       note('Hiding or disabling an imported source updates local presentation only and never modifies or deletes snapshot files.')
     ];
   };

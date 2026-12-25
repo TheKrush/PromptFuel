@@ -62,5 +62,7 @@ describe('settings writes', () => {
     const setupJs = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'setupPanel.js'), 'utf8');
     assert.ok(setupJs.includes("'statusBarCompactShowCredits'"), 'setupPanel.js renders the compact credit toggle');
     assert.ok(setupJs.includes("'statusBarCompactShowExtraUsage'"), 'setupPanel.js renders the compact extra usage toggle');
+    assert.ok(setupJs.includes("'Add imported source'"), 'setupPanel.js exposes the supported imported-source addition control');
+    assert.ok(setupJs.includes("post('setSource'"), 'imported-source addition uses the validated setSource handler');
   });
 });
