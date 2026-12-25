@@ -16,6 +16,7 @@ import { formatCountdown, formatAgeLabel, isStale } from '../usageTime';
 import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
 import { classifyTimestampFreshness, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
 import { describeQuotaFailure, quotaFailureFromState } from '../quota/failureCause';
+import { evaluatePrimaryHealth, missingPrimaryNote, type PrimaryQuotaHealth, type PrimaryWindowReading } from '../quota/primaryHealth';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
@@ -47,8 +48,8 @@ export type QuotaIndicatorLevel = 'purple' | 'blue' | 'green' | 'yellow' | 'oran
 export type PresentableQuotaSeverity = StatusSeverity | 'unavailable';
 export type PresentableQuotaFreshness = 'live' | 'cached' | 'local' | 'stale' | 'unavailable' | 'unknown';
 
-/** In summary density, a source collapses to its indicator dot when every displayed window keeps at least this much remaining and the reading is fresh. */
-export const SUMMARY_HEALTHY_REMAINING_PERCENT = 50;
+/** In summary density, a source collapses to its indicator dot when both primary windows are known, fresh and keep at least this much. */
+export { PRIMARY_HEALTHY_REMAINING_PERCENT as SUMMARY_HEALTHY_REMAINING_PERCENT } from '../quota/primaryHealth';
 
 export interface PresentableQuotaWindowState {
   value: LimitWindow | undefined;
@@ -171,48 +172,89 @@ function isStatusBarSourceVisible(state: ProviderUsageState, options: FormatOpti
 
 function formatProviderStatus(state: ProviderUsageState, options: FormatOptions): FormattedProviderStatus {
   const resolved = resolveDisplayParts(options);
-  if (options.displayMode === 'summary') {
-    const summary = formatProviderSummaryStatus(state, options, resolved);
-    if (summary) {
-      // A collapsed dot carries no credit suffix: detail lives in the tooltip, and the
-      // count suffix already says how many sources the dots represent.
-      const credits = summary.collapsed
-        ? ''
-        : formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode, options.compactShowCredits);
-      return {
-        provider: state.provider,
-        text: summary.text + credits,
-        tooltip: formatProviderTooltip(state, options),
-        severity: providerAlertSeverity(state, options, resolved),
-        ...(summary.collapsed ? { summaryCollapsed: true } : {})
-      };
-    }
-  }
+  const health = evaluatePrimaryHealth(primaryReadings(state));
   const label = formatProviderLabel(state, resolved, options);
+  const common = {
+    provider: state.provider,
+    tooltip: formatProviderTooltip(state, options),
+    severity: health.worst ? remainingSeverity(health.worst.remainingPercent) : 'normal' as StatusSeverity
+  };
+  // A collapsed dot carries no credits: detail lives in the tooltip.
+  const credits = formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode, options.compactShowCredits);
+  if (options.displayMode === 'summary') {
+    const summary = formatSummarySegment(label, health, options.statusMode);
+    return {
+      ...common,
+      text: summary.text + formatExtraUsageSuffix(state, options) + (summary.collapsed ? '' : credits),
+      ...(summary.collapsed ? { summaryCollapsed: true } : {})
+    };
+  }
   const windows = formatProviderWindows(state, options, resolved);
-  const severity = providerAlertSeverity(state, options, resolved);
   const sourceTag = resolved.showSourceInline ? formatSourceInline(state) : '';
   const inlineSource = sourceTag ? ` ${sourceTag}` : '';
-  const unavailable = windows.length > 0 ? windows.join(resolved.windowSeparator) : 'unavailable';
-  const prefix = resolved.showEmoji ? `${providerQuotaEmoji(state, resolved)} ` : '';
-  const text =
-    state.error && windows.length === 0
-      ? `${prefix}${label} unavailable${inlineSource}`.trim()
-      : `${prefix}${label} ${unavailable}${inlineSource}`.trim();
+  const shown = windows.length > 0 ? windows.join(resolved.windowSeparator) : 'unavailable';
+  return { ...common, text: `${label} ${shown}${inlineSource}`.trim() + credits };
+}
 
-  return {
-    provider: state.provider,
-    text: text + formatCreditSuffix(state.provider === 'codex' ? state.openAiCredits : undefined, options.displayMode, options.compactShowCredits),
-    tooltip: formatProviderTooltip(state, options),
-    severity
-  };
+function primaryReadings(state: ProviderUsageState): PrimaryWindowReading[] {
+  return (['sevenDay', 'fiveHour'] as const).map(key => {
+    const window = state[key];
+    const observation = state.authenticatedWindows?.[key]?.observation;
+    return {
+      key,
+      ...(window?.usedPercentage !== undefined ? { remainingPercent: 100 - window.usedPercentage } : {}),
+      stale: window ? isStaleReading(window, state) : false,
+      expected: observation !== 'unsupported' && observation !== 'disabled',
+      ...(window?.resetsAtEpochSeconds !== undefined ? { resetsAtEpochSeconds: window.resetsAtEpochSeconds } : {})
+    };
+  });
+}
+
+/**
+ * Summary density: one segment per source. A healthy, fresh and complete source collapses to its
+ * indicator dot. Anything else keeps its worst window's detail and says which window is missing, so
+ * nothing reads as healthier, fresher or more complete than it is. Shared by local and imported sources.
+ */
+export function formatSummarySegment(
+  label: string,
+  health: PrimaryQuotaHealth,
+  statusMode: FormatOptions['statusMode'] = 'remaining'
+): { text: string; collapsed: boolean } {
+  const { worst } = health;
+  if (!worst) {
+    return { text: `${label} unavailable`, collapsed: false };
+  }
+  const indicator = quotaIndicatorForRemaining(worst.remainingPercent);
+  if (health.collapsible) {
+    return { text: `${label} ${indicator}`, collapsed: true };
+  }
+  const shown = statusMode === 'remaining' ? worst.remainingPercent : 100 - worst.remainingPercent;
+  const value = formatWindowPercent(shown, true, statusMode === 'remaining');
+  const reading = joinStatusParts([label, formatInlineReset(worst.resetsAtEpochSeconds, true, true), `${indicator}${value}${health.stale ? STALE_MARK : ''}`]);
+  const missing = missingPrimaryNote(health);
+  return { text: missing ? `${reading} \u00B7 ${missing}` : reading, collapsed: false };
+}
+
+/** Extra usage is money beyond the subscription, so it is stated beside the health dot and never colors it. */
+function formatExtraUsageSuffix(state: ProviderUsageState, options: FormatOptions): string {
+  const meter = options.compactShowExtraUsage === false
+    ? undefined
+    : (state.meters ?? []).find(entry => isClaudeExtraUsageMeter(state, entry) && isStatusBarMeterVisible(state, entry));
+  if (!meter) {
+    return '';
+  }
+  const used = clamp(meter.window.usedPercentage as number, 0, 100);
+  const shown = options.statusMode === 'remaining' ? 100 - used : used;
+  const staleMark = isStaleReading(meter.window, state) ? STALE_MARK : '';
+  return ` \u00B7 Extra ${formatWindowPercent(shown, true, options.statusMode === 'remaining')}${staleMark}`;
 }
 
 function resolveDisplayParts(options: FormatOptions): ResolvedDisplayParts {
   switch (options.displayMode) {
     case 'compact':
+    // Summary builds its own segment and only takes the label style from here.
+    case 'summary':
       return {
-        showEmoji: false,
         showProviderNames: false,
         showFiveHour: true,
         showSevenDay: true,
@@ -227,29 +269,9 @@ function resolveDisplayParts(options: FormatOptions): ResolvedDisplayParts {
         countdownBeforeValue: false,
         windowSeparator: ' \u00B7 '
       };
-    case 'summary':
-      // Compact-style parts, but with the reset countdown inline so an at-risk source
-      // keeps its full detail. Source-level collapse is handled by formatProviderSummaryStatus.
-      return {
-        showEmoji: false,
-        showProviderNames: false,
-        showFiveHour: true,
-        showSevenDay: true,
-        sevenDayFirst: true,
-        showPercentSymbol: true,
-        showCountdownInline: true,
-        showSourceInline: false,
-        showStaleInline: false,
-        providerNameStyle: 'short',
-        showWindowLabels: false,
-        showWindowEmoji: true,
-        countdownBeforeValue: true,
-        windowSeparator: ' \u00B7 '
-      };
     case 'standard':
     default:
       return {
-        showEmoji: false,
         showProviderNames: true,
         showFiveHour: true,
         showSevenDay: true,
@@ -284,51 +306,6 @@ function formatProviderWindows(
   return displayedWindows
     .filter(window => isUsableWindow(window.value))
     .map(window => formatWindow(window.label, window.value, options, resolved, state));
-}
-
-/**
- * Summary density: one segment per source instead of per window. A healthy, fresh source
- * collapses to the indicator dot of its worst window (counted by the `+N healthy` suffix in
- * formatStatus); anything at-risk, stale, or without usable windows keeps short-label detail
- * so nothing can read as healthier or fresher than it is. Returns undefined when the source
- * has no usable window, so the ordinary unavailable presentation applies.
- */
-function formatProviderSummaryStatus(
-  state: ProviderUsageState,
-  options: FormatOptions,
-  resolved: ResolvedDisplayParts
-): { text: string; collapsed: boolean } | undefined {
-  const windows = getDisplayedWindows(state, resolved, options)
-    .filter(window => isUsableWindow(window.value));
-  if (windows.length === 0) {
-    return undefined;
-  }
-
-  let worstIndex = 0;
-  let worstRemaining = Number.POSITIVE_INFINITY;
-  windows.forEach((window, index) => {
-    const remaining = 100 - clamp(window.value!.usedPercentage as number, 0, 100);
-    if (remaining < worstRemaining) {
-      worstRemaining = remaining;
-      worstIndex = index;
-    }
-  });
-  const label = formatProviderLabel(state, resolved, options);
-  const worst = windows[worstIndex];
-  const stale = isStaleReading(worst.value!, state);
-  if (worstRemaining >= SUMMARY_HEALTHY_REMAINING_PERCENT && !stale) {
-    return { text: `${label} ${quotaIndicatorForRemaining(worstRemaining)}`, collapsed: true };
-  }
-
-  const emoji = quotaIndicatorForRemaining(worstRemaining);
-  const shown = options.statusMode === 'remaining' ? worstRemaining : 100 - worstRemaining;
-  const value = formatWindowPercent(shown, resolved.showPercentSymbol, options.statusMode === 'remaining');
-  const reset = formatInlineReset(worst.value!.resetsAtEpochSeconds, resolved.showCountdownInline, resolved.countdownBeforeValue);
-  const staleMark = stale ? STALE_MARK : '';
-  return {
-    text: joinStatusParts([label, reset, `${emoji}${value}${staleMark}`]),
-    collapsed: false
-  };
 }
 
 function getDisplayedWindows(
@@ -444,47 +421,6 @@ function formatInlineReset(
 
   const value = formatCountdownValue(epochSeconds);
   return countdownBeforeValue ? value : `(${value})`;
-}
-
-function providerAlertSeverity(
-  state: ProviderUsageState,
-  options: FormatOptions,
-  resolved = resolveDisplayParts(options)
-): StatusSeverity {
-  const displayedWindows = getDisplayedWindows(state, resolved, options)
-    .map(window => derivePresentableQuotaWindowState(state, window.value, options, window.key));
-  const critical = displayedWindows.some(window => window.severity === 'critical');
-
-  if (critical) {
-    return 'critical';
-  }
-
-  const warning = displayedWindows.some(window => window.severity === 'warning');
-
-  if (warning) {
-    return 'warning';
-  }
-
-  const low = displayedWindows.some(window => window.severity === 'low');
-
-  return low ? 'low' : 'normal';
-}
-
-function providerQuotaEmoji(state: ProviderUsageState, resolved: ResolvedDisplayParts): string {
-  const visibleMeters = (state.meters ?? []).filter(meter => isStatusBarMeterVisible(state, meter));
-  if (!state.fiveHour && !state.sevenDay && !(visibleMeters.length)) {
-    return '\u26AB';
-  }
-
-  const remaining = getDisplayedWindows(state, resolved)
-    .map(window => window.value)
-    .filter((window): window is LimitWindow => isUsableWindow(window))
-    .map(window => 100 - clamp(window.usedPercentage as number, 0, 100));
-  if (remaining.length === 0) {
-    return '\u26AB';
-  }
-
-  return quotaIndicatorForRemaining(Math.min(...remaining));
 }
 
 function windowSeverity(window: LimitWindow): StatusSeverity {
@@ -935,9 +871,8 @@ function isStatusBarMeterVisible(state: ProviderUsageState, meter: UsageMeter): 
   if (!isClaudeExtraUsageMeter(state, meter)) {
     return true;
   }
-  const used = meter.window.usedPercentage ?? 0;
-  const remaining = 100 - used;
-  return used > 0 && remaining > 0;
+  // Never used means there is nothing to say yet. Used up is worth saying.
+  return (meter.window.usedPercentage ?? 0) > 0;
 }
 
 function quotaFreshnessForWindow(
@@ -1087,7 +1022,6 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 interface ResolvedDisplayParts {
-  showEmoji: boolean;
   showProviderNames: boolean;
   showFiveHour: boolean;
   showSevenDay: boolean;

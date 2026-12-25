@@ -2,6 +2,7 @@
 
 import { isExtraUsageMeter } from '../display/meterVisibility';
 import { creditObservationStale } from '../quota/openAiCredits';
+import { evaluatePrimaryHealth, missingPrimaryNote, primaryReadingsFromDashboardWindows } from '../quota/primaryHealth';
 import type { UsageDashboardLevel, UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 import type { ProviderName, SourceConfigEntry } from '../types';
 
@@ -44,11 +45,15 @@ export interface FuelSidebarSource {
   failureDetail?: string;
   /** Explains an empty source that has no failure to report. */
   unavailableDetail?: string;
-  /** True when at least one window carries a usable value. */
+  /** True when at least one primary window carries a usable value. Meters may still be listed when false. */
   available: boolean;
-  /** Level and remaining of the worst available window; undefined when nothing is available. */
+  /** Level and remaining of the worst primary window; undefined when neither has a value. */
   summaryLevel?: UsageDashboardLevel;
   summaryRemainingPercent?: number;
+  /** A primary window behind the headline is old. */
+  summaryStale: boolean;
+  /** Names an expected primary window that has no value, for example "7d missing". */
+  summaryMissing?: string;
   windows: FuelSidebarWindow[];
   credits?: FuelSidebarCredits;
 }
@@ -93,11 +98,9 @@ export function filterSidebarProviders(
 
 function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource {
   const windows = provider.windows.map(windowFromWindow);
-  const available = windows.filter(window => !window.missing);
-  const worst = available.reduce<FuelSidebarWindow | undefined>(
-    (current, window) => (current === undefined || (window.remainingPercent ?? 100) < (current.remainingPercent ?? 100) ? window : current),
-    undefined
-  );
+  const health = evaluatePrimaryHealth(primaryReadingsFromDashboardWindows(provider.windows));
+  const worst = health.worst && windows.find(window => window.key === health.worst!.key);
+  const missing = health.worst && missingPrimaryNote(health);
   return {
     id: provider.machineLabel ? `${provider.machineLabel}/${provider.provider}` : provider.provider,
     label: provider.label,
@@ -108,9 +111,11 @@ function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource
     ...(provider.failure
       ? { failureLabel: provider.failure.label, failureDetail: provider.failure.detail }
       : provider.error ? { unavailableDetail: provider.error } : {}),
-    available: available.length > 0,
+    available: health.state !== 'unavailable',
     ...(worst?.level ? { summaryLevel: worst.level } : {}),
-    ...(worst?.remainingPercent !== undefined ? { summaryRemainingPercent: worst.remainingPercent } : {}),
+    ...(health.worst ? { summaryRemainingPercent: health.worst.remainingPercent } : {}),
+    summaryStale: provider.stale || health.stale,
+    ...(missing ? { summaryMissing: missing } : {}),
     windows,
     ...creditsFromProvider(provider)
   };

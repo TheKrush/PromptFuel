@@ -4,7 +4,7 @@ import type { FuelSidebarModel, FuelSidebarSource } from '../sidebar/fuelSidebar
 import { openSidebar } from './support/sidebarHarness';
 
 function source(overrides: Partial<FuelSidebarSource> = {}): FuelSidebarSource {
-  return { id: 'claude', label: 'Claude', kind: 'local', provider: 'claude', stale: false, available: true, windows: [], ...overrides };
+  return { id: 'claude', label: 'Claude', kind: 'local', provider: 'claude', stale: false, available: true, summaryStale: false, windows: [], ...overrides };
 }
 
 function model(...sources: FuelSidebarSource[]): FuelSidebarModel {

@@ -116,7 +116,8 @@ describe('fuel sidebar model', () => {
     assert.equal(extra.label, 'Extra', 'the meter row is shortened for narrow sidebar widths');
     assert.equal(extra.fullLabel, 'Extra usage');
     assert.equal(extra.remainingPercent, 5);
-    assert.equal(sources[0].summaryRemainingPercent, 5, 'the extra usage meter drives the summary when it is the worst window');
+    assert.equal(sources[0].summaryRemainingPercent, 80, 'the headline is the worst subscription window');
+    assert.equal(sources[0].summaryLevel, 'green');
   });
 
   it('preserves provider order and renders an empty model', () => {

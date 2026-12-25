@@ -323,7 +323,7 @@ describe('buildRemoteStatusBarItems summary density', () => {
     assert.equal(items[0].summaryCollapsed, true);
   });
 
-  it('keeps at-risk remote detail on the worst window and counts it in the combined suffix', () => {
+  it('keeps at-risk remote detail on the worst window beside local sources', () => {
     const remote = buildRemoteStatusBarItems(
       [makeSnapshot('WATCHER', 'codex', 35, 78)],
       ['WATCHER/codex'],
@@ -340,7 +340,6 @@ describe('buildRemoteStatusBarItems summary density', () => {
     const text = formatStatus([makeLocalState('claude', 84, 20)], { displayMode: 'summary', statusMode: 'remaining' }, remote).text;
     assert.ok(text.startsWith('C '));
     assert.ok(text.includes(' | XW '));
-    assert.ok(!text.includes('+1 healthy'), 'nothing collapsed, so no healthy suffix');
   });
 
   it('does not collapse a stale remote source even when its windows are healthy', () => {

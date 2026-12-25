@@ -344,10 +344,10 @@ describe('display formatting', () => {
     assert.match(status.tooltip, /\| Claude \| Extra usage \|/);
   });
 
-  it('hides Claude extra usage when fully exhausted (0% remaining)', () => {
+  it('keeps Claude extra usage visible when it is used up', () => {
     const status = formatStatus(claudeStateWithExtraUsage(100), { displayMode: 'standard', statusMode: 'remaining' });
-    assert.doesNotMatch(status.providers[0].tooltip, /\| Extra usage \|/);
-    assert.doesNotMatch(status.tooltip, /\| Claude \| Extra usage \|/);
+    assert.match(status.providers[0].tooltip, /\| Extra usage \|.*\*\*0%\*\*/);
+    assert.match(status.tooltip, /\| Claude \| Extra usage \|/);
   });
 
   it('keeps Claude extra usage visible with a small positive remainder', () => {
@@ -562,7 +562,7 @@ describe('summary density', () => {
     assert.ok(!text.includes('+'), 'no healthy suffix when nothing collapsed');
   });
 
-  it('mixes at-risk detail with collapsed dots and one healthy count', () => {
+  it('mixes at-risk detail with collapsed dots', () => {
     const reset = Math.floor(Date.now() / 1000) + 86_400;
     const atRisk = makeState(84, 20)[0];
     const healthy = {
@@ -618,13 +618,5 @@ describe('compact extra usage visibility', () => {
   it('keeps the extra usage meter in standard density regardless of the compact opt-out', () => {
     const status = formatStatus(claudeStateWithExtraUsage(40), { displayMode: 'standard', statusMode: 'remaining', compactShowExtraUsage: false });
     assert.match(status.text, /60%/);
-  });
-
-  it('excludes an opted-out extra usage meter from summary worst-window selection', () => {
-    const visible = formatStatus(claudeStateWithExtraUsage(95), { displayMode: 'summary', statusMode: 'remaining' });
-    assert.ok(visible.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `extra usage drives the summary segment when visible: ${visible.text}`);
-    const optedOut = formatStatus(claudeStateWithExtraUsage(95), { displayMode: 'summary', statusMode: 'remaining', compactShowExtraUsage: false });
-    assert.ok(!optedOut.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `opted-out extra usage does not leak into the summary segment: ${optedOut.text}`);
-    assert.equal(optedOut.text, `C ${quotaIndicatorForRemaining(70)}`, 'the healthy quota windows collapse to alias and dot without the hidden meter');
   });
 });

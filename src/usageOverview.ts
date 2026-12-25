@@ -2,6 +2,7 @@
 
 import { addThousandsSeparators, quotaIndicatorForRemaining } from './display/format';
 import { creditObservationStale } from './quota/openAiCredits';
+import { evaluatePrimaryHealth, missingPrimaryNote, primaryReadingsFromDashboardWindows } from './quota/primaryHealth';
 import type { UsageDashboardProvider, UsageDashboardWindow } from './panel/usageDashboardModel';
 import type { DisplayMode } from './types';
 import { formatCountdown } from './usageTime';
@@ -28,7 +29,7 @@ export function nextDensity(current: DisplayMode): DisplayMode {
 interface SourceEntry extends UsageOverviewItem {
   kind: 'source';
   action: UsageOverviewAction;
-  /** Worst remaining percent; undefined when the source has no usable window. Drives worst-first sorting. */
+  /** Worst primary remaining percent; undefined when neither primary window has a value. Drives worst-first sorting. */
   order: number | undefined;
 }
 
@@ -58,20 +59,25 @@ function sourceEntry(provider: UsageDashboardProvider): SourceEntry {
       kind: 'source',
       label: `${quotaIndicatorForRemaining(undefined, true)} ${provider.label}`,
       description: 'No quota values reported',
-      ...(provider.stale ? { detail: 'stale reading' } : {}),
+      ...(provider.failure ? { detail: provider.failure.label } : provider.stale ? { detail: 'stale reading' } : {}),
       action: 'openDashboard',
       order: undefined
     };
   }
 
-  const worst = usable.reduce((minimum, window) =>
-    ((window.remainingPercent ?? 0) < (minimum.remainingPercent ?? 0) ? window : minimum));
-  const description = usable
-    .map(window => `${window.label} ${Math.round(window.remainingPercent!)}%${window.health === 'stale' ? '~' : ''}`)
-    .join(' \u00B7 ');
+  const health = evaluatePrimaryHealth(primaryReadingsFromDashboardWindows(provider.windows));
+  const isMeter = (window: UsageDashboardWindow) => window.key.startsWith('meter:');
+  const describe = (window: UsageDashboardWindow) =>
+    `${window.label} ${Math.round(window.remainingPercent!)}%${window.health === 'stale' ? '~' : ''}`;
+  const missing = missingPrimaryNote(health);
+  const description = [
+    ...usable.filter(window => !isMeter(window)).map(describe),
+    ...(missing ? [missing] : []),
+    ...usable.filter(isMeter).map(describe)
+  ].join(' \u00B7 ');
 
   const detailParts: string[] = [];
-  const nextReset = earliestFutureReset(usable);
+  const nextReset = earliestFutureReset(usable.filter(window => !isMeter(window)));
   if (nextReset) {
     detailParts.push(`Next reset ${formatCountdown(nextReset.epochSeconds)} (${nextReset.label})`);
   }
@@ -79,17 +85,20 @@ function sourceEntry(provider: UsageDashboardProvider): SourceEntry {
     const stale = creditObservationStale(provider.creditsObservedAtEpochMs);
     detailParts.push(`${stale ? '~' : ''}${addThousandsSeparators(String(Math.floor(provider.credits)))}cr${stale ? ' (stale balance)' : ''}`);
   }
-  if (provider.stale) {
+  if (provider.stale || health.stale) {
     detailParts.push('stale reading');
+  }
+  if (provider.failure) {
+    detailParts.push(provider.failure.label);
   }
 
   return {
     kind: 'source',
-    label: `${quotaIndicatorForRemaining(worst.remainingPercent)} ${provider.label}`,
+    label: `${quotaIndicatorForRemaining(health.worst?.remainingPercent)} ${provider.label}`,
     description,
     ...(detailParts.length > 0 ? { detail: detailParts.join(' \u00B7 ') } : {}),
     action: 'openDashboard',
-    order: worst.remainingPercent
+    order: health.worst?.remainingPercent
   };
 }
 

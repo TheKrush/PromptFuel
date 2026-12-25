@@ -197,7 +197,7 @@ describe('OpenAI credit display', () => {
 
   it('keeps credits off collapsed summary dots and on at-risk summary segments', () => {
     const summaryOn = { displayMode: 'summary', statusMode: 'remaining', compactShowCredits: true } as const;
-    const healthy = formatStatus([state(credits(450.5))], summaryOn);
+    const healthy = formatStatus([{ ...state(credits(450.5)), sevenDay: { usedPercentage: 25 }, fiveHour: { usedPercentage: 10 } }], summaryOn);
     assert.doesNotMatch(healthy.text, /\dcr/);
     assert.equal(healthy.text, `X ${quotaIndicatorForRemaining(75)}`);
     assert.deepEqual(creditLines(healthy.tooltip), ['Codex OpenAI credits: 450.50']);

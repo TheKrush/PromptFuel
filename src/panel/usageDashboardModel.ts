@@ -106,6 +106,8 @@ export interface UsageDashboardWindow {
   resetIso?: string;
   resetLabel?: string;
   available: boolean;
+  /** False when the provider says this window does not apply to the account. */
+  expected?: false;
   freshness?: AuthenticatedQuotaWindowAvailability;
   health?: 'missing' | 'stale';
   healthDetail?: string;
@@ -546,6 +548,7 @@ function buildProvider(
       .filter(meter => meter.window.usedPercentage !== undefined)
       .map(meter => buildMeterWindow(meter))
   ];
+  // Only primary windows carry a freshness, so a meter cannot make an old source look live.
   const hasLiveWindow = windows.some(window => window.available && window.freshness === 'live');
   const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits) : undefined;
   const failure = quotaFailureFromState(state);
@@ -607,6 +610,7 @@ function buildWindow(
     resetIso: formatEpochSecondsToIso(value?.resetsAtEpochSeconds),
     resetLabel: formatRelativeTime(value?.resetsAtEpochSeconds),
     available: usedPercent !== undefined,
+    ...(authenticatedWindow?.observation === 'unsupported' || authenticatedWindow?.observation === 'disabled' ? { expected: false as const } : {}),
     ...(freshness ? { freshness } : {}),
     ...(health ? { health } : {}),
     ...(healthDetail ? { healthDetail } : {})

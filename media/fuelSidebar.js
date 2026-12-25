@@ -100,7 +100,7 @@
 
     var body = el('div', 'fuel-group-body');
     if (!collapsedNow) {
-      if (!source.available && !source.failureLabel) {
+      if (!source.failureLabel && source.windows.every(function (window) { return window.missing; })) {
         var unavailable = el('div', 'fuel-unavailable');
         unavailable.textContent = 'No quota values reported';
         if (source.unavailableDetail) unavailable.title = source.unavailableDetail;
@@ -143,7 +143,8 @@
     if (source.summaryRemainingPercent === undefined || source.summaryRemainingPercent === null) {
       return '';
     }
-    return Math.round(source.summaryRemainingPercent) + '%' + (source.stale ? ' ~' : '');
+    return Math.round(source.summaryRemainingPercent) + '%' + (source.summaryStale ? ' ~' : '')
+      + (source.summaryMissing ? ' \u00B7 ' + source.summaryMissing : '');
   }
 
   function renderWindow(window) {
