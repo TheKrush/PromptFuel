@@ -73,11 +73,12 @@ export function buildRemoteStatusBarItems(
       const creditsSuffix = formatCreditSuffix(sp.provider === 'codex' ? sp.openAiCredits : undefined, displayMode, compactShowCredits);
       let text: string;
       let summaryCollapsed = false;
+      const health = evaluatePrimaryHealth([
+        { key: 'sevenDay', remainingPercent: hasSevenDay ? 100 - sevenDay : undefined, stale: snapshotStale, resetsAtEpochSeconds: sevenDayResetEpoch },
+        { key: 'fiveHour', remainingPercent: hasFiveHour ? 100 - fiveHour : undefined, stale: snapshotStale, resetsAtEpochSeconds: fiveHourResetEpoch }
+      ]);
       if (displayMode === 'summary') {
-        const summary = formatSummarySegment(statusBarLabel, evaluatePrimaryHealth([
-          { key: 'sevenDay', remainingPercent: hasSevenDay ? 100 - sevenDay : undefined, stale: snapshotStale, resetsAtEpochSeconds: sevenDayResetEpoch },
-          { key: 'fiveHour', remainingPercent: hasFiveHour ? 100 - fiveHour : undefined, stale: snapshotStale, resetsAtEpochSeconds: fiveHourResetEpoch }
-        ]));
+        const summary = formatSummarySegment(statusBarLabel, health);
         summaryCollapsed = summary.collapsed;
         text = summary.text + (summary.collapsed ? '' : creditsSuffix);
       } else {

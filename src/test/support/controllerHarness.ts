@@ -20,6 +20,8 @@ export interface ControllerHarness {
   logs: string[];
   /** Latest status bar text and tooltip. */
   status: { text: string; tooltip: string };
+  /** Every status bar text, in the order it was shown. */
+  shown: string[];
   settings: Record<string, unknown>;
   setReply(reply: QuotaReply | ((request: QuotaRequest) => QuotaReply)): void;
   /** Moves the clock forward. */
@@ -66,6 +68,7 @@ export async function createControllerHarness(options: HarnessOptions = {}): Pro
   const requests: QuotaRequest[] = [];
   const logs: string[] = [];
   const status = { text: '', tooltip: '' };
+  const shown: string[] = [];
   const settings: Record<string, unknown> = { sources: CLAUDE_ONLY, ...options.settings };
   let reply: (request: QuotaRequest) => QuotaReply = () => ({ status: 500 });
 
@@ -133,7 +136,7 @@ export async function createControllerHarness(options: HarnessOptions = {}): Pro
     const config = require('../../config') as typeof import('../../config');
     config.setInternalStateDirectory(path.join(root, 'state'));
     controller = require('../../refreshController') as typeof import('../../refreshController');
-    controller.initRefreshController({ onStatusUpdate: (text, tooltip) => { status.text = text; status.tooltip = tooltip; } });
+    controller.initRefreshController({ onStatusUpdate: (text, tooltip) => { status.text = text; status.tooltip = tooltip; shown.push(text); } });
   };
   unload();
   load();
@@ -145,6 +148,7 @@ export async function createControllerHarness(options: HarnessOptions = {}): Pro
     requests,
     logs,
     status,
+    shown,
     settings,
     setReply(next) { reply = typeof next === 'function' ? next : () => next; },
     advance(ms) { offset += ms; },

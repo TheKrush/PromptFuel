@@ -113,7 +113,10 @@ function failedState(
   let usable = false;
   for (const { key } of WINDOWS) {
     const kept = state[key];
-    if (!kept) continue;
+    if (!kept) {
+      state.authenticatedWindows = { ...state.authenticatedWindows, [key]: { observation: 'absent', availability: 'unavailable' } };
+      continue;
+    }
     // An allowance that has reset since it was read is unknown again, not refilled.
     const current = kept.sourceKind !== 'stale' && !resetPassed(kept, nowEpochMs) && isFresh(kept.sourceUpdatedEpochMs, nowEpochMs);
     usable ||= current;

@@ -537,7 +537,7 @@ function formatSourceFreshnessLine(
     ...states.flatMap(state => {
       const epochMs = newestReadingEpochMs(state);
       return epochMs
-        ? [`${escapeLabel(providerDisplayName(state, options))} ${formatAgeLabel(epochMs)} ago${isStale(epochMs) ? ` ${STALE_MARK}` : ''}`]
+        ? [`${escapeLabel(providerDisplayName(state, options))} ${formatAgeLabel(epochMs)} ago${isStale(epochMs) ? ` ${STALE_MARK}` : ''}${olderWindowNote(state)}`]
         : [];
     }),
     ...(remoteRows ?? []).flatMap(row => row.snapshotAgeLabel
@@ -577,14 +577,14 @@ function formatCombinedQuotaSummaryLines(
         '7d',
         row.sevenDayRemainingPercent,
         row.sevenDayResetEpochSeconds,
-        options
+        row.stale
       ));
       rows.push(formatCombinedRemoteQuotaRow(
         row.label,
         '5h',
         row.fiveHourRemainingPercent,
         row.fiveHourResetEpochSeconds,
-        options
+        row.stale
       ));
     }
   }
@@ -597,7 +597,7 @@ function formatCombinedRemoteQuotaRow(
   windowLabel: '7d' | '5h',
   remainingPercent: number | undefined,
   resetEpochSeconds: number | undefined,
-  options: FormatOptions
+  stale: boolean
 ): string {
   label = escapeLabel(label);
   if (remainingPercent === undefined) {
@@ -606,7 +606,7 @@ function formatCombinedRemoteQuotaRow(
   const clamped = clamp(remainingPercent, 0, 100);
   const severity = remainingSeverity(clamped);
   const emoji = quotaIndicatorForRemaining(clamped);
-  const pct = formatWindowPercent(clamped, true, true);
+  const pct = formatWindowPercent(clamped, true, true) + (stale ? STALE_MARK : '');
   const bar = renderProgressBarColored(clamped, severity);
   const countdown = formatTableCountdown(resetEpochSeconds);
   const resetTime = formatTableResetTime(resetEpochSeconds);
@@ -647,7 +647,7 @@ function formatCombinedQuotaWindowRow(
   const remaining = clamp(100 - used, 0, 100);
   const severity = windowSeverity(value);
   const emoji = quotaIndicatorForRemaining(remaining);
-  const pct = formatWindowPercent(remaining, true, true);
+  const pct = formatWindowPercent(remaining, true, true) + (isStaleReading(value, state) ? STALE_MARK : '');
   const bar = renderProgressBarColored(remaining, severity);
   const countdown = formatTableCountdown(value.resetsAtEpochSeconds);
   const resetTime = formatTableResetTime(value.resetsAtEpochSeconds);
@@ -657,7 +657,7 @@ function formatCombinedQuotaWindowRow(
 
 function formatProviderTooltip(state: ProviderUsageState, options: FormatOptions): string {
   const label = options.normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
-  const lines = [`## ${escapeLabel(label)} Quota`, '', ...formatQuotaSummaryLines(state, options)];
+  const lines = [`## ${escapeLabel(label)} Quota`, '', ...formatQuotaSummaryLines(state)];
   if (state.provider === 'codex') lines.push(...formatCreditLines([{ label, openAiCredits: state.openAiCredits }]));
 
   const freshness = formatFreshnessLine([state]);
@@ -703,12 +703,7 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
     } : undefined
   };
 
-  const formatOptions: FormatOptions = {
-    displayMode: 'standard',
-    statusMode: 'remaining'
-  };
-
-  lines.push('', ...formatQuotaSummaryLines(fakeState, formatOptions));
+  lines.push('', ...formatQuotaSummaryLines(fakeState));
   if (input.provider === 'codex') lines.push(...formatCreditLines([input]));
 
   return lines.join('\n');
@@ -751,7 +746,19 @@ function formatFreshnessLine(states: ProviderUsageState[]): string | undefined {
     return undefined;
   }
 
-  return `Updated ${formatAgeLabel(epochMs)} ago`;
+  return `Updated ${formatAgeLabel(epochMs)} ago${states.map(olderWindowNote).join('')}`;
+}
+
+/** The age of a subscription window that is old although the source also has a newer reading. */
+function olderWindowNote(state: ProviderUsageState): string {
+  const newest = newestReadingEpochMs(state);
+  const older = ([['7d', state.sevenDay], ['5h', state.fiveHour]] as const).flatMap(([label, window]) => {
+    const epochMs = window?.sourceUpdatedEpochMs;
+    return window && epochMs !== undefined && epochMs < newest && isStaleReading(window, state)
+      ? [`${label} ${formatAgeLabel(epochMs)} ago`]
+      : [];
+  });
+  return older.length > 0 ? ` (${older.join(', ')})` : '';
 }
 
 export function addThousandsSeparators(numStr: string): string {
@@ -777,19 +784,19 @@ function providerDisplayName(state: Pick<ProviderUsageState, 'provider'>, format
   return formatOptions?.normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
 }
 
-function formatQuotaSummaryLines(state: ProviderUsageState, options: FormatOptions): string[] {
+function formatQuotaSummaryLines(state: ProviderUsageState): string[] {
   // Convention: quota tables use blank/invisible headers; model/API-estimate tables use visible headers.
   const rows = [
     '|  |  |  |  |  |  |',
     '|:---|:---:|---:|:---:|:---|:---|',
-    formatQuotaWindowRow('7d', state.sevenDay, options)
+    formatQuotaWindowRow('7d', state.sevenDay, state)
   ];
 
-  rows.push(formatQuotaWindowRow('5h', state.fiveHour, options));
+  rows.push(formatQuotaWindowRow('5h', state.fiveHour, state));
 
   for (const meter of state.meters ?? []) {
     if (isStatusBarMeterVisible(state, meter)) {
-      rows.push(formatQuotaWindowRow(meter.label, meter.window, options));
+      rows.push(formatQuotaWindowRow(meter.label, meter.window, state));
     }
   }
 
@@ -799,7 +806,7 @@ function formatQuotaSummaryLines(state: ProviderUsageState, options: FormatOptio
 function formatQuotaWindowRow(
   label: string,
   window: LimitWindow | undefined,
-  options: FormatOptions
+  state: ProviderUsageState
 ): string {
   const value = window;
   label = escapeLabel(label);
@@ -811,7 +818,7 @@ function formatQuotaWindowRow(
   const remaining = clamp(100 - used, 0, 100);
   const severity = windowSeverity(value);
   const emoji = quotaIndicatorForRemaining(remaining);
-  const pct = formatWindowPercent(remaining, true, true);
+  const pct = formatWindowPercent(remaining, true, true) + (isStaleReading(value, state) ? STALE_MARK : '');
   const bar = renderProgressBarColored(remaining, severity);
   const countdown = formatTableCountdown(value.resetsAtEpochSeconds);
   const resetTime = formatTableResetTime(value.resetsAtEpochSeconds);

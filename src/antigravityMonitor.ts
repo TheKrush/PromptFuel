@@ -46,9 +46,13 @@ export function createAntigravityMonitor(log: (message: string) => void): Antigr
       // Nothing was run, so there is nothing to back off from: look again on the next cycle.
       nextPollEpochMs = 0;
       backoffUntilEpochMs = 0;
-      if (status === localStatus) return false;
+      // Kept readings go on aging, so they are judged again even while the cause stays the same.
+      const next = applyAntigravityAcquisitionToStates(result, states, now);
+      const changed = JSON.stringify(next) !== JSON.stringify(states);
+      const known = status === localStatus;
       localStatus = status;
-      states = applyAntigravityAcquisitionToStates(result, states, now);
+      states = next;
+      if (known) return changed;
     } else {
       localStatus = undefined;
       nextPollEpochMs = now + refreshIntervalMinutes * 60_000;

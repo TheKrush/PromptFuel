@@ -78,12 +78,16 @@ describe('Antigravity checks in the refresh cycle', () => {
     await withController({ sources: ALL }, async (harness, cli) => {
       await harness.controller.refreshManually();
       harness.setReply(claudeReply(75));
+      harness.settings.sources = { ...ALL, claude: { ...CLAUDE.claude, label: 'Renamed' } };
+      const from = harness.shown.length;
       const newer = harness.controller.refreshManually();
-      const answered = cli.answer(FULL);
-      await Promise.all([newer, answered]);
+      await Promise.all([newer, cli.answer(FULL)]);
       await settle();
+      const shown = harness.shown.slice(from);
+      assert.ok(shown.some(text => text.includes('AGY')));
+      assert.deepEqual(shown.filter(text => text.includes('AGY') && !text.includes('Renamed')), [], 'the answer is never added to the previous cycle');
       assert.equal(harness.state('claude')?.sevenDay?.usedPercentage, 75);
-      assert.match(harness.status.text, /Claude .*25%.*AGY Gemini .*60%/);
+      assert.match(harness.status.text, /Renamed .*25%.*AGY Gemini .*60%/);
     });
   });
 
@@ -176,6 +180,24 @@ describe('Antigravity checks in the refresh cycle', () => {
       assert.match(lines()[1], /failed category=auth_required exitCode=1/);
       assert.match(lines()[2], /completed answer=complete geminiWindows=2 claudeGptWindows=2/);
       assert.equal(harness.logs.some(line => line.includes('secret')), false);
+    });
+  });
+
+  it('keep judging a kept reading while the CLI stays missing', async () => {
+    await withController({ sources: ALL }, async (harness, cli) => {
+      await harness.controller.refreshManually();
+      const reset = new Date(harness.now() + 8 * MINUTE).toISOString();
+      await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6, reset }, '5h': { remaining: 0, reset } } }));
+      cli.installed = false;
+      harness.advance(6 * MINUTE);
+      await harness.controller.refreshNow({ trigger: 'timer' });
+      await settle();
+      assert.equal(harness.state('antigravity-gemini')?.stale, false);
+      harness.advance(3 * MINUTE);
+      await harness.controller.refreshNow({ trigger: 'timer' });
+      await settle();
+      assert.equal(harness.state('antigravity-gemini')?.stale, true, 'its reset has passed, so the 0% is no longer current');
+      assert.match(harness.status.text, /AGY Gemini .*0%~/);
     });
   });
 

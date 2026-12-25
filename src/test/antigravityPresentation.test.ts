@@ -27,8 +27,9 @@ const HEALTHY: Answer = {
 };
 const apply = (answer: Answer, previous: AntigravityStates = {}, observedAt = Date.now(), now = observedAt) =>
   applyAntigravityAcquisitionToStates({ ok: true, summary: parseAntigravityCliQuota(cliAnswer(answer)), observedAtEpochMs: observedAt }, previous, now, { nextRefreshEpochMs: now + 5 * MINUTE });
-const statusText = (states: AntigravityStates) =>
-  formatStatus(PROVIDERS.map(provider => states[provider as 'antigravity-gemini']!), { displayMode: 'summary', statusMode: 'remaining', normalizedSources: SOURCES }).text;
+const status = (states: AntigravityStates) =>
+  formatStatus(PROVIDERS.map(provider => states[provider as 'antigravity-gemini']!), { displayMode: 'summary', statusMode: 'remaining', normalizedSources: SOURCES });
+const statusText = (states: AntigravityStates) => status(states).text;
 const dashboard = (states: AntigravityStates) =>
   buildUsageProviders({ states: Object.values(states), enabledProviders: PROVIDERS, normalizedSources: SOURCES });
 
@@ -89,6 +90,14 @@ describe('partial Antigravity answers', () => {
     const [provider] = dashboard(states);
     assert.deepEqual(provider.windows.map(window => [window.key, window.health]), [['sevenDay', undefined], ['fiveHour', 'stale']]);
     assert.match(statusText(states), /AG .*80%/u, 'not collapsed to a healthy dot');
+  });
+
+  it('mark and date the old window in the tooltip, although the other one is current', () => {
+    const before = apply({ ...HEALTHY, gemini: { weekly: { remaining: 0.9 }, '5h': { remaining: 0.02 } } }, {}, now - 3 * 60 * MINUTE);
+    const tooltip = status(apply({ ...HEALTHY, gemini: { weekly: { remaining: 0.8 } } }, before, now)).tooltip;
+    assert.match(tooltip, /AGY Gemini \| 7d \| \S+ \| \*\*80%\*\*/u);
+    assert.match(tooltip, /AGY Gemini \| 5h \| \S+ \| \*\*2%~\*\*/u);
+    assert.match(tooltip, /Updated: AGY Gemini [^·]*\(5h 3h\d\dm ago\)/);
   });
 
   it('call a value that was never reported missing, never zero and never healthy', () => {

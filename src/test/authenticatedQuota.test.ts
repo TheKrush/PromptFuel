@@ -591,7 +591,7 @@ describe('authenticated quota parsing', () => {
       assert.match(formatted.text, /100%/);
       assert.doesNotMatch(formatted.text, /[!⚠▲△?]|\bstale\b/i);
       assert.match(formatted.tooltip, /\*\*47%\*\*/);
-      assert.match(formatted.tooltip, /\*\*100%\*\*/);
+      assert.match(formatted.tooltip, /\*\*100%~\*\*/);
       assert.equal((formatted.tooltip.match(/Some live quota data is incomplete\. Open the dashboard for details\./g) ?? []).length, 1);
       assert.doesNotMatch(formatted.tooltip, /stale cached value|live window not supplied|<span[^>]*(?:title|aria-label)=/i);
     } finally {
