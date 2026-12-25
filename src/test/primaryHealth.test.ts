@@ -231,6 +231,11 @@ describe('extra usage beside primary health', () => {
     assert.equal(window?.health, undefined);
     assert.equal(window?.healthDetail, undefined);
     assert.match(JSON.stringify(window?.source), /does not have a 5h limit/);
+
+    const imported = (notOfferedWindows?: string[]) => snapshotProviderToDashboardProvider(
+      { provider: 'claude', sevenDayUsedPercent: 40, notOfferedWindows } as never, 'box', false, Date.now()).windows.find(entry => entry.key === 'fiveHour')?.health;
+    assert.equal(imported(['5h']), undefined);
+    assert.equal(imported(), 'missing');
   });
 
   it('takes the next reset from the subscription windows only', () => {
