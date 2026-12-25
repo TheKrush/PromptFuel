@@ -139,12 +139,6 @@ button{padding:5px 15px;font-size:.88em;border:none;border-radius:3px;cursor:poi
 .usage-gauge-credits-age{font-size:11px;font-weight:400;color:var(--vscode-descriptionForeground);white-space:nowrap}
 .usage-glance-credits{font-size:11px;font-weight:400;color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .usage-glance-credits-age{margin-left:2px}
-.usage-glance-group{display:grid;grid-column:1/-1;grid-template-columns:subgrid}
-.usage-glance-group.has-meters .usage-glance-cell{border-bottom:none}
-.usage-glance-group.has-meters .usage-glance-label{border-radius:4px 0 0 0}
-.usage-glance-group.has-meters .usage-glance-col-5h-reset{border-radius:0 4px 0 0}
-.usage-glance-meter-row{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;padding:6px 12px 8px;border:1px solid var(--vscode-panel-border,rgba(128,128,128,.25));border-top:1px dashed var(--vscode-panel-border,rgba(128,128,128,.2));border-radius:0 0 4px 4px;background:var(--vscode-sideBar-background,rgba(127,127,127,.04))}
-.usage-glance-meter-row .usage-gauge{flex:1 1 140px;min-width:120px}
 .usage-gauge.is-stale .usage-progress-fill{opacity:.5}
 .usage-gauge-reserve{border-top:1px solid var(--vscode-widget-border,transparent);padding-top:8px;display:flex;flex-direction:column;gap:8px}
 /* Bonus Fuel decision-first layout */

@@ -37,7 +37,7 @@ describe('stale cue', () => {
     assert.ok(!old.includes('+1 healthy'), 'a stale source is not counted as healthy');
     const fresh = formatStatus([state('claude', 0)], options).text;
     assert.ok(!fresh.includes('~'));
-    assert.ok(fresh.endsWith('+1 healthy'));
+    assert.ok(fresh.startsWith('C ') && !fresh.includes('%') && !fresh.includes('healthy'));
   });
 
   it('gives each source its own age in the combined tooltip and keeps labels inert', () => {

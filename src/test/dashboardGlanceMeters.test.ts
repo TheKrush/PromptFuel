@@ -78,24 +78,24 @@ describe('provider tab meter visibility', () => {
     assert.equal(providers[1].windows.find(w => w.key === 'meter:extra_usage')?.health, 'stale');
   });
 
-  it('renders visible meter windows inside each source glance group through the shared gauge path', () => {
-    // Rendering contract, in the source-reading style of dashboardPublish.test.ts: each source's
-    // extra-usage meter strip is contained inside its own usage-glance-group so multiple Claude
-    // accounts never produce ambiguous meter ownership.
+  it('renders additional capacity inline under each source label and keeps Antigravity history honest', () => {
     const js = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'promptFuelPanel.js'), 'utf8');
     const css = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'promptFuelPanel.css'), 'utf8');
-    assert.ok(js.includes('renderGlanceRowWithMeters'), 'the glance list renders meter strips');
-    assert.ok(js.includes('usage-glance-group'), 'each source row and meter strip share a glance group container');
-    assert.ok(js.includes('usage-glance-meter-row'), 'the strip has its compact full-width layout class');
-    assert.ok(css.includes('.usage-glance-group{'), 'CSS defines the subgrid group container');
-    const stripBody = js.slice(js.indexOf('function renderGlanceRowWithMeters'), js.indexOf('function renderGlanceRowWithMeters') + 500);
-    assert.ok(
-      stripBody.includes("renderGauge(w, w.label)"),
-      'the strip reuses the Overview gauge renderer instead of duplicating meter rendering'
-    );
-    assert.ok(
-      stripBody.includes("w.key !== 'sevenDay' && w.key !== 'fiveHour'"),
-      'meter selection matches the Overview reserve predicate'
-    );
+    assert.ok(!js.includes('renderGlanceRowWithMeters'), 'full-width glance meter strip is removed');
+    assert.ok(!js.includes('usage-glance-meter-row'), 'full-width meter row class is removed');
+    assert.ok(!css.includes('.usage-glance-group{'), 'obsolete subgrid group CSS is removed');
+
+    const rowStart = js.indexOf('function renderGlanceRow(');
+    const rowBody = js.slice(rowStart, rowStart + 1800);
+    assert.ok(rowBody.includes("credits.toFixed(2) + ' cr'"), 'Codex credits include a space before cr');
+    assert.ok(rowBody.includes("w.key !== 'sevenDay' && w.key !== 'fiveHour'"), 'meter selection matches the Overview reserve predicate');
+    assert.ok(rowBody.includes('usage-glance-credits'), 'extra usage renders inline beneath the associated source label');
+    assert.ok(rowBody.includes("'% left'"), 'extra usage uses concise remaining-percentage text');
+    assert.ok(rowBody.includes('unavailable'), 'unavailable extra usage remains explicit');
+
+    const dashStart = js.indexOf('function renderDashboardForSources(');
+    const dashBody = js.slice(dashStart, dashStart + 1200);
+    assert.ok(dashBody.includes("ctx.tabKey === 'antigravity'"), 'Antigravity tab handles history explicitly');
+    assert.ok(dashBody.includes('Historical usage analytics are not currently available for Antigravity.'), 'Antigravity tab explains history unavailability');
   });
 });

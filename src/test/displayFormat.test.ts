@@ -549,9 +549,9 @@ describe('hiding generic meters does not affect primary quota rendering', () => 
 describe('summary density', () => {
   const summaryOptions = (): FormatOptions => ({ displayMode: 'summary', statusMode: 'remaining' });
 
-  it('collapses a healthy source to its worst-window dot and counts it in the suffix', () => {
+  it('collapses a healthy source to its short alias and worst-window dot without a healthy suffix', () => {
     const text = formatStatus(makeState(30, 40), summaryOptions()).text;
-    assert.equal(text, `${quotaIndicatorForRemaining(60)} +1 healthy`);
+    assert.equal(text, `C ${quotaIndicatorForRemaining(60)}`);
   });
 
   it('keeps short-label detail with the worst window for an at-risk source', () => {
@@ -576,8 +576,8 @@ describe('summary density', () => {
     assert.equal(segments.length, 2);
     assert.ok(segments[0].startsWith('C '));
     assert.ok(segments[0].includes(`${quotaIndicatorForRemaining(16)}16%`));
-    assert.ok(segments[1].startsWith(quotaIndicatorForRemaining(60)), 'the healthy source collapses to its dot');
-    assert.ok(text.endsWith(' +1 healthy'));
+    assert.ok(segments[1].startsWith(`X ${quotaIndicatorForRemaining(60)}`), 'the healthy source collapses to its alias and dot');
+    assert.ok(!text.includes('healthy'), 'no redundant healthy count suffix');
   });
 
   it('renders a source without usable windows as unavailable instead of collapsing it', () => {
@@ -598,7 +598,7 @@ describe('summary density', () => {
       { provider: 'codex', sevenDay: { usedPercentage: 20 }, fiveHour: { usedPercentage: 10 } }
     ], options).text;
     assert.ok(!text.includes('5%'), 'a statusBar-hidden source contributes no detail');
-    assert.equal(text, `${quotaIndicatorForRemaining(80)} +1 healthy`);
+    assert.equal(text, `X ${quotaIndicatorForRemaining(80)}`);
   });
 });
 
@@ -625,6 +625,6 @@ describe('compact extra usage visibility', () => {
     assert.ok(visible.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `extra usage drives the summary segment when visible: ${visible.text}`);
     const optedOut = formatStatus(claudeStateWithExtraUsage(95), { displayMode: 'summary', statusMode: 'remaining', compactShowExtraUsage: false });
     assert.ok(!optedOut.text.includes(`${quotaIndicatorForRemaining(5)}5%`), `opted-out extra usage does not leak into the summary segment: ${optedOut.text}`);
-    assert.ok(optedOut.text.endsWith('+1 healthy'), 'the healthy quota windows collapse normally without the hidden meter');
+    assert.equal(optedOut.text, `C ${quotaIndicatorForRemaining(70)}`, 'the healthy quota windows collapse to alias and dot without the hidden meter');
   });
 });

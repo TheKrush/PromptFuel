@@ -101,7 +101,8 @@ describe('Antigravity current quota presentation', () => {
     assert.ok(compact.text.includes('AC '), `compact includes AC: ${compact.text}`);
 
     const summaryMode = formatStatus(states, { displayMode: 'summary', statusMode: 'remaining', normalizedSources: enabledSources });
-    assert.ok(summaryMode.text.includes('+1 healthy'), `AGY Gemini collapses while AGY Claude/GPT stays detailed: ${summaryMode.text}`);
+    assert.ok(summaryMode.text.includes('AG '), `AGY Gemini collapses to its short alias and dot: ${summaryMode.text}`);
+    assert.ok(!summaryMode.text.includes('healthy'), `no redundant healthy count suffix: ${summaryMode.text}`);
     assert.ok(summaryMode.text.includes('AC '), `at-risk pool keeps short label: ${summaryMode.text}`);
 
     const providers = buildUsageProviders({ states, enabledProviders: ['antigravity-gemini', 'antigravity-claude-gpt'], normalizedSources: enabledSources });

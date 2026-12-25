@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { formatStatus } from '../display/format';
+import { formatStatus, quotaIndicatorForRemaining } from '../display/format';
 import { buildRemoteStatusBarItems } from '../statusBarBuild';
 import { buildMachineSnapshot, writeMachineSnapshotToPath } from '../snapshot/writeMachineSnapshot';
 import { readMachineSnapshots } from '../snapshot/readMachineSnapshots';
@@ -199,7 +199,7 @@ describe('OpenAI credit display', () => {
     const summaryOn = { displayMode: 'summary', statusMode: 'remaining', compactShowCredits: true } as const;
     const healthy = formatStatus([state(credits(450.5))], summaryOn);
     assert.doesNotMatch(healthy.text, /\dcr/);
-    assert.ok(healthy.text.includes('+1 healthy'));
+    assert.equal(healthy.text, `X ${quotaIndicatorForRemaining(75)}`);
     assert.deepEqual(creditLines(healthy.tooltip), ['Codex OpenAI credits: 450.50']);
     const atRisk = formatStatus([{ ...state(credits(450.5)), fiveHour: { usedPercentage: 95 } }], summaryOn);
     assert.ok(atRisk.text.includes(' · 450cr'));

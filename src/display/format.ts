@@ -154,12 +154,6 @@ export function formatStatus(
   let text = localText && remoteText
     ? `${localText}${separator}${remoteText}`
     : localText || remoteText;
-  if (options.displayMode === 'summary') {
-    const collapsed = allProviders.filter(provider => provider.summaryCollapsed).length;
-    if (collapsed > 0) {
-      text = `${text} +${collapsed} healthy`;
-    }
-  }
 
   const remoteQuotaRows = remoteSources
     ? remoteSources.map(r => r.remoteQuotaData).filter((d): d is RemoteQuotaRow => d !== undefined)
@@ -332,13 +326,13 @@ function formatProviderSummaryStatus(
       worstIndex = index;
     }
   });
+  const label = formatProviderLabel(state, resolved, options);
   const worst = windows[worstIndex];
   const stale = isStaleReading(worst.value!, state);
   if (worstRemaining >= SUMMARY_HEALTHY_REMAINING_PERCENT && !stale) {
-    return { text: quotaIndicatorForRemaining(worstRemaining), collapsed: true };
+    return { text: `${label} ${quotaIndicatorForRemaining(worstRemaining)}`, collapsed: true };
   }
 
-  const label = formatProviderLabel(state, resolved, options);
   const emoji = quotaIndicatorForRemaining(worstRemaining);
   const shown = options.statusMode === 'remaining' ? worstRemaining : 100 - worstRemaining;
   const value = formatWindowPercent(shown, resolved.showPercentSymbol, options.statusMode === 'remaining');

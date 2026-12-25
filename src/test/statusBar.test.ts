@@ -309,7 +309,7 @@ describe('buildRemoteStatusBarItems', () => {
 describe('buildRemoteStatusBarItems summary density', () => {
   const watcherSources = { 'WATCHER/codex': { enabled: true, label: 'Codex · WATCHER', shortLabel: 'XW', statusBar: true } };
 
-  it('collapses a healthy remote source to its dot and marks it collapsed', () => {
+  it('collapses a healthy remote source to its alias and dot and marks it collapsed', () => {
     const items = buildRemoteStatusBarItems(
       [makeSnapshot('WATCHER', 'codex', 35, 40)],
       ['WATCHER/codex'],
@@ -319,7 +319,7 @@ describe('buildRemoteStatusBarItems summary density', () => {
     );
 
     assert.equal(items.length, 1);
-    assert.equal(items[0].text, quotaIndicatorForRemaining(60));
+    assert.equal(items[0].text, `XW ${quotaIndicatorForRemaining(60)}`);
     assert.equal(items[0].summaryCollapsed, true);
   });
 

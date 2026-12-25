@@ -80,7 +80,7 @@ export function buildRemoteStatusBarItems(
           ...(hasFiveHour ? [{ remaining: Math.max(0, 100 - (fiveHour as number)), resetEpoch: fiveHourResetEpoch }] : [])
         ].sort((left, right) => left.remaining - right.remaining)[0];
         if (worst && worst.remaining >= SUMMARY_HEALTHY_REMAINING_PERCENT && !snapshotStale) {
-          text = quotaIndicatorForRemaining(worst.remaining);
+          text = `${statusBarLabel} ${quotaIndicatorForRemaining(worst.remaining)}`;
           summaryCollapsed = true;
         } else if (worst) {
           const staleSuffix = snapshotStale ? STALE_MARK : '';

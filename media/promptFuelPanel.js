@@ -2528,6 +2528,16 @@
     }
     renderSourceModeControls(ctx);
     renderAtAGlanceTitle(sectionSourceFromProviderWindows(providers));
+    if (ctx && ctx.tabKey === 'antigravity') {
+      var detailsEl = byId('usageDetails');
+      if (detailsEl) {
+        detailsEl.innerHTML = '<section class="usage-details-section">' +
+          renderUsageSectionTitle('h4', 'usage-details-section-title', 'Usage History') +
+          '<div class="usage-empty">Historical usage analytics are not currently available for Antigravity. Only live quota windows are reported by the Antigravity CLI.</div>' +
+        '</section>';
+      }
+      return;
+    }
     renderUsageDetails(ctx && ctx.details, providers);
   }
 
@@ -2626,20 +2636,7 @@
     if (!providers || !providers.length) {
       return '<div class="usage-empty">No provider usage state is available yet.</div>';
     }
-    return '<div class="usage-glance-list">' + providers.map(renderGlanceRowWithMeters).join('') + '</div>';
-  }
-
-  // Provider tabs previously showed only 7d/5h, so Claude extra usage (and any other visible
-  // meter window) appeared on the Overview gauges but not on its own provider tab. The strip
-  // reuses the Overview's gauge renderer for the same windows the Overview shows as reserves.
-  function renderGlanceRowWithMeters(provider) {
-    var row = renderGlanceRow(provider);
-    var windows = provider.windows || [];
-    var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
-    var meterStrip = meters.length
-      ? '<div class="usage-glance-meter-row">' + meters.map(function (w) { return renderGauge(w, w.label); }).join('') + '</div>'
-      : '';
-    return '<div class="usage-glance-group' + (meters.length ? ' has-meters' : '') + '">' + row + meterStrip + '</div>';
+    return '<div class="usage-glance-list">' + providers.map(renderGlanceRow).join('') + '</div>';
   }
 
   function renderGlanceRow(provider) {
@@ -2647,19 +2644,29 @@
     var windows = provider.windows || [];
     var cells = renderGlanceWindowCells(glanceWindowByKey(windows, 'sevenDay'), '7d') +
       renderGlanceWindowCells(glanceWindowByKey(windows, 'fiveHour'), '5h');
+    var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
+
+    var extraTitle = '';
+    var metersHtml = meters.map(function (w) {
+      var statusText = !w.available || typeof w.remainingPercent !== 'number'
+        ? w.label + ': unavailable'
+        : w.label + ': ' + Math.round(w.remainingPercent) + '% left' + (w.health === 'stale' ? ' ~' : '');
+      extraTitle += '\n' + statusText + (w.healthDetail ? ' (' + w.healthDetail + ')' : '');
+      return '<div class="usage-glance-credits">' + esc(statusText) + '</div>';
+    }).join('');
 
     var creditsTitle = '';
     var creditsHtml = '';
     if (typeof provider.credits === 'number') {
-      creditsTitle = '\nCredits (purchased): ' + provider.credits.toFixed(2) + ' \u00b7 ' + creditsObservedText(provider);
+      creditsTitle = '\nCredits (purchased): ' + provider.credits.toFixed(2) + ' cr \u00b7 ' + creditsObservedText(provider);
       creditsHtml = '<div class="usage-glance-credits">' +
-        esc(provider.credits.toFixed(2) + 'cr' + (provider.creditsStale ? ' ~' : '')) +
+        esc(provider.credits.toFixed(2) + ' cr' + (provider.creditsStale ? ' ~' : '')) +
         ' <span class="usage-glance-credits-age">\u00b7 ' + esc(creditsShortAge(provider)) + '</span>' +
       '</div>';
     }
 
     return '<div class="usage-glance-row" data-glance-row="provider">' +
-      '<div class="usage-glance-cell usage-glance-label usage-glance-col-provider" data-glance-col="provider" title="' + escAttr(label + creditsTitle) + '">' + esc(label) + creditsHtml + '</div>' +
+      '<div class="usage-glance-cell usage-glance-label usage-glance-col-provider" data-glance-col="provider" title="' + escAttr(label + extraTitle + creditsTitle) + '">' + esc(label) + metersHtml + creditsHtml + '</div>' +
       cells +
     '</div>';
   }
