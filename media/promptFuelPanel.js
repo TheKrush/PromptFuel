@@ -2281,6 +2281,23 @@
       + '<button type="button" class="btn-secondary" data-extra-action="openSettings">Alert settings</button></div>';
   }
 
+  // OpenCode telemetry tab: recorded harness consumption, separate from provider quota tabs.
+  // Independent counters only; the model never carries a combined total or billable value.
+  function renderOpenCodeTelemetryTab(telemetry) {
+    if (!telemetry) { return ''; }
+    var html = '<h3 class="usage-section-title">OpenCode consumption</h3>';
+    if (!telemetry.available) {
+      return html
+        + '<div class="usage-empty">' + esc(telemetry.reasonLabel || 'OpenCode telemetry is unavailable.') + '</div>'
+        + '<p class="muted">' + esc(telemetry.observedLabel || 'observation time unknown') + '</p>'
+        + '<p class="muted">' + esc(telemetry.basisNote) + '</p>';
+    }
+    return html
+      + '<p class="muted">Read-only from local OpenCode session records; ' + esc(telemetry.observedLabel) + '.</p>'
+      + renderMetricGrid(telemetry.cards, 'No OpenCode telemetry is available.')
+      + '<p class="muted">' + esc(telemetry.basisNote) + '</p>';
+  }
+
   var bonusFuelOpenSections = { history: false, dismissed: false };
 
   function actionButton(action, text, value, extraClass) {
@@ -2478,7 +2495,8 @@
 
   var extraTabRenderers = {
     refills: function (model) { return model.refills ? renderRefillsTab(model.refills) : ''; },
-    bonusFuel: function (model) { return model.bonusFuel ? renderBonusFuelTab(model.bonusFuel) : ''; }
+    bonusFuel: function (model) { return model.bonusFuel ? renderBonusFuelTab(model.bonusFuel) : ''; },
+    opencode: function (model) { return model.openCodeTelemetry ? renderOpenCodeTelemetryTab(model.openCodeTelemetry) : ''; }
   };
 
   /** Tabs that are not per-provider usage replace the usage sections while selected. */

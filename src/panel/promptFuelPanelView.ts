@@ -21,6 +21,7 @@ export function buildPromptFuelPanelHtml(cssUri: string, scriptUri: string, cspS
   <button class="tab" data-tab="usage" data-provider-tab="codex" role="tab" aria-selected="false">Codex</button>
   <button class="tab" data-tab="usage" data-provider-tab="antigravity" role="tab" aria-selected="false">Antigravity</button>
   <button class="tab" data-tab="usage" data-provider-tab="openai" role="tab" aria-selected="false">OpenAI Analytics</button>
+  <button class="tab" data-tab="usage" data-provider-tab="opencode" role="tab" aria-selected="false">OpenCode</button>
   <button class="tab" data-tab="usage" data-provider-tab="refills" role="tab" aria-selected="false">Refills</button>
   <button class="tab" data-tab="usage" data-provider-tab="bonusFuel" role="tab" aria-selected="false">Bonus Fuel</button>
 </div>

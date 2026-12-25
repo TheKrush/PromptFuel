@@ -19,6 +19,7 @@ const WRITABLE: Readonly<Record<string, Check>> = {
   'statusBarCompactShowCredits': flag,
   'statusBarCompactShowExtraUsage': flag,
   'sidebarShowSourceTags': flag,
+  'opencode.enabled': flag,
   'weekStartsOn': oneOf('sunday', 'monday', 'saturday'),
   'refreshIntervalMinutes': numberIn(1, 1440),
   'showExtraUsage': flag,

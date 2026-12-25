@@ -60,6 +60,7 @@ const expectedSettingKeys = [
   'promptFuel.statusBarCompactShowCredits',
   'promptFuel.statusBarCompactShowExtraUsage',
   'promptFuel.sidebarShowSourceTags',
+  'promptFuel.opencode.enabled',
   'promptFuel.snapshot.enabled',
   'promptFuel.snapshot.machineLabel',
   'promptFuel.snapshot.foldedMachines',

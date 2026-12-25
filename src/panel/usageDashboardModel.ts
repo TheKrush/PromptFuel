@@ -29,6 +29,7 @@ import { buildClaudeHistoryChart, buildCodexHistoryChart, buildCombinedHistoryCh
 import { buildClaudeModelDistribution, buildCodexModelDistribution } from './dashboard/modelDistribution';
 import { annotateSourceConfidence } from './dashboard/sourceConfidence';
 import type { OpenAiAnalyticsDashboardModel } from './dashboard/openAiAnalyticsDashboard';
+import type { OpenCodeTelemetryDashboardModel } from './dashboard/openCodeTelemetryDashboard';
 import { quotaWindowIsFresh } from '../quota/windowFreshness';
 import { formatHistoryProgressNote, type ProviderHistoryProgress } from '../providers/progressiveHistory';
 import { buildRefillView, type RefillScheduleInput, type RefillView } from '../refills/view';
@@ -57,6 +58,11 @@ export interface UsageDashboardModel {
    * data source: never merged into providers/details or local Codex totals.
    */
   openaiAnalytics?: OpenAiAnalyticsDashboardModel;
+  /**
+   * Recorded OpenCode session consumption for the OpenCode tab. A harness data
+   * source: never merged into providers/details or subscription totals.
+   */
+  openCodeTelemetry?: OpenCodeTelemetryDashboardModel;
   refills?: RefillView;
   bonusFuel?: BonusFuelView;
 }
@@ -330,6 +336,8 @@ export interface BuildUsageDashboardModelOptions {
   meterVisibility?: MeterVisibilityPolicy;
   /** Pre-built OpenAI Analytics tab view model; its presence adds the tab. */
   openaiAnalytics?: OpenAiAnalyticsDashboardModel;
+  /** Pre-built OpenCode telemetry tab view model; its presence adds the tab. */
+  openCodeTelemetry?: OpenCodeTelemetryDashboardModel;
   bonusFuel?: BonusFuelView;
   /** Recorded refill events and alert choices; omitted where refills are not shown. */
   refills?: { events: RefillEvent[]; prefs: { fiveHour: boolean; sevenDay: boolean; mutedInWindow: boolean } };
@@ -367,7 +375,8 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     weekStartsOn,
     historyProgress,
     meterVisibility,
-    openaiAnalytics
+    openaiAnalytics,
+    openCodeTelemetry
   } = options;
   const ep = enabledProviders ? new Set(enabledProviders) : new Set(states.map(s => s.provider));
   const hasRemoteClaude = Boolean(
@@ -413,7 +422,14 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     ? allProviders.filter(p => p.provider === scopedToProvider)
     : allProviders;
 
-  const tabs = buildProviderTabs(claudeEnabled, codexEnabled, allProviders, normalizedSources, Boolean(openaiAnalytics) && codexEnabled && !scopedToProvider);
+  const tabs = buildProviderTabs(
+    claudeEnabled,
+    codexEnabled,
+    allProviders,
+    normalizedSources,
+    Boolean(openaiAnalytics) && codexEnabled && !scopedToProvider,
+    Boolean(openCodeTelemetry) && !scopedToProvider
+  );
 
   const model: UsageDashboardModel = {
     generatedAtIso: new Date().toISOString(),
@@ -425,7 +441,8 @@ export function buildUsageDashboardModel(options: BuildUsageDashboardModelOption
     weekStartsOn: weekStartsOn ?? 0,
     ...(historyProgress && historyProgress.length > 0 ? { historyProgress } : {}),
     ...(historyProgress && historyProgress.length > 0 ? { historyProgressNote: formatHistoryProgressNote(historyProgress) } : {}),
-    ...(openaiAnalytics ? { openaiAnalytics } : {})
+    ...(openaiAnalytics ? { openaiAnalytics } : {}),
+    ...(openCodeTelemetry ? { openCodeTelemetry } : {})
   };
 
   if (options.refills) {
@@ -467,7 +484,8 @@ function buildProviderTabs(
   codexEnabled: boolean,
   allProviders: UsageDashboardProvider[],
   normalizedSources?: Record<string, SourceConfigEntry>,
-  includeOpenAiTab = false
+  includeOpenAiTab = false,
+  includeOpenCodeTab = false
 ): UsageDashboardTab[] {
   const tabs: UsageDashboardTab[] = [
     { key: 'overview', label: 'Overview', isDefault: true }
@@ -504,6 +522,10 @@ function buildProviderTabs(
 
   if (includeOpenAiTab && !seen.has('openai')) {
     tabs.push({ key: 'openai', label: 'OpenAI Analytics' });
+  }
+
+  if (includeOpenCodeTab && !seen.has('opencode')) {
+    tabs.push({ key: 'opencode', label: 'OpenCode' });
   }
 
   return tabs;

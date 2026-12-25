@@ -181,6 +181,11 @@
     settingToggle(model, 'bonusFuel.notifications', 'Popup alerts for announcements and expiry reminders')
   ];
 
+  const opencodeControls = model => [
+    note('Aggregate session consumption recorded by OpenCode, read-only from its local database. No credentials or conversation content are accessed, and OpenCode usage is never added to Claude, Codex, or Antigravity subscription totals.'),
+    settingToggle(model, 'opencode.enabled', 'Show the OpenCode consumption dashboard tab')
+  ];
+
   function meterControls(model) {
     const chosen = () => model.meters.filter(m => !m.extra && m.selected).map(m => m.id);
     return [
@@ -208,6 +213,7 @@
         ...section('Refresh', refreshControls(model)),
         ...section('Refill notifications', refillControls(model)),
         ...section('Bonus Fuel', bonusControls(model)),
+        ...section('OpenCode telemetry', opencodeControls(model)),
         ...section('Usage meters', meterControls(model)),
         ...section('Snapshots and environments',
           settingToggle(model, 'snapshot.enabled', 'Write snapshots (including the compact file for agents)'),

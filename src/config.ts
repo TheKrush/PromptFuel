@@ -39,6 +39,8 @@ export interface PromptFuelConfig {
   statusBarCompactShowExtraUsage: boolean;
   /** Shows the local/imported tag next to each Fuel sidebar source when true (default). */
   sidebarShowSourceTags: boolean;
+  /** `promptFuel.opencode.enabled` (default false): opt-in OpenCode consumption telemetry dashboard tab. */
+  opencodeTelemetryEnabled: boolean;
   statusMode: 'remaining' | 'used';
   freshResetToleranceSeconds: number;
   snapshot: SnapshotConfig;
@@ -82,6 +84,8 @@ export function getConfig(): PromptFuelConfig {
   const statusBarCompactShowCredits = cfg.get<boolean>('statusBarCompactShowCredits') ?? true;
   const statusBarCompactShowExtraUsage = cfg.get<boolean>('statusBarCompactShowExtraUsage') ?? true;
   const sidebarShowSourceTags = cfg.get<boolean>('sidebarShowSourceTags') ?? true;
+  // Opt-in by default-off: no OpenCode database access happens until the user enables the tab.
+  const opencodeTelemetryEnabled = cfg.get<boolean>('opencode.enabled') ?? false;
   const statusBarClickAction = normalizeStatusBarClickAction(cfg.get<unknown>('statusBarClickAction'));
 
   const rawSources = resolveConfiguredSourcesFromInspection(
@@ -112,6 +116,7 @@ export function getConfig(): PromptFuelConfig {
     statusBarCompactShowCredits,
     statusBarCompactShowExtraUsage,
     sidebarShowSourceTags,
+    opencodeTelemetryEnabled,
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {

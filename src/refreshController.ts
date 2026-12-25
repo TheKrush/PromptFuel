@@ -31,6 +31,8 @@ import { getNextResetRefreshPlan, type ResetRefreshPlan } from './quota/resetRef
 import { isUsageDashboardOpen, postUsageDashboardRefreshIfOpen } from './panel/promptFuelPanel';
 import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
+import { buildOpenCodeTelemetryDashboard } from './panel/dashboard/openCodeTelemetryDashboard';
+import { readOpenCodeSessionUsage } from './providers/opencodeSessionUsage';
 import { getOpenAiAnalyticsSnapshot } from './providers/openAiAnalyticsController';
 import {
   buildDiscoveredRemoteGroups,
@@ -869,7 +871,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         codexEnabled: effectiveProviders.includes('codex'),
         accountLabel: cfg.normalizedSources.codex?.label,
         liveQuota: liveQuotaFromProviderStates(latest.providerStates)
-      })
+      }),
+      openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
   }
@@ -1068,7 +1071,8 @@ function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHist
         codexEnabled: cfg.enabledProviders.includes('codex'),
         accountLabel: cfg.normalizedSources.codex?.label,
         liveQuota: liveQuotaFromProviderStates(latest.providerStates)
-      })
+      }),
+      openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
     });
     postUsageDashboardRefreshIfOpen(usageDashboardModel);
   }

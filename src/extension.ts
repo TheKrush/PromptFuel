@@ -15,6 +15,8 @@ import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView,
 import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
 import { buildUsageDashboardModel, buildUsageProviders, type UsageDashboardModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
+import { buildOpenCodeTelemetryDashboard } from './panel/dashboard/openCodeTelemetryDashboard';
+import { readOpenCodeSessionUsage } from './providers/opencodeSessionUsage';
 import {
   loadOpenAiAnalyticsCache,
   refreshOpenAiAnalytics,
@@ -222,7 +224,8 @@ function dashboardModel(): UsageDashboardModel {
       codexEnabled: cfg.enabledProviders.includes('codex'),
       accountLabel: cfg.normalizedSources.codex?.label,
       liveQuota: liveQuotaFromProviderStates(state.providerStates)
-    })
+    }),
+    openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
   });
 }
 
