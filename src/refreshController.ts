@@ -908,8 +908,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
       Object.keys(historyData).length > 0 ? historyData : undefined,
       async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
       onPhase
-    ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
-  });
+    ).then(logHistoryDiagnosticsOnce);
+  }).catch(err => logSwallowedError('snapshot write', err));
   if (!options.skipSnapshotWrite) {
     trace.enter('snapshotWrite');
     await writeLatestSnapshot(trace.enter);
