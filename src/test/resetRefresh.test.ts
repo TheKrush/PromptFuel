@@ -95,22 +95,27 @@ describe('reset refresh planning', () => {
 });
 
 describe('scheduling the refresh at a reset', () => {
-  const refreshWithResetIn = async (days: number, waitMs: number) => {
+  it('never waits longer than a timer can, because Node would then refresh at once', async t => {
     const harness = await createControllerHarness();
     try {
-      await harness.writeClaudeCredentials({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 24 * 3_600_000 } });
-      const resets_at = new Date(Date.now() + days * 24 * 3_600_000).toISOString();
-      harness.setReply({ status: 200, body: { five_hour: { utilization: 5, resets_at: null }, seven_day: { utilization: 10, resets_at } } });
+      const delays: number[] = [];
+      const original = globalThis.setTimeout;
+      t.mock.method(globalThis, 'setTimeout', ((run: () => void, delay = 0) => {
+        delays.push(delay);
+        return original(run, delay);
+      }) as typeof setTimeout);
+      const DAY = 24 * 3_600_000;
+      await harness.writeClaudeCredentials({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + DAY } });
+      harness.setReply({ status: 200, body: {
+        five_hour: { utilization: 5, resets_at: null },
+        seven_day: { utilization: 10, resets_at: new Date(Date.now() + 60 * DAY).toISOString() }
+      } });
       await harness.controller.refreshManually();
-      assert.equal(harness.requests.length, 1);
-      await new Promise(resolve => setTimeout(resolve, waitMs));
-      return harness.requests.length;
+      const longest = Math.max(...delays);
+      assert.ok(longest > 20 * DAY, 'the reset is scheduled');
+      assert.ok(longest < 2 ** 31, `${longest} ms is too long for a timer`);
     } finally {
       await harness.dispose();
     }
-  };
-
-  it('does not ask again at once when the reset is further away than a timer can wait', async () => {
-    assert.equal(await refreshWithResetIn(60, 300), 1);
   });
 });
