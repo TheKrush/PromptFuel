@@ -91,7 +91,7 @@ describe('history cache store', () => {
     return path.join(tmpDir, name, HISTORY_CACHE_STORE_FILE);
   }
 
-  it('16. saves then loads both provider caches round-trip', async () => {
+  it('saves then loads both provider caches round-trip', async () => {
     const file = storePath('roundtrip');
     const claude = populatedClaudeCache();
     const codex = populatedCodexCache();
@@ -121,7 +121,7 @@ describe('history cache store', () => {
     assert.equal(codexEntry.contribution.days.get('2026-05-15')!.correlatedTurns, 1);
   });
 
-  it('17. load returns empty caches when the store file is absent', async () => {
+  it('load returns empty caches when the store file is absent', async () => {
     const file = storePath('absent');
     const loaded = await loadHistoryCacheStore(file, { scannerRevision: REVISION });
     assert.equal(loaded.loaded, false);
@@ -130,7 +130,7 @@ describe('history cache store', () => {
     assert.equal(loaded.codex.entries.size, 0);
   });
 
-  it('18. load discards the store on an unsupported schema version', async () => {
+  it('load discards the store on an unsupported schema version', async () => {
     const file = storePath('version');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, JSON.stringify({ ...parsedStore(), version: HISTORY_CACHE_STORE_VERSION + 1 }), 'utf8');
@@ -140,7 +140,7 @@ describe('history cache store', () => {
     assert.equal(loaded.claude.entries.size, 0);
   });
 
-  it('19. load discards the store on a scanner revision mismatch', async () => {
+  it('load discards the store on a scanner revision mismatch', async () => {
     const file = storePath('revision');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, JSON.stringify({ ...parsedStore(), scannerRevision: 'other-rev' }), 'utf8');
@@ -150,7 +150,7 @@ describe('history cache store', () => {
     assert.equal(loaded.claude.entries.size, 0);
   });
 
-  it('20. load discards the store on corrupt JSON', async () => {
+  it('load discards the store on corrupt JSON', async () => {
     const file = storePath('corrupt');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, '{ not valid json', 'utf8');
@@ -160,7 +160,7 @@ describe('history cache store', () => {
     assert.equal(loaded.claude.entries.size, 0);
   });
 
-  it('21. load discards the store on a structurally incompatible entry', async () => {
+  it('load discards the store on a structurally incompatible entry', async () => {
     const file = storePath('incompatible');
     await fs.mkdir(path.dirname(file), { recursive: true });
     const store = parsedStore();
@@ -173,7 +173,7 @@ describe('history cache store', () => {
     assert.equal(loaded.codex.entries.size, 0);
   });
 
-  it('21b. load discards the store on a negative numeric field', async () => {
+  it('load discards the store on a negative numeric field', async () => {
     const file = storePath('negative');
     await fs.mkdir(path.dirname(file), { recursive: true });
     const store = parsedStore();
@@ -186,7 +186,7 @@ describe('history cache store', () => {
     assert.equal(loaded.codex.entries.size, 0);
   });
 
-  it('22. saving identical content does not rewrite the store', async () => {
+  it('saving identical content does not rewrite the store', async () => {
     const file = storePath('dedup');
     const claude = populatedClaudeCache();
     const codex = populatedCodexCache();
@@ -201,7 +201,7 @@ describe('history cache store', () => {
     assert.equal(stat2.mtimeMs, oldStamp.getTime(), 'identical payload must skip the write');
   });
 
-  it('23. save leaves no temp file behind after success', async () => {
+  it('save leaves no temp file behind after success', async () => {
     const dir = path.join(tmpDir, 'no-temp');
     const file = storePath('no-temp');
     await saveHistoryCacheStore(file, populatedClaudeCache(), populatedCodexCache(), REVISION);
@@ -209,7 +209,7 @@ describe('history cache store', () => {
     assert.deepEqual(leftovers, []);
   });
 
-  it('24. a store-reloaded cache reuses contributions without rescanning', async () => {
+  it('a store-reloaded cache reuses contributions without rescanning', async () => {
     const dir = path.join(tmpDir, 'reuse');
     await fs.mkdir(path.join(dir, 'proj', 's1'), { recursive: true });
     const ts = new Date(2026, 4, 15, 10, 0, 0).toISOString();
@@ -234,7 +234,7 @@ describe('history cache store', () => {
     assert.strictEqual(entryAfter.contribution, cachedEntry.contribution, 'reader must reuse the store-loaded contribution');
   });
 
-  it('25. a file deleted from disk drops out of the next persisted store round trip', async () => {
+  it('a file deleted from disk drops out of the next persisted store round trip', async () => {
     const dir = path.join(tmpDir, 'delete-roundtrip');
     await fs.mkdir(path.join(dir, 'proj', 's1'), { recursive: true });
     const ts = new Date(2026, 4, 15, 10, 0, 0).toISOString();

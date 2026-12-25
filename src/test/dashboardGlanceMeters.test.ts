@@ -1,11 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { buildUsageProviders } from '../panel/usageDashboardModel';
+import { buildUsageDashboardModel, buildUsageProviders } from '../panel/usageDashboardModel';
 import { snapshotProviderToDashboardProvider } from '../snapshot/readMachineSnapshots';
 import type { SnapshotProviderUsageV2 } from '../snapshot/types';
 import type { ProviderUsageState, UsageMeter } from '../types';
+import { openDashboardPage } from './support/dashboardHarness';
 
 function claudeStateWithExtraUsage(meters?: UsageMeter[]): ProviderUsageState {
   const reset = Math.floor(Date.now() / 1000) + 86_400;
@@ -78,24 +77,24 @@ describe('provider tab meter visibility', () => {
     assert.equal(providers[1].windows.find(w => w.key === 'meter:extra_usage')?.health, 'stale');
   });
 
-  it('renders additional capacity inline under each source label and keeps Antigravity history honest', () => {
-    const js = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'promptFuelPanel.js'), 'utf8');
-    const css = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'promptFuelPanel.css'), 'utf8');
-    assert.ok(!js.includes('renderGlanceRowWithMeters'), 'full-width glance meter strip is removed');
-    assert.ok(!js.includes('usage-glance-meter-row'), 'full-width meter row class is removed');
-    assert.ok(!css.includes('.usage-glance-group{'), 'obsolete subgrid group CSS is removed');
+  it('shows the meter beside its source, and leaves out one that was never used', () => {
+    const page = openDashboardPage();
+    const meter = (usedPercentage?: number): UsageMeter => ({ id: 'extra_usage', label: 'Extra usage', scope: 'account', window: { usedPercentage } });
+    const show = (usedPercentage?: number) => page.show(buildUsageDashboardModel({ states: [claudeStateWithExtraUsage([meter(usedPercentage)])] }));
+    show(81);
+    page.open('claude');
+    assert.match(page.text(), /Claude Extra usage: 19% left/);
+    assert.match(page.text(), /7d 65%.* 5h 80%/);
+    show(undefined);
+    assert.doesNotMatch(page.text(), /Extra usage/);
+  });
 
-    const rowStart = js.indexOf('function renderGlanceRow(');
-    const rowBody = js.slice(rowStart, rowStart + 1800);
-    assert.ok(rowBody.includes("credits.toFixed(2) + ' cr'"), 'Codex credits include a space before cr');
-    assert.ok(rowBody.includes("w.key !== 'sevenDay' && w.key !== 'fiveHour'"), 'meter selection matches the Overview reserve predicate');
-    assert.ok(rowBody.includes('usage-glance-credits'), 'extra usage renders inline beneath the associated source label');
-    assert.ok(rowBody.includes("'% left'"), 'extra usage uses concise remaining-percentage text');
-    assert.ok(rowBody.includes('unavailable'), 'unavailable extra usage remains explicit');
-
-    const dashStart = js.indexOf('function renderDashboardForSources(');
-    const dashBody = js.slice(dashStart, dashStart + 1200);
-    assert.ok(dashBody.includes("ctx.tabKey === 'antigravity'"), 'Antigravity tab handles history explicitly');
-    assert.ok(dashBody.includes('Historical usage analytics are not currently available for Antigravity.'), 'Antigravity tab explains history unavailability');
+  it('shows Antigravity pools on their own tab and says that they have no usage history', () => {
+    const page = openDashboardPage();
+    page.show(buildUsageDashboardModel({ states: [{ ...claudeStateWithExtraUsage(), provider: 'antigravity-gemini' }] }));
+    assert.deepEqual(page.tabs(), ['overview', 'antigravity']);
+    page.open('antigravity');
+    assert.match(page.text(), /AGY Gemini 7d 65%.* 5h 80%/);
+    assert.match(page.text(), /Historical usage analytics are not currently available for Antigravity\./);
   });
 });

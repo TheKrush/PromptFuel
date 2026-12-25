@@ -15,6 +15,9 @@ import {
 import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
 import { SETTING_KEYS, validSettingUpdate } from '../panel/settingsModel';
 import type { ProviderUsageState } from '../types';
+import { openDashboardPage } from './support/dashboardHarness';
+import { activateExtension } from './support/extensionHarness';
+import { openSetupPage } from './support/setupHarness';
 
 const now = Date.now();
 const resetEpoch = Math.floor((now + 90 * 60 * 1000) / 1000);
@@ -206,26 +209,56 @@ describe('OpenCode telemetry settings and rendering contract', () => {
     assert.equal(setting.default, false, 'OpenCode telemetry is opt-in');
   });
 
-  it('renders the tab through the extra-tab registry with honest states', () => {
-    const viewSource = readRepoFile('src', 'panel', 'promptFuelPanelView.ts');
-    assert.match(viewSource, /data-provider-tab="opencode"[^>]*>OpenCode<\/button>/, 'the OpenCode tab button is declared');
-
-    const panelSource = readRepoFile('media', 'promptFuelPanel.js');
-    assert.match(panelSource, /opencode: function \(model\) \{ return model\.openCodeTelemetry \? renderOpenCodeTelemetryTab\(model\.openCodeTelemetry\) : ''; \}/, 'the tab dispatches through the extra-tab registry');
-    const rendererStart = panelSource.indexOf('function renderOpenCodeTelemetryTab');
-    assert.ok(rendererStart > 0, 'the renderer exists');
-    const rendererBody = panelSource.slice(rendererStart, rendererStart + 900);
-    assert.ok(rendererBody.includes('renderMetricGrid(telemetry.cards'), 'the renderer reuses the shared metric grid');
-    assert.ok(rendererBody.includes("telemetry.reasonLabel || 'OpenCode telemetry is unavailable.'"), 'unavailable states render the fixed human label');
-    assert.ok(rendererBody.includes('telemetry.basisNote'), 'the provenance and separation note renders');
-    assert.ok(rendererBody.includes('telemetry.observedLabel'), 'observation recency renders');
-    assert.ok(rendererBody.includes('esc(telemetry.reasonLabel'), 'model text is escaped, never parsed as HTML');
+  it('fills its tab with the totals, their age and where they come from', () => {
+    const page = openDashboardPage();
+    page.show(buildUsageDashboardModel({ states: [providerState('claude')], openCodeTelemetry: buildOpenCodeTelemetryDashboard(okSummary()) }));
+    page.open('opencode');
+    const telemetry = buildOpenCodeTelemetryDashboard(okSummary());
+    for (const card of telemetry.cards) assert.ok(page.text().includes(`${card.label} ${card.value}`), card.label);
+    assert.match(page.text(), /Read-only from local OpenCode session records; .*5m ago/);
+    assert.ok(page.text().includes(OPENCODE_BASIS_NOTE));
+    page.open('claude');
+    assert.doesNotMatch(page.text(), /OpenCode/);
   });
 
-  it('exposes the opt-in toggle on the graphical settings page', () => {
-    const setupSource = readRepoFile('media', 'setupPanel.js');
-    assert.ok(setupSource.includes("settingToggle(model, 'opencode.enabled'"), 'the settings page has an OpenCode toggle');
-    assert.ok(setupSource.includes("'OpenCode telemetry'"), 'the toggle has its own section');
-    assert.ok(setupSource.includes('never added to Claude, Codex, or Antigravity subscription totals'), 'the page states the separation contract');
+  it('says why there is nothing to show, without treating the reason as markup', () => {
+    const page = openDashboardPage();
+    const telemetry = buildOpenCodeTelemetryDashboard({ status: 'unavailable', reason: 'database-not-found', observedAtEpochMs: now } as OpenCodeSessionUsageResult);
+    page.show(buildUsageDashboardModel({ states: [], openCodeTelemetry: telemetry }));
+    page.open('opencode');
+    assert.ok(page.text().includes(telemetry.reasonLabel!));
+    page.show(buildUsageDashboardModel({ states: [], openCodeTelemetry: { ...telemetry, reasonLabel: '<img src=x>' } }));
+    assert.doesNotMatch(page.html(), /<img/);
+    assert.ok(page.text().includes('<img src=x>'));
+  });
+
+  it('is turned on from the settings page, and nothing opens the database before that', async () => {
+    let reads = 0;
+    const extension = await activateExtension({
+      settings: {},
+      modules: { './providers/opencodeSessionUsage': load => ({ ...load() as object, readOpenCodeSessionUsage: () => { reads++; return okSummary(); } }) }
+    });
+    try {
+      await extension.run('promptFuel.openDashboard');
+      await extension.controller.refreshManually();
+      const shown = () => extension.panel('promptFuelPanel').last('usageDashboardModel')?.model;
+      assert.equal(reads, 0);
+      assert.equal(shown().openCodeTelemetry, undefined);
+
+      await extension.run('promptFuel.openSettings');
+      const host = extension.panel('promptFuelSetup');
+      const settings = openSetupPage();
+      await host.send(settings.posted[0]);
+      for (const message of host.posted) settings.receive(message);
+      assert.match(settings.text(), /never added to Claude, Codex, or Antigravity subscription totals/);
+      const request = settings.change(settings.control('Show the OpenCode consumption dashboard tab'), true);
+      await host.send(request);
+      assert.equal(extension.settings['opencode.enabled'], true);
+      await extension.controller.refreshManually();
+      assert.ok(reads > 0);
+      assert.equal(shown().openCodeTelemetry.available, true);
+    } finally {
+      await extension.dispose();
+    }
   });
 });

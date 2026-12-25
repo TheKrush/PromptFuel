@@ -13,7 +13,7 @@ function makeState(usedPercentage) {
     stale: false,
     lastUpdatedEpochMs: Date.now(),
     sevenDay: { usedPercentage },
-    fiveHour: { usedPercentage: 50 }
+    fiveHour: { usedPercentage }
   };
 }
 
@@ -21,6 +21,7 @@ function main() {
   const repoRoot = path.resolve(__dirname, '..');
   const { quotaLevelForRemaining } = require(path.join(repoRoot, 'out', 'display', 'format.js'));
   const { buildUsageDashboardModel } = require(path.join(repoRoot, 'out', 'panel', 'usageDashboardModel.js'));
+  const { openDashboardPage } = require(path.join(repoRoot, 'out', 'test', 'support', 'dashboardHarness.js'));
 
   const cases = [
     { remaining: 95, level: 'purple' },
@@ -37,16 +38,15 @@ function main() {
     { remaining: 0, level: 'red' }
   ];
 
+  const page = openDashboardPage();
   for (const testCase of cases) {
     const model = buildUsageDashboardModel({ states: [makeState(100 - testCase.remaining)] });
     const window = model.providers[0].windows.find(w => w.key === 'sevenDay');
     assert.equal(quotaLevelForRemaining(testCase.remaining), testCase.level, `${testCase.remaining}% remaining resolves expected dot level`);
     assert.equal(window.level, testCase.level, `${testCase.remaining}% remaining dashboard window reuses dot level`);
+    page.show(model);
+    assert.ok(page.html().includes(`usage-progress-fill level-${testCase.level}`), `${testCase.remaining}% remaining colors its bar`);
   }
-
-  const panelScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
-  assert.match(panelScript, /var levelClass = window\.level \? ' level-' \+ window\.level : '';/, 'quota window renderer derives level-* class from model level');
-  assert.match(panelScript, /usage-progress-fill' \+ levelClass/, 'usage progress fill receives the resolved level class');
 
   // Snapshot-derived providers use the same level scale
   const { snapshotProviderToDashboardProvider } = require(path.join(repoRoot, 'out', 'snapshot', 'readMachineSnapshots.js'));
@@ -71,12 +71,6 @@ function main() {
   for (const level of cases.map(testCase => testCase.level)) {
     assert.match(styles, new RegExp(`\\.usage-progress-fill\\.level-${level}\\s*\\{`), `usage progress fill has level-${level} styling`);
   }
-
-  assert.match(
-    fs.readFileSync(path.join(repoRoot, 'src', 'display', 'format.ts'), 'utf8'),
-    /function quotaIndicatorForRemaining[\s\S]*quotaLevelForRemaining\(remainingPercent, unavailable\)/,
-    'dot indicator uses the shared quota level resolver'
-  );
 
   console.log('PASS: Usage dashboard quota bar levels match quota dot levels.');
 }

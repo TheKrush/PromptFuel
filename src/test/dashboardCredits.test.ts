@@ -1,11 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { buildUsageProviders } from '../panel/usageDashboardModel';
+import { buildUsageDashboardModel, buildUsageProviders } from '../panel/usageDashboardModel';
 import { snapshotProviderToDashboardProvider } from '../snapshot/readMachineSnapshots';
 import type { SnapshotProviderUsageV2 } from '../snapshot/types';
 import type { ProviderUsageState } from '../types';
+import { openDashboardPage } from './support/dashboardHarness';
 
 function codexState(openAiCredits: ProviderUsageState['openAiCredits'], overrides: Partial<ProviderUsageState> = {}): ProviderUsageState {
   return {
@@ -81,14 +80,17 @@ describe('dashboard credit visibility (#19)', () => {
     assert.equal(aged.creditsStale, true, 'an imported stale snapshot balance is marked stale');
   });
 
-  it('renders the balance with its own observed time on provider tabs and gauge cards', () => {
-    // Rendering contract, in the source-reading style of dashboardPublish.test.ts: the dashboard
-    // webview must consume creditsObservedAtEpochMs/creditsStale next to the balance, not the
-    // snapshot Updated time (the #19 complaint).
-    const js = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'promptFuelPanel.js'), 'utf8');
-    assert.ok(js.includes('usage-glance-credits'), 'provider-tab glance rows render the credit balance');
-    assert.ok(js.includes('creditsObservedText(provider)'), 'the balance renders its own observed text');
-    assert.ok(js.includes('usage-gauge-credits-age'), 'gauge-card credit heads render the observed age');
-    assert.ok(js.includes('creditsShortAge'), 'compact observed ages render on tab rows');
+  it('shows the balance with its own age on the overview and the provider tab, however fresh the quota is', () => {
+    const page = openDashboardPage();
+    const state = codexState({ balance: 17.5, observedAtEpochMs: Date.now() - 3 * 60 * 60_000, availability: 'stale' });
+    page.show(buildUsageDashboardModel({ states: [state] }));
+    assert.match(page.text(), /Credits \(purchased\) 17\.50 observed 3h ago \u00B7 stale/);
+    page.open('codex');
+    assert.match(page.text(), /17\.50 cr ~ \u00B7 3h/);
+
+    page.show(buildUsageDashboardModel({ states: [codexState({ balance: 17.5, observedAtEpochMs: Date.now(), availability: 'live' })] }));
+    assert.match(page.text(), /17\.50 cr \u00B7 now/);
+    page.open('overview');
+    assert.match(page.text(), /17\.50 observed just now(?! \u00B7 stale)/);
   });
 });

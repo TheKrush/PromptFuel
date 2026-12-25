@@ -387,21 +387,6 @@ function main() {
   assert.equal(noProviderModel.details.historyChart, undefined, 'no-provider model omits Claude chart');
   assert.equal(noProviderModel.details.codexHistoryChart, undefined, 'no-provider model omits Codex chart');
 
-  const styles = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.css'), 'utf8');
-  assert.match(styles, /usage-history-bars[\s\S]*display:grid/, 'history bars use bounded grid rendering');
-  assert.match(styles, /grid-template-columns:repeat\(var\(--history-bin-count,30\),minmax\(0,1fr\)\)/, 'history grid is driven by bounded bin count');
-  assert.match(styles, /usage-history-bars[\s\S]*overflow:hidden/, 'history chart does not rely on horizontal scrolling');
-  assert.doesNotMatch(styles, /usage-history-bars[\s\S]{0,220}overflow-x:auto/, 'history bars do not use horizontal scroll');
-  assert.match(styles, /usage-history-bar\.empty/, 'empty bins have dedicated faint styling');
-
-  const panelScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
-  assert.match(panelScript, /chart\.ariaLabel \|\| 'Token trend chart'/, 'chart aria label uses bin-granularity metadata');
-  assert.match(panelScript, /chart\.axisLabel \|\| chart\.granularityLabel/, 'axis label reflects bin granularity');
-  assert.match(panelScript, /normalizeAvailableHistoryRange/, 'stale 1D selection state falls back to an available range');
-  assert.match(panelScript, /filter\(function\(r\) \{ return r && r\.available; \}\)/, 'range renderer hides unavailable 1D controls');
-  assert.match(panelScript, /range\.available && chart\.available && chart\.points && chart\.points\.length/, 'selection mapping preserves unavailable ranges');
-  assert.match(panelScript, /role="img"/, 'chart bars expose an ARIA image role');
-
   console.log('PASS: chart binning smoke tests passed.');
 }
 

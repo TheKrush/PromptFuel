@@ -45,6 +45,7 @@ for (const event of [
   'onCommand:promptFuel.openDashboard',
   'onCommand:promptFuel.refresh',
   'onCommand:promptFuel.openDataFolder',
+  'onCommand:promptFuel.showAvailableUsageMeters',
   'onCommand:promptFuel.showUsageOverview'
 ]) {
   assert.ok(activationEvents.includes(event), `activation event exists: ${event}`);
@@ -78,16 +79,6 @@ const expectedSettingKeys = [
   'promptFuel.bonusFuel.expiryReminderDays',
   'promptFuel.bonusFuel.intervalMinutes'
 ];
-const removedSettingKeys = [
-  'promptFuel.stateDirectory',
-  'promptFuel.claudeProjectsPath',
-  'promptFuel.codexSessionsPath',
-  'promptFuel.refreshIntervalSeconds',
-  'promptFuel.authenticatedQuota.enabled',
-  'promptFuel.statusMode',
-  ['promptFuel.snapshot.remote', 'La', 'nes'].join(''),
-  ['promptFuel.snapshot.statusBar', 'La', 'nes'].join('')
-];
 const forbiddenSettingPattern = new RegExp([
   ['issue', 'Inbox'].join(''),
   ['notifications', 'reset'].join('\\.'),
@@ -100,9 +91,6 @@ for (const key of settingKeys) {
 }
 
 assert.deepEqual(settingKeys.sort(), [...expectedSettingKeys].sort(), 'public settings surface is exactly the documented model');
-for (const key of expectedSettingKeys) {
-  assert.ok(settingKeys.includes(key), `public setting exists: ${key}`);
-}
 assert.equal(settings['promptFuel.statusBarDensity']?.type, 'string', 'statusBarDensity is a string setting');
 const fuelViews = pkg.contributes?.views?.promptFuel ?? [];
 assert.equal(fuelViews.length, 1, 'one Fuel view is contributed');
@@ -129,10 +117,6 @@ assert.equal(settings['promptFuel.showExtraUsage']?.default, true, 'showExtraUsa
 assert.equal(settings['promptFuel.visibleUsageMeters']?.type, 'array', 'visibleUsageMeters is an array setting');
 assert.equal(settings['promptFuel.visibleUsageMeters']?.items?.type, 'string', 'visibleUsageMeters items are strings');
 assert.deepEqual(settings['promptFuel.visibleUsageMeters']?.default, [], 'visibleUsageMeters defaults to an empty array, keeping generic meters opt-in');
-for (const key of removedSettingKeys) {
-  assert.equal(settingKeys.includes(key), false, `removed public setting is absent: ${key}`);
-}
-
 const vscodeIgnore = fs.readFileSync(path.join(repoRoot, '.vscodeignore'), 'utf8').split(/\r?\n/);
 for (const excluded of ['.github/**', '*.vsix', '*.log', 'DO_NOT_DELETE/**', 'vsix-inspect/**', 'src/**', 'tools/**']) {
   assert.ok(vscodeIgnore.includes(excluded), `.vscodeignore excludes ${excluded}`);
@@ -184,33 +168,6 @@ for (const relative of [
     }
   }
 }
-
-const viewSource = fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'promptFuelPanelView.ts'), 'utf8');
-assert.ok(
-  /script-src 'nonce-\${nonce}'/.test(viewSource),
-  'CSP uses nonce-based script-src'
-);
-assert.ok(
-  /style-src 'unsafe-inline'/.test(viewSource),
-  'CSP uses unsafe-inline for style-src (inline style attributes in dynamic HTML)'
-);
-assert.equal(
-  /script-src 'unsafe-inline'/.test(viewSource),
-  false,
-  'CSP script-src does not use unsafe-inline'
-);
-assert.ok(
-  /link rel="stylesheet"/.test(viewSource),
-  'webview head uses <link> for external CSS asset'
-);
-assert.ok(
-  /script nonce="\$\{nonce\}"/.test(viewSource),
-  'script tag carries nonce attribute'
-);
-assert.ok(
-  /src="\$\{scriptUri\}"/.test(viewSource),
-  'script tag loads external asset via scriptUri'
-);
 
 const { buildPromptFuelPanelHtml } = require(path.join(repoRoot, 'out', 'panel', 'promptFuelPanelView.js'));
 const panelHtml = buildPromptFuelPanelHtml('media/promptFuelPanel.css', 'media/promptFuelPanel.js', 'https://file+.vscode-resource.vscode-cdn.net');

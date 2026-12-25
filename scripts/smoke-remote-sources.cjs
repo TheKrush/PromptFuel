@@ -4,10 +4,8 @@
 const assert = require('node:assert/strict');
 
 const {
-  parseRemoteSourceId,
   getDisplayAlias,
   formatSourceLabel,
-  formatStatusBarTooltipSuffix,
   parsePerWindowReset
 } = require('../out/snapshot/remoteSourceHelper.js');
 const { formatCountdown } = require('../out/usageTime.js');
@@ -91,26 +89,11 @@ function assertCompactRemoteTooltip(markdown, label) {
 }
 
 {
-  assert.deepEqual(parseRemoteSourceId('vm-source/claude'), { machineLabel: 'vm-source', provider: 'claude' });
-  assert.equal(parseRemoteSourceId('bad'), undefined);
-  assert.equal(parseRemoteSourceId('/claude'), undefined);
-  assert.equal(parseRemoteSourceId('vm-source/gpt'), undefined);
-  console.log('parseRemoteSourceId: PASS');
-}
-
-{
   assert.equal(getDisplayAlias('vm-source', { 'vm-source': 'VM' }), 'VM');
   assert.equal(getDisplayAlias('vm-source', {}), 'vm-source');
   assert.equal(formatSourceLabel('codex', 'vm-source', { 'vm-source': 'VM' }), 'Codex VM');
   assert.equal(formatSourceLabel('claude', 'vm-source', { 'vm-source': 'VM' }), 'Claude VM');
   console.log('remote source alias/label helpers: PASS');
-}
-
-{
-  assert.ok(formatStatusBarTooltipSuffix(true, 'Snapshot is stale').length > 0);
-  assert.ok(formatStatusBarTooltipSuffix(false, undefined, Date.now() - 60000).length > 0);
-  assert.ok(formatStatusBarTooltipSuffix(false).length > 0);
-  console.log('formatStatusBarTooltipSuffix: PASS');
 }
 
 {

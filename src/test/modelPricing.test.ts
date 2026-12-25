@@ -141,53 +141,41 @@ describe('findModelPricingInTable', () => {
     table = buildPricingTable(parseModelPricingCsv(sampleCsv()));
   });
 
-  it('finds known model by exact name', () => {
-    const result = findModelPricingInTable(table, 'claude', 'claude-sonnet-4-6');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'claude-sonnet-4-6');
-    assert.equal(result.row.inputPer1m, 3);
-    assert.equal(result.row.outputPer1m, 15);
-  });
+  // Prices are input, output, 5m cache write and cache read, per million tokens.
+  type Prices = [number, number, number | undefined, number];
+  const found: Array<[what: string, provider: string, model: string, asOf: string | undefined, key: string, prices: Prices]> = [
+    ['an exact name', 'claude', 'claude-sonnet-4-6', undefined, 'claude-sonnet-4-6', [3, 15, 3.75, 0.3]],
+    ['a dated suffix', 'claude', 'claude-sonnet-4-6-20260514', undefined, 'claude-sonnet-4-6', [3, 15, 3.75, 0.3]],
+    ['a hyphenated date suffix', 'codex', 'gpt-5.4-2026-05-13', undefined, 'gpt-5.4', [2.5, 15, undefined, 0.25]],
+    ['another letter case', 'CLAUDE', 'CLAUDE-SONNET-4-6', undefined, 'claude-sonnet-4-6', [3, 15, 3.75, 0.3]],
+    ['a direct name beside an alias', 'claude', 'claude-fable-5', undefined, 'claude-fable-5', [10, 50, 12.5, 1]],
+    ['an OpenRouter-style alias', 'claude', 'anthropic/claude-fable-5', undefined, 'anthropic/claude-fable-5', [10, 50, 12.5, 1]],
+    ['the last day of an old price', 'claude', 'claude-sonnet-5', '2026-08-31', 'claude-sonnet-5', [2, 10, 2.5, 0.2]],
+    ['the first day of a new price', 'claude', 'claude-sonnet-5', '2026-09-01', 'claude-sonnet-5', [3, 15, 3.75, 0.3]],
+    ['the day before a promotion', 'codex', 'gpt-5.6-sol', '2026-08-20', 'gpt-5.6-sol', [5, 30, 6.25, 0.5]],
+    ['the day a promotion starts', 'codex', 'gpt-5.6-sol', '2026-08-21', 'gpt-5.6-sol', [4, 20, 5, 0.4]],
+    ['months into a promotion', 'codex', 'gpt-5.6-sol', '2026-11-21', 'gpt-5.6-sol', [4, 20, 5, 0.4]],
+    ['a dated suffix with an old price', 'codex', 'gpt-5.6-sol-20260710', '2026-07-10', 'gpt-5.6-sol', [5, 30, 6.25, 0.5]],
+    ['Terra before its reduction', 'codex', 'gpt-5.6-terra', '2026-07-29', 'gpt-5.6-terra', [2.5, 15, 3.125, 0.25]],
+    ['Terra after its reduction', 'codex', 'gpt-5.6-terra', '2026-07-30', 'gpt-5.6-terra', [2, 12, 2.5, 0.2]],
+    ['Luna before its reduction', 'codex', 'gpt-5.6-luna', '2026-07-29', 'gpt-5.6-luna', [1, 6, 1.25, 0.1]],
+    ['Luna after its reduction', 'codex', 'gpt-5.6-luna', '2026-07-30', 'gpt-5.6-luna', [0.2, 1.2, 0.25, 0.02]],
+    ['a model on its first day', 'codex', 'gpt-6-astra', '2026-09-03', 'gpt-6-astra', [10, 50, 12.5, 1]]
+  ];
+  for (const [what, provider, model, asOf, key, prices] of found) {
+    it(`finds ${what}: ${model}${asOf ? ` on ${asOf}` : ''}`, () => {
+      const result = findModelPricingInTable(table, provider, model, asOf);
+      assert.ok(result);
+      assert.equal(result.matchedKey, key);
+      assert.deepEqual([result.row.inputPer1m, result.row.outputPer1m, result.row.cacheWrite5mPer1m, result.row.cacheReadPer1m], prices);
+    });
+  }
 
-  it('finds known model by prefix match', () => {
-    const result = findModelPricingInTable(table, 'claude', 'claude-sonnet-4-6-20260514');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'claude-sonnet-4-6');
-    assert.equal(result.row.inputPer1m, 3);
-  });
-
-  it('selects the scheduled Claude Sonnet 5 row by UTC calendar as-of date', () => {
-    const intro = findModelPricingInTable(table, 'claude', 'claude-sonnet-5', '2026-08-31');
-    assert.ok(intro);
-    assert.equal(intro.matchedKey, 'claude-sonnet-5');
-    assert.equal(intro.row.inputPer1m, 2);
-    assert.equal(intro.row.outputPer1m, 10);
-
-    const standard = findModelPricingInTable(table, 'claude', 'claude-sonnet-5', '2026-09-01');
-    assert.ok(standard);
-    assert.equal(standard.matchedKey, 'claude-sonnet-5');
-    assert.equal(standard.row.inputPer1m, 3);
-    assert.equal(standard.row.outputPer1m, 15);
-  });
-
-  it('returns undefined before the first effective date for a scheduled model', () => {
-    const result = findModelPricingInTable(table, 'claude', 'claude-sonnet-5', '2026-06-29');
-    assert.equal(result, undefined);
-  });
-
-  it('finds Claude Fable 5 direct and OpenRouter-style aliases', () => {
-    const direct = findModelPricingInTable(table, 'claude', 'claude-fable-5');
-    assert.ok(direct);
-    assert.equal(direct.matchedKey, 'claude-fable-5');
-    assert.equal(direct.row.inputPer1m, 10);
-    assert.equal(direct.row.outputPer1m, 50);
-
-    const alias = findModelPricingInTable(table, 'claude', 'anthropic/claude-fable-5');
-    assert.ok(alias);
-    assert.equal(alias.matchedKey, 'anthropic/claude-fable-5');
-    assert.equal(alias.row.cacheWrite5mPer1m, 12.50);
-    assert.equal(alias.row.cacheWrite1hPer1m, 20);
-    assert.equal(alias.row.cacheReadPer1m, 1);
+  it('finds nothing for a model that is unknown, not priced yet, or only shares a prefix', () => {
+    for (const [provider, model, asOf] of [
+      ['unknown', 'some-model'], ['claude', 'claude-unknown-model'], ['codex', '<synthetic>:o3-20260513'], ['codex', 'gpt-5.6-solar'],
+      ['claude', 'claude-sonnet-5', '2026-06-29'], ['codex', 'gpt-6-astra', '2026-09-02']
+    ]) assert.equal(findModelPricingInTable(table, provider, model, asOf), undefined, `${model} ${asOf ?? ''}`);
   });
 
   it('finds model with longest key match on partial prefix', () => {
@@ -201,148 +189,5 @@ describe('findModelPricingInTable', () => {
     const result = findModelPricingInTable(t, 'codex', 'gpt-5.4-mini-20260513');
     assert.ok(result);
     assert.equal(result.matchedKey, 'gpt-5.4-mini');
-  });
-
-  it('finds PromptFuel codex rows for dated suffixes', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-5.4-20260513');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'gpt-5.4');
-    assert.equal(result.row.provider, 'codex');
-
-    const hyphenated = findModelPricingInTable(table, 'codex', 'gpt-5.4-2026-05-13');
-    assert.ok(hyphenated);
-    assert.equal(hyphenated.matchedKey, 'gpt-5.4');
-  });
-
-  it('finds GPT-5.6 Codex rows by exact model id (promotional pricing as of today)', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-5.6-sol');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'gpt-5.6-sol');
-    assert.equal(result.row.inputPer1m, 4);
-    assert.equal(result.row.outputPer1m, 20);
-    assert.equal(result.row.cacheWrite5mPer1m, 5);
-    assert.equal(result.row.cacheReadPer1m, 0.40);
-  });
-
-  it('selects pre-promotion GPT-5.6 Sol pricing before 2026-08-21', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-5.6-sol', '2026-08-20');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'gpt-5.6-sol');
-    assert.equal(result.row.inputPer1m, 5);
-    assert.equal(result.row.outputPer1m, 30);
-    assert.equal(result.row.cacheWrite5mPer1m, 6.25);
-    assert.equal(result.row.cacheReadPer1m, 0.50);
-  });
-
-  it('selects promotional GPT-5.6 Sol pricing on and after 2026-08-21', () => {
-    const onDate = findModelPricingInTable(table, 'codex', 'gpt-5.6-sol', '2026-08-21');
-    assert.ok(onDate);
-    assert.equal(onDate.row.inputPer1m, 4);
-    assert.equal(onDate.row.outputPer1m, 20);
-    assert.equal(onDate.row.cacheWrite5mPer1m, 5);
-    assert.equal(onDate.row.cacheReadPer1m, 0.40);
-
-    const later = findModelPricingInTable(table, 'codex', 'gpt-5.6-sol', '2026-11-21');
-    assert.ok(later);
-    assert.equal(later.row.inputPer1m, 4);
-    assert.equal(later.row.outputPer1m, 20);
-  });
-
-  it('selects pre-reduction GPT-5.6 Terra pricing before 2026-07-30', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-5.6-terra', '2026-07-29');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'gpt-5.6-terra');
-    assert.equal(result.row.inputPer1m, 2.50);
-    assert.equal(result.row.outputPer1m, 15);
-    assert.equal(result.row.cacheWrite5mPer1m, 3.125);
-    assert.equal(result.row.cacheReadPer1m, 0.25);
-  });
-
-  it('selects reduced GPT-5.6 Terra pricing on and after 2026-07-30', () => {
-    const onDate = findModelPricingInTable(table, 'codex', 'gpt-5.6-terra', '2026-07-30');
-    assert.ok(onDate);
-    assert.equal(onDate.row.inputPer1m, 2);
-    assert.equal(onDate.row.outputPer1m, 12);
-    assert.equal(onDate.row.cacheWrite5mPer1m, 2.5);
-    assert.equal(onDate.row.cacheReadPer1m, 0.20);
-
-    const later = findModelPricingInTable(table, 'codex', 'gpt-5.6-terra', '2026-12-01');
-    assert.ok(later);
-    assert.equal(later.row.inputPer1m, 2);
-    assert.equal(later.row.outputPer1m, 12);
-  });
-
-  it('selects pre-reduction GPT-5.6 Luna pricing before 2026-07-30', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-5.6-luna', '2026-07-29');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'gpt-5.6-luna');
-    assert.equal(result.row.inputPer1m, 1);
-    assert.equal(result.row.outputPer1m, 6);
-    assert.equal(result.row.cacheWrite5mPer1m, 1.25);
-    assert.equal(result.row.cacheReadPer1m, 0.10);
-  });
-
-  it('selects reduced GPT-5.6 Luna pricing on and after 2026-07-30', () => {
-    const onDate = findModelPricingInTable(table, 'codex', 'gpt-5.6-luna', '2026-07-30');
-    assert.ok(onDate);
-    assert.equal(onDate.row.inputPer1m, 0.20);
-    assert.equal(onDate.row.outputPer1m, 1.20);
-    assert.equal(onDate.row.cacheWrite5mPer1m, 0.25);
-    assert.equal(onDate.row.cacheReadPer1m, 0.02);
-
-    const later = findModelPricingInTable(table, 'codex', 'gpt-5.6-luna', '2026-12-01');
-    assert.ok(later);
-    assert.equal(later.row.inputPer1m, 0.20);
-    assert.equal(later.row.outputPer1m, 1.20);
-  });
-
-  it('returns undefined for GPT-6 Astra before its effective date', () => {
-    const result = findModelPricingInTable(table, 'codex', 'gpt-6-astra', '2026-09-02');
-    assert.equal(result, undefined);
-  });
-
-  it('finds GPT-6 Astra on and after its effective date', () => {
-    const onDate = findModelPricingInTable(table, 'codex', 'gpt-6-astra', '2026-09-03');
-    assert.ok(onDate);
-    assert.equal(onDate.matchedKey, 'gpt-6-astra');
-    assert.equal(onDate.row.inputPer1m, 10);
-    assert.equal(onDate.row.outputPer1m, 50);
-    assert.equal(onDate.row.cacheWrite5mPer1m, 12.5);
-    assert.equal(onDate.row.cacheWrite1hPer1m, 12.5);
-    assert.equal(onDate.row.cacheReadPer1m, 1);
-
-    const later = findModelPricingInTable(table, 'codex', 'gpt-6-astra', '2026-12-01');
-    assert.ok(later);
-    assert.equal(later.row.inputPer1m, 10);
-  });
-
-  it('rejects prefix collisions that are not approved version suffixes', () => {
-    const collision = findModelPricingInTable(table, 'codex', 'gpt-5.6-solar');
-    assert.equal(collision, undefined);
-
-    const dated = findModelPricingInTable(table, 'codex', 'gpt-5.6-sol-20260710', '2026-07-10');
-    assert.ok(dated);
-    assert.equal(dated.matchedKey, 'gpt-5.6-sol');
-  });
-
-  it('returns undefined for unknown provider', () => {
-    const result = findModelPricingInTable(table, 'unknown', 'some-model');
-    assert.equal(result, undefined);
-  });
-
-  it('returns undefined for unknown model', () => {
-    const result = findModelPricingInTable(table, 'claude', 'claude-unknown-model');
-    assert.equal(result, undefined);
-  });
-
-  it('returns undefined for synthetic model names', () => {
-    const result = findModelPricingInTable(table, 'codex', '<synthetic>:o3-20260513');
-    assert.equal(result, undefined);
-  });
-
-  it('performs case-insensitive lookup', () => {
-    const result = findModelPricingInTable(table, 'CLAUDE', 'CLAUDE-SONNET-4-6');
-    assert.ok(result);
-    assert.equal(result.matchedKey, 'claude-sonnet-4-6');
   });
 });

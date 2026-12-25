@@ -25,6 +25,7 @@ const nodeSqlite: NodeSqliteModuleLike | undefined = (() => {
 })();
 const haveSqlite = Boolean(nodeSqlite?.DatabaseSync);
 const sqliteCtor = nodeSqlite?.DatabaseSync;
+if (process.env.CI && !haveSqlite) throw new Error('CI must run on a Node.js version that has node:sqlite; otherwise the OpenCode reader is not tested');
 const SQLITE_SKIP = haveSqlite ? false : 'node:sqlite is unavailable in this runtime';
 
 const NOW = 1_790_000_000_000;
@@ -148,8 +149,9 @@ function createFixture(name: string, options: FixtureOptions): string {
   return dbPath;
 }
 
-function fakeSqliteModule(behavior: 'ok' | 'fail-aggregate'): { module: NodeSqliteModuleLike; closes: string[] } {
+function fakeSqliteModule(behavior: 'ok' | 'fail-aggregate'): { module: NodeSqliteModuleLike; closes: string[]; openedWith: unknown[] } {
   const closes: string[] = [];
+  const openedWith: unknown[] = [];
   const schemaRows = [
     { name: 'id', notnull: 0 },
     { name: 'parent_id', notnull: 0 },
@@ -178,7 +180,8 @@ function fakeSqliteModule(behavior: 'ok' | 'fail-aggregate'): { module: NodeSqli
     earliest_start: NOW - HOUR_MS,
     newest_start: NOW
   };
-  function DatabaseSync(this: unknown, databasePath: string): void {
+  function DatabaseSync(this: unknown, databasePath: string, options: unknown): void {
+    openedWith.push(options);
     const self = this as Record<string, unknown>;
     self.prepare = (sql: string) => ({
       all: () => {
@@ -199,7 +202,7 @@ function fakeSqliteModule(behavior: 'ok' | 'fail-aggregate'): { module: NodeSqli
       closes.push(databasePath);
     };
   }
-  return { module: { DatabaseSync } as unknown as NodeSqliteModuleLike, closes };
+  return { module: { DatabaseSync } as unknown as NodeSqliteModuleLike, closes, openedWith };
 }
 
 describe('OpenCode session usage reader (D1)', () => {
@@ -449,6 +452,7 @@ describe('OpenCode session usage reader (D1)', () => {
       const result = readOpenCodeSessionUsage({ databasePath: marker, sqliteModule: fake.module, nowEpochMs: NOW });
       assert.equal(result.status, 'ok');
       assert.equal(fake.closes.length, 1);
+      assert.deepEqual(fake.openedWith, [{ readOnly: true }], 'the user\'s database is only ever opened for reading');
     });
 
     it('closes the database exactly once when a query fails', () => {

@@ -87,128 +87,50 @@ describe('formatCountdown', () => {
   });
 });
 
-describe('formatRelativeTime', () => {
-  it('returns undefined for undefined', () => {
-    assert.equal(formatRelativeTime(undefined), undefined);
-  });
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-  it('returns undefined for zero', () => {
-    assert.equal(formatRelativeTime(0), undefined);
+/** Each row is a time before (or, when negative, after) now, and the label that a person reads. */
+function labels<T>(name: string, format: (epochMs: number) => T, rows: Array<[agoMs: number, label: T]>): void {
+  describe(name, () => {
+    for (const [agoMs, label] of rows) {
+      it(`${agoMs < 0 ? 'in' : 'after'} ${Math.abs(agoMs) / MINUTE} minutes: ${label}`, t => {
+        t.mock.method(Date, 'now', () => FIXED_NOW_MS);
+        assert.equal(format(FIXED_NOW_MS - agoMs), label);
+      });
+    }
   });
+}
 
-  it('returns now for expired timestamps', () => {
-    assert.equal(formatRelativeTime(1), 'now');
-  });
+labels('formatRelativeTime', epochMs => formatRelativeTime(epochMs / 1000), [
+  [HOUR, 'now'], [-5 * MINUTE, 'in 5m'], [-3 * HOUR - 15 * MINUTE, 'in 3h15m'], [-2 * DAY - 5 * HOUR, 'in 2d5h']
+]);
+labels('formatAgeLabel', epochMs => formatAgeLabel(epochMs), [
+  [0, 'under 1m'], [5 * MINUTE, '5m'], [3 * HOUR + 15 * MINUTE, '3h15m'], [2 * DAY + 5 * HOUR, '2d5h']
+]);
+labels('formatAgeLabel, compact', epochMs => formatAgeLabel(epochMs, true), [
+  [0, 'just now'], [3 * HOUR + 15 * MINUTE, '3h15m'], [2 * DAY + 5 * HOUR, '2d']
+]);
+labels('formatDetailedAgeLabel', formatDetailedAgeLabel, [
+  [0, 'just now'], [5 * MINUTE, '5 minutes'], [3 * HOUR, '3 hours'], [5 * DAY, '5 days']
+]);
+labels('formatCoarseAgeLabel', formatCoarseAgeLabel, [
+  [0, 'just now'], [5 * MINUTE, '5m'], [3 * HOUR + 15 * MINUTE, '3h']
+]);
 
-  it('formats minutes', () => {
-    const future = (Date.now() + 5 * 60 * 1000) / 1000;
-    assert.match(formatRelativeTime(future) ?? '', /^in \d+m$/);
-  });
-
-  it('formats hours and minutes', () => {
-    const future = (Date.now() + 3 * 3600 * 1000 + 15 * 60 * 1000) / 1000;
-    assert.match(formatRelativeTime(future) ?? '', /^in \d+h\d{2}m$/);
-  });
-
-  it('formats days and hours', () => {
-    const future = (Date.now() + 2 * 86400 * 1000 + 5 * 3600 * 1000) / 1000;
-    assert.match(formatRelativeTime(future) ?? '', /^in \d+d\d+h$/);
-  });
-});
-
-describe('formatAgeLabel', () => {
-  it('returns unknown for undefined', () => {
+describe('times that are not known', () => {
+  it('have no label', () => {
+    for (const format of [formatRelativeTime, formatDetailedAgeLabel, formatCoarseAgeLabel, formatEpochToIso, formatEpochSecondsToIso]) {
+      assert.equal(format(undefined), undefined, format.name);
+    }
+    for (const format of [formatRelativeTime, formatEpochToIso, formatEpochSecondsToIso]) assert.equal(format(0), undefined, format.name);
     assert.equal(formatAgeLabel(undefined), 'unknown');
   });
 
-  it('returns under 1m for recent', () => {
-    assert.equal(formatAgeLabel(Date.now()), 'under 1m');
-  });
-
-  it('returns compact just now', () => {
-    assert.equal(formatAgeLabel(Date.now(), true), 'just now');
-  });
-
-  it('returns minutes', () => {
-    assert.equal(formatAgeLabel(Date.now() - 5 * 60 * 1000), '5m');
-  });
-
-  it('returns hours and minutes', () => {
-    assert.equal(formatAgeLabel(Date.now() - 3 * 3600 * 1000 - 15 * 60 * 1000), '3h15m');
-  });
-
-  it('keeps hours and minutes in compact mode before one day', () => {
-    assert.equal(formatAgeLabel(Date.now() - 3 * 3600 * 1000 - 15 * 60 * 1000, true), '3h15m');
-  });
-
-  it('returns days and hours', () => {
-    assert.equal(formatAgeLabel(Date.now() - 2 * 86400 * 1000 - 5 * 3600 * 1000), '2d5h');
-  });
-
-  it('returns compact days only', () => {
-    assert.match(formatAgeLabel(Date.now() - 2 * 86400 * 1000, true), /^\d+d$/);
-  });
-});
-
-describe('formatDetailedAgeLabel', () => {
-  it('returns undefined without a trustworthy timestamp', () => {
-    assert.equal(formatDetailedAgeLabel(undefined), undefined);
-  });
-
-  it('uses natural words without an ago suffix', () => {
-    assert.equal(formatDetailedAgeLabel(Date.now()), 'just now');
-    assert.equal(formatDetailedAgeLabel(Date.now() - 5 * 60 * 1000), '5 minutes');
-    assert.equal(formatDetailedAgeLabel(Date.now() - 3 * 3600 * 1000), '3 hours');
-    assert.equal(formatDetailedAgeLabel(Date.now() - 5 * 86400 * 1000), '5 days');
-  });
-});
-
-describe('formatCoarseAgeLabel', () => {
-  it('returns undefined for undefined', () => {
-    assert.equal(formatCoarseAgeLabel(undefined), undefined);
-  });
-
-  it('returns just now for recent timestamps', () => {
-    assert.equal(formatCoarseAgeLabel(Date.now()), 'just now');
-  });
-
-  it('returns rounded minutes', () => {
-    assert.equal(formatCoarseAgeLabel(Date.now() - 5 * 60 * 1000), '5m');
-  });
-
-  it('returns hours without minutes', () => {
-    assert.equal(formatCoarseAgeLabel(Date.now() - 3 * 3600 * 1000 - 15 * 60 * 1000), '3h');
-  });
-});
-
-describe('formatEpochToIso', () => {
-  it('returns undefined for undefined', () => {
-    assert.equal(formatEpochToIso(undefined), undefined);
-  });
-
-  it('returns ISO string for valid ms', () => {
-    const result = formatEpochToIso(1720000000000);
-    assert.ok(result?.includes('T'));
-    assert.ok(result?.endsWith('Z') || result?.endsWith('Z'));
-  });
-
-  it('returns undefined for zero', () => {
-    assert.equal(formatEpochToIso(0), undefined);
-  });
-});
-
-describe('formatEpochSecondsToIso', () => {
-  it('returns undefined for undefined', () => {
-    assert.equal(formatEpochSecondsToIso(undefined), undefined);
-  });
-
-  it('returns ISO string for valid seconds', () => {
-    const result = formatEpochSecondsToIso(1720000000);
-    assert.ok(result?.includes('T'));
-  });
-
-  it('returns undefined for zero', () => {
-    assert.equal(formatEpochSecondsToIso(0), undefined);
+  it('otherwise become an ISO time from milliseconds or seconds', () => {
+    assert.equal(formatEpochToIso(1_720_000_000_000), '2024-07-03T09:46:40.000Z');
+    assert.equal(formatEpochSecondsToIso(1_720_000_000), '2024-07-03T09:46:40.000Z');
   });
 });
 

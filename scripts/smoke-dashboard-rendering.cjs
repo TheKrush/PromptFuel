@@ -350,9 +350,6 @@ function main() {
   assert.equal(claudeOnlyModel.details.combinedHistoryChart, undefined, 'single-provider history does not build combined chart');
 
   const webviewScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
-  assert.doesNotMatch(webviewScript, /function buildCombinedApiEquivalentCard\b/, 'renderer no longer builds combined API-equivalent cards');
-  assert.doesNotMatch(webviewScript, /function aggregateModelUsageForEstimate\b/, 'renderer no longer aggregates model usage for pricing');
-  assert.doesNotMatch(webviewScript, /function estimateApiEquivalentFromModelUsage\b/, 'renderer no longer calculates selected-range API-equivalent estimates');
   const instrumentedScript = webviewScript.replace(
     /\}\)\(\);\s*$/,
     'globalThis.__combinedDashboardTest = { selectCombinedHistoryChartRange: selectCombinedHistoryChartRange, selectCombinedHistoryMetricCardsRange: selectCombinedHistoryMetricCardsRange, renderHistoryChart: renderHistoryChart, renderCombinedHistoryLegend: renderCombinedHistoryLegend, renderUsageHistorySection: renderUsageHistorySection, renderUsageMetricCard: renderUsageMetricCard, renderApiEstimateStrip: renderApiEstimateStrip, renderDashboardForSources: renderDashboardForSources, renderGlanceList: renderGlanceList, renderGlanceWindowCells: renderGlanceWindowCells, renderQuotaIssuesSection: renderQuotaIssuesSection, quotaIssuesForProviders: quotaIssuesForProviders, dashboardAggregateProviders: dashboardAggregateProviders, scopeProvidersByTab: scopeProvidersByTab, scopeDetailsByTab: scopeDetailsByTab, setCombinedHistoryRange: function(range) { currentCombinedHistoryRange = range; }, setClaudeHistoryRange: function(range) { currentClaudeHistoryRange = range; }, setCodexHistoryRange: function(range) { currentCodexHistoryRange = range; }, setProviderTab: function(tab) { currentUsageProviderTab = tab; }, computeSourceBreakdown: computeSourceBreakdown, formatSourceBreakdownLines: formatSourceBreakdownLines, selectClaudeHistoryMetricCardsRange: selectClaudeHistoryMetricCardsRange, selectCodexHistoryMetricCardsRange: selectCodexHistoryMetricCardsRange, selectDashboardHistoryAggregate: selectDashboardHistoryAggregate, renderHistorySourceSummary: renderHistorySourceSummary }; })();'
@@ -1336,53 +1333,13 @@ function main() {
     'combined stacked bar colors align with combined Model Distribution palette order'
   );
 
-  const panelSource = fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'promptFuelPanel.ts'), 'utf8');
-  assert.doesNotMatch(panelSource, /promptFuel\.usage\.historyLayout/, 'workspaceState history layout key is removed');
-  assert.doesNotMatch(panelSource, /workspaceState\.update\(USAGE_HISTORY_LAYOUT_STATE_KEY/, 'layout changes no longer persist to workspaceState');
-
-  const scriptSource = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
-  assert.doesNotMatch(scriptSource, /command: 'setUsageHistoryLayout'/, 'webview no longer posts layout changes');
-  assert.doesNotMatch(scriptSource, /data-history-layout/, 'webview has no history layout controls');
-  assert.doesNotMatch(scriptSource, />Merged</, 'webview has no visible Merged button label');
-  assert.doesNotMatch(scriptSource, />Separate</, 'webview has no visible Separate button label');
-  assert.doesNotMatch(scriptSource, /currentHistoryLayout/, 'webview has no mutable history layout state');
-  assert.doesNotMatch(scriptSource, /renderHistoryLayoutToggle/, 'webview has no history layout toggle renderer');
-  assert.doesNotMatch(scriptSource, /renderUsageModelDistributionSection/, 'dead standalone model distribution renderer is removed');
-
-  const viewSource = fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'promptFuelPanelView.ts'), 'utf8');
-  assert.match(viewSource, /data-provider-tab="overview"[\s\S]*>Overview<\/button>/, 'existing Overview tab still renders');
-  assert.match(viewSource, /data-provider-tab="claude"[\s\S]*>Claude<\/button>/, 'existing Claude tab still renders');
-  assert.match(viewSource, /data-provider-tab="codex"[\s\S]*>Codex<\/button>/, 'existing Codex tab still renders');
-
-  const repoSources = [
-    scriptSource,
-    panelSource,
-    viewSource,
-    fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'usageDashboardModel.ts'), 'utf8')
-  ].join('\n');
-  assert.doesNotMatch(repoSources, /SourceUsageViewModel/, 'no SourceUsageViewModel source-tab machinery was added');
-  assert.doesNotMatch(repoSources, /UsageDashboardTabViewModel/, 'no UsageDashboardTabViewModel source-tab machinery was added');
-
   const styles = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.css'), 'utf8');
-  assert.doesNotMatch(styles, /usage-history-layout-toggle/, 'layout toggle styles are removed');
-  assert.doesNotMatch(styles, /usage-segment/, 'layout segment styles are removed');
   assert.match(styles, /usage-history-bar-segment\.codex:not\(\.model\)[\s\S]*repeating-linear-gradient/, 'Codex fallback provider bars use hatch treatment');
   assert.doesNotMatch(styles, /usage-history-bar-segment\.codex\{[\s\S]*repeating-linear-gradient/, 'Codex model bars are not targeted by the provider hatch selector');
   assert.match(styles, /usage-history-legend-swatch\.codex[\s\S]*repeating-linear-gradient/, 'Codex legend swatch uses hatch treatment');
-  assert.doesNotMatch(styles, /\.usage-glance-row\.stale|\.usage-glance-badge|\.usage-glance-window\.(?:degraded|warning|freshness|missing|stale)/, 'provider-wide and full-window health styles are removed');
-  assert.doesNotMatch(styles, /\.source-chip/, 'the removed per-chip source confidence CSS (including the obsolete health-chip variant) is gone entirely');
-  assert.match(styles, /\.quota-issue-state\{[^}]*text-align:left[^}]*white-space:nowrap/, 'Quota issue state remains compact, left-aligned text');
   assert.match(styles, /\.quota-issue-state\.missing\{[^}]*inputValidation-error/, 'Missing state uses a subtle theme-aware text color');
   assert.match(styles, /\.quota-issue-state\.stale\{[^}]*inputValidation-warning/, 'Stale state uses a subtle theme-aware text color');
-  assert.doesNotMatch(styles, /\.quota-issue-state(?:\.missing|\.stale)?\{[^}]*(?:border|background|border-radius|padding)/, 'Quota issue state text has no chip border, fill, radius, or padding');
-  assert.doesNotMatch(styles, /\.quota-issue-state[^\{]*:focus/, 'Quota issue state has no chip-specific focus styling');
-  assert.doesNotMatch(scriptSource, /renderSourceChip|renderMetricSourceChip/, 'no surface still calls the removed per-chip source confidence renderers');
-  assert.match(styles, /\.usage-data-source\{[^}]*border:[^}]*border-radius:/, 'the History panel\'s single Data source section keeps a visible card treatment');
   assert.match(styles, /\.usage-glance-win-label\{[^}]*white-space:nowrap[^}]*overflow:hidden/, 'fixed quota-label cells contain their non-wrapping labels');
-  assert.match(styles, /\.usage-glance-list\{[^}]*grid-template-columns:minmax\(80px,160px\) 22px/, 'At-a-glance restores one shared aligned measurement grid');
-  assert.match(styles, /\.usage-glance-row\{[^}]*display:contents/, 'provider rows participate in the shared aligned grid without wrapper columns');
-  assert.doesNotMatch(styles, /usage-glance-reset-text|usage-glance-window/, 'At-a-glance has no chip-placement wrapper or reset-text styling');
-  assert.match(styles, /\.quota-issue-row\{[^}]*grid-template-columns:[^}]*minmax\(0,1fr\)/, 'Quota issues reserve the flexible column for wrapping details');
   assert.match(styles, /\.quota-issue-details\{[^}]*overflow-wrap:anywhere/, 'Quota issue details wrap safely at narrow widths');
 
   console.log('PASS: usage dashboard rendering smoke tests passed.');

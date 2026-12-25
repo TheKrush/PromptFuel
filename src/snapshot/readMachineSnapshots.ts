@@ -13,7 +13,7 @@ import {
 } from './types';
 import type { UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 import { formatSourceLabel, parsePerWindowReset } from './remoteSourceHelper';
-import { formatCountdown, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
+import { formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
@@ -808,24 +808,4 @@ export function buildSanitizedHistorySources(
   }
 
   return sources;
-}
-
-// --- Per-window countdown support ---
-
-export function resolveRemoteResetEpoch(
-  snapProvider: SnapshotProviderUsageV2,
-  windowKey: 'fiveHour' | 'sevenDay'
-): number | undefined {
-  return resolveResetEpoch(snapProvider, windowKey);
-}
-
-export function formatRemoteCountdown(
-  snapProvider: SnapshotProviderUsageV2,
-  windowKey: 'fiveHour' | 'sevenDay'
-): string | undefined {
-  const resetEpoch = resolveResetEpoch(snapProvider, windowKey);
-  if (resetEpoch === undefined) {
-    return undefined;
-  }
-  return formatCountdown(resetEpoch);
 }

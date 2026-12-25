@@ -3,7 +3,6 @@
 'use strict';
 
 // Smoke test for the OpenAI Analytics dashboard tab:
-// - the tab button exists in the panel view
 // - the webview renderer emits the toolbar, metric cards, client/daily-by-client/
 //   daily/allowance/attribution/coverage sections for a loaded snapshot
 // - absolute metrics render from the workspace endpoint rows, endpoint-2 rows stay
@@ -11,8 +10,6 @@
 // - the unavailable state degrades to a plain empty message
 // - models without the analytics view model render no OpenAI sections
 // - no auth-shaped material ever reaches rendered HTML
-// - the renderer still funnels non-OpenAI tabs through scopeProvidersByTab ->
-//   scopeDetailsByTab -> renderDashboardForSources (guard for future edits)
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,26 +21,8 @@ function main() {
   const { buildUsageDashboardModel } = require(path.join(repoRoot, 'out', 'panel', 'usageDashboardModel.js'));
   const { buildOpenAiAnalyticsDashboard } = require(path.join(repoRoot, 'out', 'panel', 'dashboard', 'openAiAnalyticsDashboard.js'));
 
-  // --- Static source guards -------------------------------------------------
-
-  const viewSource = fs.readFileSync(path.join(repoRoot, 'src', 'panel', 'promptFuelPanelView.ts'), 'utf8');
-  assert.match(
-    viewSource,
-    /data-provider-tab="openai"[\s\S]*?>OpenAI Analytics<\/button>/,
-    'panel view renders the OpenAI Analytics tab button'
-  );
-
   const webviewScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
-  assert.match(
-    webviewScript,
-    /function renderUsageDashboardSections[\s\S]*scopeProvidersByTab[\s\S]*scopeDetailsByTab[\s\S]*renderDashboardForSources/,
-    'renderUsageDashboardSections still builds one context and enters renderDashboardForSources'
-  );
-  assert.match(
-    webviewScript,
-    /command:\s*'refreshOpenAiAnalytics'/,
-    'range controls post the refreshOpenAiAnalytics command'
-  );
+  assert.match(webviewScript, /command:\s*'refreshOpenAiAnalytics'/, 'range controls post the refreshOpenAiAnalytics command');
 
   // --- View model fixtures --------------------------------------------------
 

@@ -9,15 +9,12 @@ import {
   buildRemoteProvidersFromSnapshots,
   buildDiscoveredRemoteGroups,
   buildSelectedRemoteSourceProviders,
-  buildSanitizedHistorySources,
-  resolveRemoteResetEpoch
+  buildSanitizedHistorySources
 } from '../snapshot/readMachineSnapshots';
 import { IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS } from '../quota/freshness';
 import {
-  parseRemoteSourceId,
   getDisplayAlias,
-  formatSourceLabel,
-  formatStatusBarTooltipSuffix
+  formatSourceLabel
 } from '../snapshot/remoteSourceHelper';
 import { buildRemoteUsageProjection } from '../snapshot/remoteUsageProjection';
 import { SNAPSHOT_HISTORY_ARCHIVE_SCHEMA_VERSION, SNAPSHOT_SCHEMA_V1 } from '../snapshot/types';
@@ -567,16 +564,6 @@ describe('snapshotReader', () => {
     });
   });
 
-  describe('per-window reset metadata', () => {
-    it('resolves direct reset epochs from current provider fields', () => {
-      const snapProvider = makeSnapshot().providerUsage?.[0];
-      assert.ok(snapProvider);
-
-      assert.equal(resolveRemoteResetEpoch(snapProvider, 'sevenDay'), 1_900_000_000);
-      assert.equal(resolveRemoteResetEpoch(snapProvider, 'fiveHour'), 1_800_000_000);
-    });
-  });
-
   describe('snapshotProviderToDashboardProvider', () => {
     it('maps snapshot provider and reset countdown fields to dashboard windows', () => {
       const snapProvider = makeSnapshot().providerUsage?.[0];
@@ -795,19 +782,10 @@ describe('snapshotReader', () => {
   });
 
   describe('remote source helpers', () => {
-    it('parses source ids and formats labels', () => {
-      assert.deepEqual(parseRemoteSourceId('vm-source/claude'), { machineLabel: 'vm-source', provider: 'claude' });
-      assert.deepEqual(parseRemoteSourceId('vm-source/codex'), { machineLabel: 'vm-source', provider: 'codex' });
-      assert.equal(parseRemoteSourceId('vm-source/gpt'), undefined);
+    it('formats labels', () => {
       assert.equal(getDisplayAlias('vm-source', { 'vm-source': 'VM' }), 'VM');
       assert.equal(formatSourceLabel('claude', 'vm-source', { 'vm-source': 'VM' }), 'Claude VM');
       assert.equal(formatSourceLabel('codex', 'vm-source', { 'vm-source': 'VM' }), 'Codex VM');
-    });
-
-    it('formats snapshot stale tooltip suffixes', () => {
-      assert.match(formatStatusBarTooltipSuffix(true, 'Snapshot is 15 minutes old'), /Snapshot stale/);
-      assert.match(formatStatusBarTooltipSuffix(true), /stale/);
-      assert.match(formatStatusBarTooltipSuffix(false, undefined, Date.now() - 120_000), /2m old/);
     });
   });
 });

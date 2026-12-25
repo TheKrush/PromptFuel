@@ -1,7 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { addImportedSource, applySourceUpdate, removeImportedSource, shouldOfferOnboarding, validSettingUpdate } from '../panel/settingsModel';
 
 describe('settings writes', () => {
@@ -66,11 +64,4 @@ describe('settings writes', () => {
     assert.equal(shouldOfferOnboarding({ seen: true, hasPriorState: false }), false);
   });
 
-  it('exposes compact credit and extra usage toggles on the graphical settings page', () => {
-    const setupJs = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'setupPanel.js'), 'utf8');
-    assert.ok(setupJs.includes("'statusBarCompactShowCredits'"), 'setupPanel.js renders the compact credit toggle');
-    assert.ok(setupJs.includes("'statusBarCompactShowExtraUsage'"), 'setupPanel.js renders the compact extra usage toggle');
-    assert.ok(setupJs.includes("'Add imported source'"), 'setupPanel.js exposes the supported imported-source addition control');
-    assert.ok(setupJs.includes("post('setSource'"), 'imported-source addition uses the validated setSource handler');
-  });
 });

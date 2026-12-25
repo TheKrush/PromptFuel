@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
-import { buildClaudeHistoryChart, buildCodexHistoryChart, buildCombinedHistoryChart } from '../panel/dashboard/historyChart';
+import { buildClaudeHistoryChart, buildCombinedHistoryChart } from '../panel/dashboard/historyChart';
 import type { UsageDashboardHistoryChart } from '../panel/usageDashboardModel';
 import type { UsageHistoryPoint } from '../panel/usageHistoryBinning';
 import type { ProviderUsageState } from '../types';
@@ -169,11 +169,6 @@ describe('provider tabs model', () => {
     for (const tab of model.tabs) {
       assert.equal((tab as any).snapshotControls, undefined, 'Tabs must not contain snapshotControls field');
     }
-  });
-
-  it('tabs array length matches expected count for both providers', () => {
-    const model = buildUsageDashboardModel({ states: [claudeState(), codexState()] });
-    assert.equal(model.tabs.length, 3);
   });
 
   describe('serialized history range API-equivalent cards', () => {

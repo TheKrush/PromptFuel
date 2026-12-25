@@ -12,7 +12,7 @@ function main() {
   const webviewScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
   const instrumentedScript = webviewScript.replace(
     /\}\)\(\);\s*$/,
-    'globalThis.__chartTooltipTest = { renderHistoryChart: renderHistoryChart, renderWeekdayActivityBreakdown: renderWeekdayActivityBreakdown, renderCombinedHistoryLegend: renderCombinedHistoryLegend, renderClaudeModelDistribution: renderClaudeModelDistribution, renderApiEstimateStrip: renderApiEstimateStrip, renderUsageMetricCard: renderUsageMetricCard, renderHistoryRange: renderHistoryRange, renderHistoryTooltipContent: renderHistoryTooltipContent, resetHistoryTooltipPayloads: resetHistoryTooltipPayloads, resetModelColorAssignments: resetModelColorAssignments, setLastUsageDashboardModel: function(model) { lastUsageDashboardModel = model; }, getPayloads: function() { return historyTooltipPayloads; }, positionHistoryTooltipSource: String(positionHistoryTooltip), bindHistoryTooltipControlsSource: String(bindHistoryTooltipControls), closestHistoryTooltipTargetSource: String(closestHistoryTooltipTarget), tooltipPayloadIdFromTargetSource: String(tooltipPayloadIdFromTarget), renderHistoryTooltipContentSource: String(renderHistoryTooltipContent) }; })();'
+    'globalThis.__chartTooltipTest = { renderHistoryChart: renderHistoryChart, renderWeekdayActivityBreakdown: renderWeekdayActivityBreakdown, renderCombinedHistoryLegend: renderCombinedHistoryLegend, renderClaudeModelDistribution: renderClaudeModelDistribution, renderApiEstimateStrip: renderApiEstimateStrip, renderUsageMetricCard: renderUsageMetricCard, renderHistoryRange: renderHistoryRange, renderHistoryTooltipContent: renderHistoryTooltipContent, resetHistoryTooltipPayloads: resetHistoryTooltipPayloads, resetModelColorAssignments: resetModelColorAssignments, setLastUsageDashboardModel: function(model) { lastUsageDashboardModel = model; }, getPayloads: function() { return historyTooltipPayloads; }, bindHistoryTooltipControls: bindHistoryTooltipControls, normalizeAvailableHistoryRange: normalizeAvailableHistoryRange, getTooltip: function() { return historyTooltipEl; } }; })();'
   );
   const fakeElement = createFakeElement();
   const sandbox = {
@@ -495,46 +495,57 @@ function main() {
   assert.equal(rankSwapSwatchColors[0], trendFable.color, 'rank-swap distribution Fable legend swatch keeps the Fable color despite being first');
   assert.equal(rankSwapSwatchColors[1], trendOpus.color, 'rank-swap distribution Opus legend swatch keeps the Opus color despite being second');
 
-  const positionSource = sandbox.__chartTooltipTest.positionHistoryTooltipSource;
-  assert.match(positionSource, /getBoundingClientRect/, 'tooltip positions from bar geometry');
-  assert.match(positionSource, /anchorRect\.left \+ \(anchorRect\.width - tipRect\.width\) \/ 2/, 'tooltip anchors near the bar center');
-  assert.match(positionSource, /top < margin/, 'tooltip flips below near the top edge');
-  assert.match(positionSource, /viewportWidth - margin/, 'tooltip clamps horizontally inside panel edges');
-  assert.match(positionSource, /viewportHeight - tipRect\.height - margin/, 'tooltip clamps vertically inside panel edges');
+  // One listener set on the page shows, places and hides the single tooltip.
+  sandbox.__chartTooltipTest.resetHistoryTooltipPayloads();
+  sandbox.__chartTooltipTest.renderHistoryChart(combinedChart, 'combined', '1M', combinedChart.source);
+  const tipId = Object.keys(sandbox.__chartTooltipTest.getPayloads())[0];
+  const listeners = {};
+  sandbox.__chartTooltipTest.bindHistoryTooltipControls({ addEventListener: (name, listener) => { listeners[name] = listener; } });
+  const anchorAt = (left, top) => Object.assign(createFakeElement(), {
+    attributes: { 'data-history-tip-id': tipId },
+    getBoundingClientRect: () => ({ left, top, right: left + 20, bottom: top + 20, width: 20, height: 20 }),
+    contains: () => false
+  });
+  const middle = anchorAt(150, 150);
+  listeners.mouseover({ target: { getAttribute: () => null, parentElement: middle } });
+  const tip = sandbox.__chartTooltipTest.getTooltip();
+  const visible = () => !tip.className.includes('hidden');
+  assert.ok(visible(), 'hovering anything inside a bar opens its tooltip');
+  assert.equal(middle.getAttribute('aria-describedby'), tip.id, 'the bar is described by the open tooltip');
+  assert.match(elementText(tip), /Sonnet 4/, 'the tooltip shows the details of the bar');
+  listeners.mouseout({ target: middle });
+  assert.ok(!visible(), 'leaving the bar closes the tooltip');
+  assert.equal(middle.getAttribute('aria-describedby'), undefined, 'a closed tooltip describes nothing');
+  tip.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 60, width: 100, height: 60 });
+  const placed = (left, top) => {
+    listeners.focusin({ target: anchorAt(left, top) });
+    assert.ok(visible(), 'keyboard focus opens the tooltip');
+    const position = [parseInt(tip.style.left, 10), parseInt(tip.style.top, 10), tip.getAttribute('data-placement')];
+    listeners.keydown({ key: 'Escape' });
+    assert.ok(!visible(), 'Escape closes the tooltip');
+    return position;
+  };
+  assert.deepEqual(placed(150, 150), [110, 82, 'top'], 'centered above the bar');
+  assert.deepEqual(placed(150, 10), [110, 38, 'bottom'], 'below the bar when there is no room above');
+  assert.equal(placed(0, 150)[0], 8, 'kept inside the left edge');
+  assert.equal(placed(300, 150)[0], 212, 'kept inside the right edge');
 
-  const bindSource = sandbox.__chartTooltipTest.bindHistoryTooltipControlsSource;
-  assert.match(bindSource, /mouseover/, 'tooltip opens on hover');
-  assert.match(bindSource, /focusin/, 'tooltip opens on keyboard focus');
-  assert.match(bindSource, /Escape/, 'tooltip supports keyboard dismissal');
-  const closestSource = sandbox.__chartTooltipTest.closestHistoryTooltipTargetSource;
-  assert.match(closestSource, /tooltipPayloadIdFromTarget/, 'tooltip target lookup uses the shared target-id helper');
-  const targetIdSource = sandbox.__chartTooltipTest.tooltipPayloadIdFromTargetSource;
-  assert.match(targetIdSource, /data-model-tip-id/, 'tooltip target lookup recognizes model distribution targets');
-  assert.doesNotMatch(targetIdSource, /data-source-tip-id/, 'tooltip target lookup no longer recognizes removed source chip targets');
-  assert.match(targetIdSource, /data-usage-tip-id/, 'tooltip target lookup recognizes usage note targets');
-  const renderTooltipSource = sandbox.__chartTooltipTest.renderHistoryTooltipContentSource;
-  assert.match(renderTooltipSource, /renderModelDistributionTooltipContent/, 'single tooltip shell dispatches model distribution payloads');
-  assert.doesNotMatch(renderTooltipSource, /renderSourceTooltipContent/, 'single tooltip shell no longer dispatches removed source chip payloads');
-  assert.match(renderTooltipSource, /renderUsageNoteTooltipContent/, 'single tooltip shell dispatches usage note payloads');
-  assert.match(renderTooltipSource, /showProviderSwatches === false/, 'history tooltip can suppress provider swatches for model-stacked combined bins');
-  assert.match(renderTooltipSource, /appendHistoryTooltipModelList/, 'history tooltip routes Top Models rows through the shared model-list helper');
+  const labelled = sandbox.__chartTooltipTest.renderHistoryChart({ ...combinedChart, ariaLabel: 'Weekly token trend', axisLabel: 'Weeks' }, 'combined', '1M', combinedChart.source);
+  assert.match(labelled, /aria-label="Weekly token trend"/, 'the chart is named after its bins');
+  assert.match(labelled, />[^<]*Weeks/, 'the axis names its bins');
+  assert.match(labelled, /class="usage-history-bar[^>]*role="img"/, 'bars have a role that screen readers can name');
+  assert.equal(sandbox.__chartTooltipTest.normalizeAvailableHistoryRange('1D', { ranges: [{ key: '1D', available: false }, { key: '1M', available: true }] }), '1M', 'a selected range that is no longer available falls back to one that is');
 
   const styles = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.css'), 'utf8');
-  const tipHeadBlock = styles.match(/\.ab-tip-head\{[^}]*\}/)?.[0] || '';
   const tipTitleBlock = styles.match(/\.ab-tip-title\{[^}]*\}/)?.[0] || '';
-  const tipSourceBlock = styles.match(/\.ab-tip-source\{[^}]*\}/)?.[0] || '';
   assert.match(styles, /\.ab-tip\{[\s\S]*position:fixed/, 'single tooltip style is fixed-position for webview edge handling');
   assert.match(styles, /\.ab-tip\{[\s\S]*pointer-events:none/, 'tooltip does not cause hover jitter');
-  assert.match(tipHeadBlock, /display:grid/, 'tooltip header stacks title and source vertically');
-  assert.doesNotMatch(tipHeadBlock, /justify-content:space-between/, 'tooltip header does not squeeze title and source horizontally');
   assert.match(tipTitleBlock, /white-space:normal/, 'tooltip title can wrap instead of truncating date ranges');
   assert.doesNotMatch(tipTitleBlock, /overflow:hidden/, 'tooltip title does not clip date ranges');
   assert.doesNotMatch(tipTitleBlock, /text-overflow:ellipsis/, 'tooltip title does not ellipsize date ranges');
-  assert.match(tipSourceBlock, /text-align:left/, 'tooltip source renders as a subtitle under the title');
   assert.match(styles, /\.usage-history-bar:focus-visible/, 'focus-visible styling exists for chart bars');
   assert.match(styles, /\.usage-model-donut-segment:focus-visible/, 'focus-visible styling exists for model donut segments');
   assert.match(styles, /\.usage-model-row:focus-visible/, 'focus-visible styling exists for model legend rows');
-  assert.doesNotMatch(styles, /\.source-chip/, 'obsolete source-chip CSS is removed entirely');
   assert.match(styles, /\.usage-api-estimate-strip:focus-visible/, 'focus-visible styling exists for usage note tooltip targets');
   assert.match(styles, /\.ab-tip-note\{[\s\S]*overflow-wrap:break-word/, 'custom usage note tooltip bodies wrap long text');
   assert.match(styles, /\.ab-tip-provider-row\.codex[\s\S]*repeating-linear-gradient/, 'Codex provider attribution keeps hatch treatment');
