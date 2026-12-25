@@ -1,5 +1,6 @@
 /** Pure view model for the Fuel sidebar webview. No `vscode` import; no acquisition, normalization, or accounting logic lives here. */
 
+import { isExtraUsageMeter } from '../display/meterVisibility';
 import { creditObservationStale } from '../quota/openAiCredits';
 import type { UsageDashboardLevel, UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 
@@ -95,8 +96,12 @@ function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource
 }
 
 function windowFromWindow(window: UsageDashboardWindow): FuelSidebarWindow {
-  // The Extra usage row's label is shortened for narrow sidebar widths; the full label stays on hover.
-  const shorten = window.label === 'Extra usage';
+  // The Extra usage row's label is shortened for narrow sidebar widths; the full label stays on
+  // hover. Identity follows the shared isExtraUsageMeter rule (normalized meter id or label), so
+  // real-world casing and spacing variants shorten too — an exact string match here previously
+  // missed the live meter's label and left the row truncating at narrow widths (A3 acceptance defect).
+  const meterId = window.key.startsWith('meter:') ? window.key.slice('meter:'.length) : window.key;
+  const shorten = isExtraUsageMeter({ id: meterId, label: window.label });
   return {
     key: window.key,
     label: shorten ? 'Extra' : window.label,

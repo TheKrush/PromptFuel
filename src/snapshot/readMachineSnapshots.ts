@@ -17,7 +17,7 @@ import { formatCountdown } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
-import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
+import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface SnapshotReaderConfig {
   readEnabled: boolean;
@@ -644,7 +644,11 @@ export function snapshotProviderToDashboardProvider(
   return {
     provider: snapProvider.provider === 'claude' ? 'claude' : snapProvider.provider === 'codex' ? 'codex' : 'codex',
     ...(credits?.balance !== undefined && credits.balance >= 1
-      ? { credits: credits.balance, creditsObservedAtEpochMs: credits.observedAtEpochMs }
+      ? {
+        credits: credits.balance,
+        creditsObservedAtEpochMs: credits.observedAtEpochMs,
+        creditsStale: creditObservationStale(credits.observedAtEpochMs)
+      }
       : {}),
     label: snapProvider.sourceLabel,
     stale,

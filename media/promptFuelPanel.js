@@ -2573,7 +2573,9 @@
     var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
     var updated = provider.lastUpdatedIso ? new Date(provider.lastUpdatedIso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     var reserve = meters.map(function (w) { return renderGauge(w, w.label); }).join('')
-      + (typeof provider.credits === 'number' ? '<div class="usage-gauge-head"><span>Credits (purchased)</span><strong>' + esc(provider.credits.toFixed(2)) + '</strong></div>' : '');
+      + (typeof provider.credits === 'number'
+        ? '<div class="usage-gauge-head" title="' + escAttr('Observed ' + creditsObservedClock(provider)) + '"><span>Credits (purchased)</span><strong>' + esc(provider.credits.toFixed(2)) + '</strong><span class="usage-gauge-credits-age">' + esc(creditsObservedText(provider)) + '</span></div>'
+        : '');
     return '<article class="usage-gauge-card"><h4>' + esc(label) + '</h4>'
       + renderGauge(glanceWindowByKey(windows, 'fiveHour'), '5h') + renderGauge(glanceWindowByKey(windows, 'sevenDay'), '7d')
       + (reserve ? '<div class="usage-gauge-reserve">' + reserve + '</div>' : '')
@@ -2605,10 +2607,56 @@
     var cells = renderGlanceWindowCells(glanceWindowByKey(windows, 'sevenDay'), '7d') +
       renderGlanceWindowCells(glanceWindowByKey(windows, 'fiveHour'), '5h');
 
+    var creditsTitle = '';
+    var creditsHtml = '';
+    if (typeof provider.credits === 'number') {
+      creditsTitle = '\nCredits (purchased): ' + provider.credits.toFixed(2) + ' \u00b7 ' + creditsObservedText(provider);
+      creditsHtml = '<div class="usage-glance-credits">' +
+        esc(provider.credits.toFixed(2) + 'cr' + (provider.creditsStale ? ' ~' : '')) +
+        ' <span class="usage-glance-credits-age">\u00b7 ' + esc(creditsShortAge(provider)) + '</span>' +
+      '</div>';
+    }
+
     return '<div class="usage-glance-row" data-glance-row="provider">' +
-      '<div class="usage-glance-cell usage-glance-label usage-glance-col-provider" data-glance-col="provider" title="' + escAttr(label) + '">' + esc(label) + '</div>' +
+      '<div class="usage-glance-cell usage-glance-label usage-glance-col-provider" data-glance-col="provider" title="' + escAttr(label + creditsTitle) + '">' + esc(label) + creditsHtml + '</div>' +
       cells +
     '</div>';
+  }
+
+  // Credit freshness is independent of quota freshness: the observed time comes from the balance's
+  // own observation (creditsObservedAtEpochMs) and the stale flag from the host's shared rule.
+  function creditsObservedText(provider) {
+    var observedAt = provider.creditsObservedAtEpochMs;
+    if (typeof observedAt !== 'number' || !Number.isFinite(observedAt) || observedAt <= 0) {
+      return 'observed time unknown' + (provider.creditsStale ? ' \u00b7 stale' : '');
+    }
+    return 'observed ' + ageTextFromEpochMs(observedAt) + (provider.creditsStale ? ' \u00b7 stale' : '');
+  }
+
+  function creditsShortAge(provider) {
+    var observedAt = provider.creditsObservedAtEpochMs;
+    if (typeof observedAt !== 'number' || !Number.isFinite(observedAt) || observedAt <= 0) { return 'unknown age'; }
+    var minutes = Math.round((Date.now() - observedAt) / 60000);
+    if (minutes < 1) { return 'now'; }
+    if (minutes < 60) { return minutes + 'm'; }
+    var hours = Math.round(minutes / 60);
+    if (hours < 24) { return hours + 'h'; }
+    return Math.round(hours / 24) + 'd';
+  }
+
+  function ageTextFromEpochMs(epochMs) {
+    var minutes = Math.round((Date.now() - epochMs) / 60000);
+    if (minutes < 1) { return 'just now'; }
+    if (minutes < 60) { return minutes + 'm ago'; }
+    var hours = Math.round(minutes / 60);
+    if (hours < 24) { return hours + 'h ago'; }
+    return Math.round(hours / 24) + 'd ago';
+  }
+
+  function creditsObservedClock(provider) {
+    var observedAt = provider.creditsObservedAtEpochMs;
+    if (typeof observedAt !== 'number' || !Number.isFinite(observedAt) || observedAt <= 0) { return 'time unknown'; }
+    return new Date(observedAt).toLocaleString();
   }
 
   function glanceWindowByKey(windows, key) {

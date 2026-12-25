@@ -13,7 +13,7 @@ import { sumCostIfComplete } from '../display/apiEquivalentCost';
 import type { RemoteUsageProjection } from '../snapshot/remoteUsageProjection';
 import { formatDetailedAgeLabel, formatEpochToIso, formatEpochSecondsToIso, formatRelativeTime, isStale } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
-import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
+import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 
 import {
@@ -81,6 +81,8 @@ export interface UsageDashboardProvider {
   credits?: number;
   /** When the credit balance was observed; lets the Fuel sidebar (and later #19) show the balance's own freshness. */
   creditsObservedAtEpochMs?: number;
+  /** The balance's own observation is old (shared creditObservationStale rule), independent of quota freshness. */
+  creditsStale?: boolean;
 }
 
 export interface UsageDashboardWindow {
@@ -516,7 +518,11 @@ function buildProvider(
   return {
     provider: state.provider,
     ...(credits?.balance !== undefined && credits.balance >= 1
-      ? { credits: credits.balance, creditsObservedAtEpochMs: credits.observedAtEpochMs }
+      ? {
+        credits: credits.balance,
+        creditsObservedAtEpochMs: credits.observedAtEpochMs,
+        creditsStale: creditObservationStale(credits.observedAtEpochMs)
+      }
       : {}),
     label: normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex'),
     stale: Boolean(state.stale) && !hasLiveWindow,

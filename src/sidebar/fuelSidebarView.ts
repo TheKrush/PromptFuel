@@ -110,6 +110,7 @@ export function buildFuelSidebarHtml(cssUri: string, scriptUri: string, cspSourc
 <footer class="fuel-actions">
   <button class="fuel-btn" id="fuelRefreshBtn" type="button">Refresh</button>
   <button class="fuel-btn" id="fuelDashboardBtn" type="button">Dashboard</button>
+  <button class="fuel-btn" id="fuelSettingsBtn" type="button" aria-label="Open PromptFuel settings" title="Open the graphical PromptFuel settings page">Settings</button>
 </footer>
 <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>

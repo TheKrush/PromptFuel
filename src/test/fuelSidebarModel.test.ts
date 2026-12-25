@@ -146,6 +146,27 @@ describe('fuel sidebar model', () => {
     assert.equal(ordinary.fullLabel, undefined, 'ordinary labels are not annotated');
   });
 
+  it('shortens every real-world extra usage label variant, not just the exact test string', () => {
+    // Regression for the A3 acceptance defect: the live meter's label differs in casing/spacing
+    // from 'Extra usage', so an exact match left the row truncating at narrow widths. Identity
+    // must follow the shared isExtraUsageMeter rule (normalized id or label).
+    for (const label of ['Extra Usage', 'EXTRA  usage', 'extra usage']) {
+      const sources = buildFuelSidebarModel([provider({
+        windows: [{ key: 'meter:other-id', label, remainingPercent: 40, level: 'yellow', available: true }]
+      })]).sources;
+      assert.equal(sources[0].windows[0].label, 'Extra', `label variant ${label} shortens`);
+      assert.equal(sources[0].windows[0].fullLabel, label, 'the original label survives for hover');
+    }
+    const byMeterId = buildFuelSidebarModel([provider({
+      windows: [{ key: 'meter:extra_usage', label: 'Whatever the provider named it', remainingPercent: 40, level: 'yellow', available: true }]
+    })]).sources;
+    assert.equal(byMeterId[0].windows[0].label, 'Extra', 'the normalized meter id identifies the row regardless of label');
+    const notExtra = buildFuelSidebarModel([provider({
+      windows: [{ key: 'meter:other-id', label: 'Some other meter', remainingPercent: 40, level: 'yellow', available: true }]
+    })]).sources;
+    assert.equal(notExtra[0].windows[0].label, 'Some other meter', 'unrelated meters are never shortened');
+  });
+
   it('carries the showSourceTags flag with a shown-by-default experience', () => {
     const shown = buildFuelSidebarModel([provider()]);
     assert.equal(shown.showSourceTags, true, 'tags render by default');

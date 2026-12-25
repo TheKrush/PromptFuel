@@ -181,7 +181,7 @@ body {
 
 .fuel-btn {
   flex: 1 1 auto;
-  padding: 3px 10px;
+  padding: 3px 6px;
   border: 1px solid var(--vscode-button-secondaryBorder, rgba(127, 127, 127, 0.4));
   background: var(--vscode-button-secondaryBackground, rgba(127, 127, 127, 0.15));
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
@@ -189,6 +189,9 @@ body {
   font-size: 11px;
   cursor: pointer;
   border-radius: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fuel-btn:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.25)); }

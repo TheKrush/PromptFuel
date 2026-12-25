@@ -45,6 +45,9 @@
   document.getElementById('fuelDashboardBtn').addEventListener('click', function () {
     vscode.postMessage({ command: 'openDashboard' });
   });
+  document.getElementById('fuelSettingsBtn').addEventListener('click', function () {
+    vscode.postMessage({ command: 'openSettings' });
+  });
 
   function el(tag, className) {
     var node = document.createElement(tag);
