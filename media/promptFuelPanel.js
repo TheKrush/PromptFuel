@@ -2598,7 +2598,18 @@
     if (!providers || !providers.length) {
       return '<div class="usage-empty">No provider usage state is available yet.</div>';
     }
-    return '<div class="usage-glance-list">' + providers.map(renderGlanceRow).join('') + '</div>';
+    return '<div class="usage-glance-list">' + providers.map(renderGlanceRowWithMeters).join('') + '</div>';
+  }
+
+  // Provider tabs previously showed only 7d/5h, so Claude extra usage (and any other visible
+  // meter window) appeared on the Overview gauges but not on its own provider tab. The strip
+  // reuses the Overview's gauge renderer for the same windows the Overview shows as reserves.
+  function renderGlanceRowWithMeters(provider) {
+    var row = renderGlanceRow(provider);
+    var windows = provider.windows || [];
+    var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
+    if (!meters.length) { return row; }
+    return row + '<div class="usage-glance-meter-row">' + meters.map(function (w) { return renderGauge(w, w.label); }).join('') + '</div>';
   }
 
   function renderGlanceRow(provider) {
