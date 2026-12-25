@@ -32,7 +32,7 @@ export interface PrimaryQuotaHealth {
 export const PRIMARY_HEALTHY_REMAINING_PERCENT = 50;
 
 const PRIMARY_KEYS: readonly PrimaryWindowKey[] = ['sevenDay', 'fiveHour'];
-const PRIMARY_LABELS: Readonly<Record<PrimaryWindowKey, string>> = { sevenDay: '7d', fiveHour: '5h' };
+export const PRIMARY_LABELS: Readonly<Record<PrimaryWindowKey, string>> = { sevenDay: '7d', fiveHour: '5h' };
 
 export function evaluatePrimaryHealth(readings: readonly PrimaryWindowReading[]): PrimaryQuotaHealth {
   const missing: PrimaryWindowKey[] = [];

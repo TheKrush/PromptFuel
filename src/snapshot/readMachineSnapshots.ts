@@ -558,6 +558,12 @@ function formatStaleTime(epochMs: number): string {
   return `${diffDays}d ago`;
 }
 
+/** False only when the exporting machine knows that the account does not have this window. */
+export function isWindowOffered(usage: SnapshotProviderUsageV2, id: '7d' | '5h'): boolean {
+  const list: unknown = usage.notOfferedWindows;
+  return !(Array.isArray(list) && list.includes(id));
+}
+
 function resolveResetEpoch(
   snapProvider: SnapshotProviderUsageV2,
   windowKey: 'fiveHour' | 'sevenDay'
@@ -637,14 +643,14 @@ export function snapshotProviderToDashboardProvider(
   const windows: UsageDashboardWindow[] = [
     snapProvider.sevenDayUsedPercent !== undefined
       ? buildSnapshotSevenDayWindow(snapProvider.sevenDayUsedPercent, sevenDayReset)
-      : { key: 'sevenDay', label: '7d', available: false },
+      : { key: 'sevenDay', label: '7d', available: false, ...(isWindowOffered(snapProvider, '7d') ? {} : { expected: false as const }) },
     snapProvider.fiveHourUsedPercent !== undefined
       ? buildSnapshotWindow('fiveHour', '5h', snapProvider.fiveHourUsedPercent, fiveHourReset)
-      : { key: 'fiveHour', label: '5h', available: false },
+      : { key: 'fiveHour', label: '5h', available: false, ...(isWindowOffered(snapProvider, '5h') ? {} : { expected: false as const }) },
     ...selectVisibleMeters(snapProvider.meters, meterVisibility).map(meter => buildSnapshotMeterWindow(meter))
   ].map(window => ({
     ...window,
-    health: !window.available ? 'missing' : stale ? 'stale' : undefined,
+    health: window.expected === false ? undefined : !window.available ? 'missing' : stale ? 'stale' : undefined,
     ...(window.available && stale && snapshotEpochMs === undefined
       ? { healthDetail: 'Quota value is stale.' }
       : {})

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatStatus, quotaIndicatorForRemaining as dot, type FormatOptions } from '../display/format';
-import { buildUsageProviders } from '../panel/usageDashboardModel';
+import { buildUsageDashboardModel, buildUsageProviders } from '../panel/usageDashboardModel';
 import { evaluatePrimaryHealth, type PrimaryQuotaHealth, type PrimaryWindowReading } from '../quota/primaryHealth';
 import { buildFuelSidebarModel } from '../sidebar/fuelSidebarModel';
 import { snapshotProviderToDashboardProvider } from '../snapshot/readMachineSnapshots';
@@ -23,21 +23,23 @@ interface Row {
   collapsible: boolean;
   /** Summary segment without its reset countdown. */
   summary: string;
+  /** Compact segment. Standard shows the same readings, with the word "missing" for "?". */
+  compact: string;
   /** Sidebar headline. */
   headline: string;
 }
 
 const ROWS: Row[] = [
-  { name: 'both healthy', sevenDay: { left: 100 }, fiveHour: { left: 96 }, state: 'healthy', collapsible: true, summary: `C ${dot(96)}`, headline: '96%' },
-  { name: 'exactly at the threshold', sevenDay: { left: 50 }, fiveHour: { left: 80 }, state: 'healthy', collapsible: true, summary: `C ${dot(50)}`, headline: '50%' },
-  { name: 'just below the threshold', sevenDay: { left: 49.9 }, fiveHour: { left: 80 }, state: 'at-risk', collapsible: false, summary: `C ${dot(49.9)}50%`, headline: '50%' },
-  { name: 'exhausted', sevenDay: { left: 0 }, fiveHour: { left: 90 }, state: 'exhausted', collapsible: false, summary: `C ${dot(0)}0%`, headline: '0%' },
-  { name: 'stale sibling', sevenDay: { left: 90, stale: true }, fiveHour: { left: 60 }, state: 'healthy', collapsible: false, summary: `C ${dot(60)}60%~`, headline: '60% ~' },
-  { name: 'stale and exhausted', sevenDay: { left: 0, stale: true }, fiveHour: { left: 90 }, state: 'exhausted', collapsible: false, summary: `C ${dot(0)}0%~`, headline: '0% ~' },
-  { name: '7d missing', sevenDay: 'missing', fiveHour: { left: 60 }, state: 'healthy', collapsible: false, summary: `C ${dot(60)}60% \u00B7 7d missing`, headline: '60% \u00B7 7d missing' },
-  { name: '5h missing and at risk', sevenDay: { left: 20 }, fiveHour: 'missing', state: 'at-risk', collapsible: false, summary: `C ${dot(20)}20% \u00B7 5h missing`, headline: '20% \u00B7 5h missing' },
-  { name: '7d not offered', sevenDay: 'unsupported', fiveHour: { left: 60 }, state: 'healthy', collapsible: true, summary: `C ${dot(60)}`, headline: '60%' },
-  { name: 'both missing', sevenDay: 'missing', fiveHour: 'missing', state: 'unavailable', collapsible: false, summary: 'C unavailable', headline: 'unavailable' }
+  { name: 'both healthy', sevenDay: { left: 100 }, fiveHour: { left: 96 }, state: 'healthy', collapsible: true, summary: `C ${dot(96)}`, compact: `C ${dot(100)}100% \u00B7 ${dot(96)}96%`, headline: '96%' },
+  { name: 'exactly at the threshold', sevenDay: { left: 50 }, fiveHour: { left: 80 }, state: 'healthy', collapsible: true, summary: `C ${dot(50)}`, compact: `C ${dot(50)}50% \u00B7 ${dot(80)}80%`, headline: '50%' },
+  { name: 'just below the threshold', sevenDay: { left: 49.9 }, fiveHour: { left: 80 }, state: 'at-risk', collapsible: false, summary: `C ${dot(49.9)}50%`, compact: `C ${dot(49.9)}50% \u00B7 ${dot(80)}80%`, headline: '50%' },
+  { name: 'exhausted', sevenDay: { left: 0 }, fiveHour: { left: 90 }, state: 'exhausted', collapsible: false, summary: `C ${dot(0)}0%`, compact: `C ${dot(0)}0% \u00B7 ${dot(90)}90%`, headline: '0%' },
+  { name: 'stale sibling', sevenDay: { left: 90, stale: true }, fiveHour: { left: 60 }, state: 'healthy', collapsible: false, summary: `C ${dot(60)}60%~`, compact: `C ${dot(90)}90%~ \u00B7 ${dot(60)}60%`, headline: '60% ~' },
+  { name: 'stale and exhausted', sevenDay: { left: 0, stale: true }, fiveHour: { left: 90 }, state: 'exhausted', collapsible: false, summary: `C ${dot(0)}0%~`, compact: `C ${dot(0)}0%~ \u00B7 ${dot(90)}90%`, headline: '0% ~' },
+  { name: '7d missing', sevenDay: 'missing', fiveHour: { left: 60 }, state: 'healthy', collapsible: false, summary: `C ${dot(60)}60% \u00B7 7d missing`, compact: `C 7d ? \u00B7 ${dot(60)}60%`, headline: '60% \u00B7 7d missing' },
+  { name: '5h missing and at risk', sevenDay: { left: 20 }, fiveHour: 'missing', state: 'at-risk', collapsible: false, summary: `C ${dot(20)}20% \u00B7 5h missing`, compact: `C ${dot(20)}20% \u00B7 5h ?`, headline: '20% \u00B7 5h missing' },
+  { name: '7d not offered', sevenDay: 'unsupported', fiveHour: { left: 60 }, state: 'healthy', collapsible: true, summary: `C ${dot(60)}`, compact: `C ${dot(60)}60%`, headline: '60%' },
+  { name: 'both missing', sevenDay: 'missing', fiveHour: 'missing', state: 'unavailable', collapsible: false, summary: 'C unavailable', compact: 'C unavailable', headline: 'unavailable' }
 ];
 
 function reading(key: 'sevenDay' | 'fiveHour', value: Primary): PrimaryWindowReading {
@@ -83,6 +85,13 @@ const headline = (state: ProviderUsageState) => {
 };
 const overview = (state: ProviderUsageState) => buildUsageOverviewItems([providerFor(state)], 'standard')[0];
 
+/** The tooltip line behind the status bar's missing mark. */
+const explanation = (label: string, { missing, worst }: PrimaryQuotaHealth) => {
+  if (!worst || missing.length === 0) return [];
+  const [absent, known] = missing[0] === 'sevenDay' ? ['7d', '5h'] : ['5h', '7d'];
+  return [`${label}: ${absent} missing. No ${absent} value was reported, so only the ${known} allowance is known.`];
+};
+
 describe('primary quota health', () => {
   for (const row of ROWS) {
     it(`${row.name}: every surface agrees`, () => {
@@ -94,6 +103,11 @@ describe('primary quota health', () => {
       const status = summary(state);
       assert.equal(status.text, row.summary);
       assert.equal(Boolean(status.providers[0].summaryCollapsed), row.collapsible);
+      assert.equal(formatStatus([state], { displayMode: 'compact', statusMode: 'remaining' }).text, row.compact);
+      const standard = formatStatus([state], { displayMode: 'standard', statusMode: 'remaining' });
+      assert.equal(standard.text, row.compact.replace(/^C /, 'Claude ').replace('?', 'missing'));
+      assert.deepEqual(standard.tooltip.match(/^Claude: .* missing\..*$/mg) ?? [], explanation('Claude', health));
+      assert.doesNotMatch(standard.tooltip, /data is incomplete/);
       assert.equal(headline(state), row.headline);
       assert.equal(overview(state).label, `${dot(health.worst?.remainingPercent)} Claude`);
       const missing = health.missing.length === 1 ? /7d missing|5h missing/ : undefined;
@@ -105,14 +119,20 @@ describe('primary quota health', () => {
   it('gives an imported source the same result wherever a snapshot can carry the same readings', () => {
     for (const row of ROWS) {
       const values = [row.sevenDay, row.fiveHour];
-      // A snapshot has one age for both windows and cannot say that a window is not offered.
-      if (values.includes('unsupported') || values.some(value => typeof value === 'object' && value.stale)) continue;
+      // A snapshot has one age for both windows.
+      if (values.some(value => typeof value === 'object' && value.stale)) continue;
       const used = (value: Primary) => typeof value === 'object' ? 100 - value.left : undefined;
-      const usage = { provider: 'claude' as const, sevenDayUsedPercent: used(row.sevenDay), fiveHourUsedPercent: used(row.fiveHour) };
+      const notOfferedWindows = values.flatMap((value, index) => value === 'unsupported' ? [['7d', '5h'][index]] : []);
+      const usage = { provider: 'claude' as const, sevenDayUsedPercent: used(row.sevenDay), fiveHourUsedPercent: used(row.fiveHour), notOfferedWindows };
       const snapshot = { schemaVersion: 1, machineLabel: 'box', generatedAtEpochMs: Date.now(), providerUsage: [usage] };
-      const [item] = buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false } as never], ['box/claude'], {}, 'summary',
-        { 'box/claude': { enabled: true, label: 'Claude box', shortLabel: 'C', statusBar: true } });
-      assert.equal(item.text, row.summary, row.name);
+      const segment = (displayMode: FormatOptions['displayMode']) => buildRemoteStatusBarItems([{ snapshot, filePath: '', stale: false } as never], ['box/claude'], {}, displayMode,
+        { 'box/claude': { enabled: true, label: 'Claude box', shortLabel: 'C', statusBar: true } })[0];
+      assert.equal(segment('summary').text, row.summary, row.name);
+      assert.equal(segment('compact').text, row.compact, row.name);
+      assert.equal(segment('standard').text, row.compact.replace(/^C /, 'Claude box ').replace('?', 'missing'), row.name);
+      const { tooltip } = formatStatus([], { displayMode: 'compact', statusMode: 'remaining' }, [segment('compact')]);
+      const health = evaluatePrimaryHealth([reading('fiveHour', row.fiveHour), reading('sevenDay', row.sevenDay)]);
+      assert.deepEqual(tooltip.match(/^Claude box: .*$/mg) ?? [], explanation('Claude box', health), row.name);
       const imported = buildFuelSidebarModel([snapshotProviderToDashboardProvider(usage as never, 'box', false, Date.now())]).sources[0];
       const local = sidebarSource(claude(row));
       assert.deepEqual(
@@ -186,12 +206,21 @@ describe('extra usage beside primary health', () => {
 
   it('keeps the meter row when the subscription windows are unknown, without a healthy headline', () => {
     const state = claude({ sevenDay: 'missing', fiveHour: 'missing' }, 80);
+    assert.match(formatStatus([state], { displayMode: 'compact', statusMode: 'remaining' }).text, /^C unavailable \u00B7 .*80%$/);
     const page = openSidebar();
     page.show(buildFuelSidebarModel([providerFor(state)]));
     assert.equal(page.root.one('fuel-summary').textContent, 'unavailable');
     assert.equal(page.root.all('fuel-unavailable').length, 0, 'a listed meter is a reported value');
     assert.ok(page.root.all('fuel-window').some(row => row.textContent.includes('80%')));
     assert.match(overview(state).description!, /^7d, 5h missing \u00B7 Extra usage 80%$/);
+  });
+
+  it('does not call a window that the account lacks a problem in the dashboard', () => {
+    const state = claude({ sevenDay: { left: 60 }, fiveHour: 'unsupported' });
+    const window = buildUsageDashboardModel({ states: [state] }).providers[0].windows.find(entry => entry.key === 'fiveHour');
+    assert.equal(window?.health, undefined);
+    assert.equal(window?.healthDetail, undefined);
+    assert.match(JSON.stringify(window?.source), /does not have a 5h limit/);
   });
 
   it('takes the next reset from the subscription windows only', () => {

@@ -16,7 +16,7 @@ import { formatCountdown, formatAgeLabel, isStale } from '../usageTime';
 import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
 import { classifyTimestampFreshness, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
 import { describeQuotaFailure, quotaFailureFromState } from '../quota/failureCause';
-import { evaluatePrimaryHealth, missingPrimaryNote, type PrimaryQuotaHealth, type PrimaryWindowReading } from '../quota/primaryHealth';
+import { evaluatePrimaryHealth, missingPrimaryNote, PRIMARY_LABELS, type PrimaryQuotaHealth, type PrimaryWindowReading } from '../quota/primaryHealth';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
@@ -71,6 +71,8 @@ export interface RemoteQuotaRow {
   stale: boolean;
   snapshotAgeLabel?: string;
   windowTimes?: OwnWindowTimes;
+  /** The one expected window without a value. Not set when neither window has one. */
+  missingWindow?: AuthenticatedQuotaWindowKey;
 }
 
 export interface FormattedProviderStatus {
@@ -193,10 +195,10 @@ function formatProviderStatus(state: ProviderUsageState, options: FormatOptions)
       ...(summary.collapsed ? { summaryCollapsed: true } : {})
     };
   }
-  const windows = formatProviderWindows(state, options, resolved);
+  const windows = formatProviderWindows(state, options, resolved, health);
   const sourceTag = resolved.showSourceInline ? formatSourceInline(state) : '';
   const inlineSource = sourceTag ? ` ${sourceTag}` : '';
-  const shown = windows.length > 0 ? windows.join(resolved.windowSeparator) : 'unavailable';
+  const shown = windows.join(resolved.windowSeparator);
   return { ...common, text: `${label} ${shown}${inlineSource}`.trim() + credits };
 }
 
@@ -304,12 +306,19 @@ function formatProviderLabel(state: ProviderUsageState, options: ResolvedDisplay
 function formatProviderWindows(
   state: ProviderUsageState,
   options: FormatOptions,
-  resolved: ResolvedDisplayParts
+  resolved: ResolvedDisplayParts,
+  health: PrimaryQuotaHealth
 ): string[] {
-  const displayedWindows = getDisplayedWindows(state, resolved, options);
-  return displayedWindows
-    .filter(window => isUsableWindow(window.value))
-    .map(window => formatWindow(window.label, window.value, options, resolved, state));
+  const shown = getDisplayedWindows(state, resolved, options).flatMap(({ key, label, value }) => {
+    if (isUsableWindow(value)) return [formatWindow(label, value, options, resolved, state)];
+    return key && health.worst && health.missing.includes(key) ? [formatMissingWindow(key, options.displayMode)] : [];
+  });
+  return health.worst ? shown : ['unavailable', ...shown];
+}
+
+/** Stands where the percentage would be when a source reports only its other window. */
+export function formatMissingWindow(key: AuthenticatedQuotaWindowKey, displayMode: DisplayMode): string {
+  return `${PRIMARY_LABELS[key]} ${displayMode === 'compact' ? '?' : 'missing'}`;
 }
 
 function getDisplayedWindows(
@@ -504,6 +513,13 @@ function formatCombinedTooltip(
   ]));
 
   lines.push(...formatFailureLines(states, options));
+  lines.push(...formatMissingWindowLines([
+    ...states.map(state => {
+      const health = evaluatePrimaryHealth(primaryReadings(state));
+      return { label: providerDisplayName(state, options), missingWindow: health.worst ? health.missing[0] : undefined };
+    }),
+    ...(remoteRows ?? [])
+  ]));
   if (localLiveQuotaAttention) {
     lines.push('', LIVE_QUOTA_ATTENTION_SUMMARY);
   }
@@ -525,6 +541,16 @@ function formatFailureLines(states: ProviderUsageState[], options: FormatOptions
     }
     const { label, detail } = describeQuotaFailure(failure, state.provider);
     return ['', `${escapeLabel(providerDisplayName(state, options))}: ${label}. ${detail}`];
+  });
+}
+
+/** Explains each window the status bar marks as missing. A source with neither window reads "unavailable" instead. */
+function formatMissingWindowLines(sources: Array<{ label: string; missingWindow?: AuthenticatedQuotaWindowKey }>): string[] {
+  return sources.flatMap(({ label, missingWindow }) => {
+    if (!missingWindow) return [];
+    const missing = PRIMARY_LABELS[missingWindow];
+    const known = PRIMARY_LABELS[missingWindow === 'sevenDay' ? 'fiveHour' : 'sevenDay'];
+    return ['', `${escapeLabel(label)}: ${missing} missing. No ${missing} value was reported, so only the ${known} allowance is known.`];
   });
 }
 
@@ -964,7 +990,8 @@ function hasActionableLocalQuotaIssue(state: ProviderUsageState): boolean {
 function hasActionableLocalQuotaWindowIssue(state: ProviderUsageState, window: LimitWindow | undefined, label?: string): boolean {
   const authenticatedWindow = authenticatedWindowStateFor(state, window)
     ?? authenticatedWindowStateForLabel(state, label);
-  return Boolean(authenticatedWindow && authenticatedWindow.observation !== 'valid');
+  // An absent window has its own line, and one the account does not have is not a problem.
+  return Boolean(authenticatedWindow && isUsableWindow(window) && !['valid', 'unsupported', 'disabled'].includes(authenticatedWindow.observation));
 }
 
 function authenticatedWindowStateForLabel(

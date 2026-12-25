@@ -598,7 +598,8 @@ function buildWindow(
   const remainingPercent = usedPercent === undefined ? undefined : clamp(100 - usedPercent, 0, 100);
   const level = remainingPercent === undefined ? undefined : quotaLevelForRemaining(remainingPercent);
   const freshness = authenticatedWindow ? dashboardWindowFreshness(value, authenticatedWindow, state) : undefined;
-  const health = dashboardWindowHealth(window, authenticatedWindow);
+  const notOffered = usedPercent === undefined && ['unsupported', 'disabled'].includes(authenticatedWindow?.observation ?? '');
+  const health = notOffered ? undefined : dashboardWindowHealth(window, authenticatedWindow);
   const healthDetail = dashboardWindowHealthDetail(health, value, authenticatedWindow);
 
   return {
@@ -610,7 +611,7 @@ function buildWindow(
     resetIso: formatEpochSecondsToIso(value?.resetsAtEpochSeconds),
     resetLabel: formatRelativeTime(value?.resetsAtEpochSeconds),
     available: usedPercent !== undefined,
-    ...(authenticatedWindow?.observation === 'unsupported' || authenticatedWindow?.observation === 'disabled' ? { expected: false as const } : {}),
+    ...(notOffered ? { expected: false as const } : {}),
     ...(freshness ? { freshness } : {}),
     ...(health ? { health } : {}),
     ...(healthDetail ? { healthDetail } : {})

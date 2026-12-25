@@ -85,6 +85,9 @@ function quotaWindowUnavailableReason(
   provider: UsageDashboardProvider,
   window: UsageDashboardWindow
 ): string {
+  if (window.expected === false) {
+    return `${provider.label} does not have a ${window.label} limit on this account.`;
+  }
   if (window.resetIso || window.resetLabel) {
     return `${provider.label} ${window.label} quota has reset metadata but no usable percentage.`;
   }

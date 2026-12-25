@@ -307,13 +307,12 @@ describe('quota fallback regression coverage', () => {
 
     const formatted = formatStatus([partial], { displayMode: 'compact', statusMode: 'remaining' });
     assert.match(formatted.text, /75%/);
-    assert.doesNotMatch(formatted.text, /100%|5h|\u2014/);
-    assert.doesNotMatch(formatted.text, /\u00B7\s*(?:$|\|)/);
-    assert.doesNotMatch(formatted.text, /[!⚠▲△?]/);
+    assert.doesNotMatch(formatted.text, /100%|\u2014|[!⚠▲△]/);
+    assert.match(formatted.text, / \u00B7 5h \?$/);
     const tooltipRow = formatted.tooltip.split('\n').find(line => line.includes('| Codex | 5h |')) ?? '';
     assert.match(tooltipRow, /\| \u2014 \| \| \u2014 \| \|$/);
     assert.doesNotMatch(tooltipRow, /100%/);
-    assert.equal((formatted.tooltip.match(/Some live quota data is incomplete\. Open the dashboard for details\./g) ?? []).length, 1);
+    assert.match(formatted.tooltip, /^Codex: 5h missing\. /m);
     assert.doesNotMatch(formatted.tooltip, /returned null|unavailable|<span[^>]*(?:title|aria-label)=/i);
 
     const codexSevenDay = dashboardWindow({
@@ -367,10 +366,9 @@ describe('quota fallback regression coverage', () => {
     assert.equal(fiveHour?.resetLabel, undefined);
     assert.equal(derivePresentableQuotaWindowState(state, state.sevenDay, formatOptions(), 'sevenDay').freshness, 'live');
     assert.match(formatted.text, /34%/);
-    assert.doesNotMatch(formatted.text, /100%|5h|\u2014/);
-    assert.doesNotMatch(formatted.text, /\u00B7\s*$/);
-    assert.doesNotMatch(formatted.text, /[!⚠▲△?]/);
-    assert.match(formatted.tooltip, /Some live quota data is incomplete\. Open the dashboard for details\./);
+    assert.doesNotMatch(formatted.text, /100%|\u2014|[!⚠▲△?]/);
+    assert.match(formatted.text, / \u00B7 5h missing$/);
+    assert.match(formatted.tooltip, /^Codex: 5h missing\. /m);
   });
 
   it('uses the stale displayed window timestamp rather than a recent provider refresh attempt', () => {

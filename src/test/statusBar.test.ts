@@ -54,7 +54,7 @@ function makeLocalState(provider: ProviderName, sevenDayUsedPercent: number, fiv
 }
 
 describe('formatStatus window availability', () => {
-  it('omits a missing local window while retaining a genuine observed 100 percent window', () => {
+  it('marks a missing local window while retaining a genuine observed 100 percent window', () => {
     const partial = formatStatus([{
       provider: 'codex',
       sevenDay: { usedPercentage: 66 },
@@ -65,8 +65,8 @@ describe('formatStatus window availability', () => {
     }], compactOptions());
 
     assert.match(partial.text, /34%/);
-    assert.doesNotMatch(partial.text, /100%|5h|\u2014/);
-    assert.doesNotMatch(partial.text, /\u00B7\s*$/);
+    assert.match(partial.text, / \u00B7 5h \?$/);
+    assert.doesNotMatch(partial.text, /100%|\u2014/);
 
     const genuineFull = formatStatus([{
       provider: 'codex',
@@ -162,7 +162,7 @@ describe('buildRemoteStatusBarItems', () => {
     assert.doesNotMatch(items[0].text, /\?/);
   });
 
-  it('omits a missing WATCHER window without leaving a separator', () => {
+  it('marks a missing WATCHER window', () => {
     const snapshot = makeSnapshot('WATCHER', 'codex', 35, 78);
     snapshot.snapshot.providerUsage![0].fiveHourUsedPercent = undefined;
     snapshot.snapshot.providerUsage![0].fiveHourResetAtEpochSeconds = undefined;
@@ -177,7 +177,7 @@ describe('buildRemoteStatusBarItems', () => {
 
     assert.equal(items.length, 1);
     assert.match(items[0].text, /65%/);
-    assert.doesNotMatch(items[0].text, /22%|\u00B7\s*$/);
+    assert.match(items[0].text, / \u00B7 5h \?$/);
     assert.equal(items[0].remoteQuotaData?.fiveHourRemainingPercent, undefined);
   });
 

@@ -8,6 +8,7 @@ import { addImportedSource } from '../panel/settingsModel';
 import { importedQuotaPools, sanitizeQuotaPools, type SnapshotQuotaPool } from '../snapshot/quotaPools';
 import { buildDiscoveredRemoteGroups, buildSanitizedHistorySources, buildSelectedRemoteSourceProviders, readMachineSnapshots, type ValidatedSnapshot } from '../snapshot/readMachineSnapshots';
 import type { PromptFuelMachineSnapshotV2 } from '../snapshot/types';
+import { buildMachineSnapshot } from '../snapshot/writeMachineSnapshot';
 import { buildFuelSidebarModel } from '../sidebar/fuelSidebarModel';
 import { buildRemoteStatusBarItems } from '../statusBarBuild';
 import type { SourceConfigEntry } from '../types';
@@ -128,6 +129,31 @@ describe('Antigravity pools in the shared snapshot', () => {
       assert.doesNotMatch(harness.status.text, /Desk Gemini/);
       assert.deepEqual(harness.controller.getLatestUsageState().importedSources.map(source => source.id), ['DESK/claude']);
     });
+  });
+});
+
+describe('a window the account does not have', () => {
+  it('is named in the snapshot, so another machine does not report it as missing', async () => {
+    const config = { enabled: true, machineLabel: 'DESK', path: '' };
+    const state = (observation: 'unsupported' | 'disabled' | 'absent') => ({
+      provider: 'codex' as const, sevenDay: { usedPercentage: 30, sourceKind: 'authenticated' as const },
+      authenticatedWindows: { sevenDay: { observation: 'valid' as const, availability: 'live' as const }, fiveHour: { observation, availability: 'unavailable' as const } }
+    });
+    const text = async (written: PromptFuelMachineSnapshotV2) => {
+      const { snapshots } = await read(written);
+      return buildRemoteStatusBarItems(snapshots, ['DESK/codex'], {}, 'compact', { 'DESK/codex': on('Desk Codex', 'DX') })[0].text;
+    };
+    for (const observation of ['unsupported', 'disabled'] as const) {
+      const written = buildMachineSnapshot(config, [state(observation)]);
+      assert.deepEqual(written.providerUsage?.[0].notOfferedWindows, ['5h']);
+      assert.ok(readAsPromptFuel1032(JSON.stringify(written)), '1.0.32 ignores the field');
+      assert.match(await text(written), /^DX \S+70%$/);
+    }
+    const absent = buildMachineSnapshot(config, [state('absent')]);
+    assert.equal(absent.providerUsage?.[0].notOfferedWindows, undefined);
+    assert.match(await text(absent), /5h \?$/);
+    (absent.providerUsage![0] as { notOfferedWindows: unknown }).notOfferedWindows = '5h';
+    assert.match(await text(absent), /5h \?$/, 'a malformed list says nothing');
   });
 });
 

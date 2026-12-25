@@ -79,6 +79,8 @@ export interface SnapshotProviderUsageV2 {
   source: 'authenticated' | 'localSession' | 'hook' | 'snapshot' | 'cache' | 'stale' | 'unknown';
   sourceConfidence: UsageDashboardSourceConfidence;
   historyBuckets?: SnapshotHistoryBucket[];
+  /** Windows the provider says this account does not have, so a reader does not report them as missing. */
+  notOfferedWindows?: Array<'7d' | '5h'>;
 }
 
 /** Machine snapshot payload for the current snapshot schema (V1). */

@@ -266,11 +266,9 @@ function main() {
     }], opts);
 
     assert.match(result.text, /34%/, 'live weekly quota remains visible');
-    assert.doesNotMatch(result.text, /100%|5h|\u2014/, 'missing five-hour quota is omitted from compact status text');
-    assert.doesNotMatch(result.text, /\u00B7\s*$/, 'missing five-hour quota leaves no dangling separator');
-    assert.doesNotMatch(result.text, /\?/, 'missing five-hour quota does not add an unknown reset countdown');
+    assert.doesNotMatch(result.text, /100%|\u2014/, 'missing five-hour quota is never shown as a value');
     assert.doesNotMatch(result.text, /[!⚠▲△]/, 'status text contains no per-window issue marker');
-    assert.match(result.tooltip, /Some live quota data is incomplete\. Open the dashboard for details\./, 'missing five-hour data keeps concise tooltip context');
+    assert.match(result.tooltip, /^Codex: 5h missing\. No 5h value was reported, so only the 7d allowance is known\.$/m, 'the tooltip explains the missing five-hour data');
     const missingRow = result.tooltip.split('\n').find(line => line.includes('| Codex | 5h |')) || '';
     assert.match(missingRow, /\| \u2014 \| \| \u2014 \| \|$/, 'tooltip retains the missing five-hour row with compact placeholders');
     assertDefaultStatusBarBackground('missing stale local Codex five-hour quota');

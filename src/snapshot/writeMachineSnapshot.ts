@@ -317,6 +317,13 @@ function buildProviderUsage(
     base.sevenDayResetAtEpochSeconds = sevenDayReset;
   }
 
+  const notOffered = ([['7d', 'sevenDay'], ['5h', 'fiveHour']] as const)
+    .filter(([, key]) => !state[key] && ['unsupported', 'disabled'].includes(state.authenticatedWindows?.[key]?.observation ?? ''))
+    .map(([id]) => id);
+  if (notOffered.length > 0) {
+    base.notOfferedWindows = notOffered;
+  }
+
   const meters = (state.meters ?? [])
     .map(meter => buildSnapshotMeter(meter))
     .filter((meter): meter is SnapshotUsageMeter => meter !== undefined);
