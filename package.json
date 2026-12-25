@@ -211,12 +211,12 @@
             "summary"
           ],
           "enumDescriptions": [
-            "Standard: provider name, quota windows, and countdown.",
-            "Compact: shorter display with provider short labels and quota windows, no countdown.",
-            "Summary: healthy sources collapse to their indicator dot with a '+N healthy' count; only at-risk or stale sources keep short-label detail with the worst window and its countdown."
+            "Standard: provider name, quota windows, and countdown. A missing window reads '5h missing'.",
+            "Compact: shorter display with provider short labels and quota windows, no countdown. A missing window reads '5h ?'.",
+            "Summary: a healthy source shows its short label and a dot; a source that is low, old or incomplete also shows its worst window and countdown."
           ],
           "default": "standard",
-          "description": "Controls status bar label density. Use standard for full source labels and reset countdowns, compact for short source labels and compact quota windows, or summary to collapse healthy sources to indicator dots and keep detail only for sources that need attention. Sources follow promptFuel.sources order; windows always render 7d before 5h."
+          "description": "Controls status bar label density. Use standard for full source labels and reset countdowns, compact for short source labels and compact quota windows, or summary to show healthy sources as a short label and dot and keep detail only for sources that need attention. Sources follow promptFuel.sources order; windows always render 7d before 5h."
         },
         "promptFuel.statusBarCompactShowCredits": {
           "type": "boolean",

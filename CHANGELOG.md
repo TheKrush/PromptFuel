@@ -2,40 +2,42 @@
 
 ## 1.1.0 (Pending review)
 
-**User-facing features:**
+**New:**
 
-* **Summary status bar density (`summary`):** Collapses healthy, fresh sources to `<shortLabel> <dot>` while keeping detailed windows, countdowns, and `~` stale marks for at-risk, stale, or unavailable sources.
-* **Compact credit and extra-usage visibility:** `promptFuel.statusBarCompactShowCredits` and `promptFuel.statusBarCompactShowExtraUsage` both default to `true`, keeping Codex credit balances (marked `~Ncr` when stale) and Claude extra usage visible in compact and summary status bar modes with explicit opt-out.
-* **Persistent Fuel sidebar:** Replaced the text-only TreeView with a theme-aware WebviewView (`promptFuel.sidebar`) featuring collapsible local and imported source groups, level-colored progress bars, reset countdowns, Claude `Extra` usage rows, Codex credit balances, and Refresh / Dashboard / Settings actions.
-* **Usage Overview quick pick:** Added `PromptFuel: Show Usage Overview` (`promptFuel.showUsageOverview`) and `promptFuel.statusBarClickAction` (`dashboard` or `overview`).
-* **Antigravity quota integration (opt-in, Windows-native):** Added independent `AGY Gemini` (`AG`) and `AGY Claude/GPT` (`AC`) quota pools acquired via `%USERPROFILE%\.gemini\bin\agy.exe usage --json`, integrated across status bar, tooltips, Fuel sidebar, Usage Overview, Dashboard Overview, and a dedicated `Antigravity` dashboard tab.
-* **Graphical source management & Settings parity:** Separated **Local sources** and **Imported sources** in Settings, added per-source Fuel sidebar visibility (`sidebar`) and `promptFuel.sidebarShowSourceTags`, added `Add imported source` (`machine/provider`) pre-configuration, and added compact status bar toggles.
-* **Simplified editor-tab icon:** Added an amber/gold 16x16 fuel-drop icon for PromptFuel editor tabs while preserving `assets/icon.png` Marketplace artwork.
+* **Summary status bar density:** a healthy source shows its short label and one colored dot. A source that is low, old or incomplete keeps its worst window, countdown and `~` mark.
+* **Fuel sidebar:** a graphical view with a collapsible group for every local and imported source, progress bars, reset times, Claude extra usage and Codex credits. It replaces the text list and keeps the same view id.
+* **Usage Overview:** `PromptFuel: Show Usage Overview` lists every source in a quick pick. `promptFuel.statusBarClickAction` can open it from the status bar.
+* **Antigravity allowances (opt-in, Windows):** the Gemini and Claude/GPT pools of the installed Antigravity CLI, as separate sources in the status bar, tooltip, sidebar, Usage Overview and dashboard.
+* **Antigravity on other machines:** the pools are part of the shared machine snapshot in a field of their own, so another machine can show them. 1.0.32 and older ignore the field.
+* **OpenCode consumption (opt-in):** `promptFuel.opencode.enabled` adds a dashboard tab with session, token and cost totals from the local OpenCode database, read-only and never added to a subscription.
+* **Settings page:** local and imported sources are separate lists. Imported sources can be added from what the shared folder contains, or before the machine has written anything, and removed again. Sidebar visibility per source, refill thresholds, Bonus Fuel details and the compact status bar options no longer need JSON.
+* `promptFuel.statusBarCompactShowCredits` and `promptFuel.statusBarCompactShowExtraUsage` (both on) control credits and Claude extra usage in compact and summary density. `promptFuel.sidebarShowSourceTags` hides the local/imported tags.
+* A fuel-drop icon for PromptFuel editor tabs.
 
-**Reliability improvements:**
+**Changed:**
 
-* **Centralized quota freshness & timestamp hardening:** Consolidated staleness classification in `src/quota/freshness.ts` (preserving 20m quota/credit and 2h imported-snapshot thresholds, keeping exhausted `100%` distinct from unavailable, and keeping credit freshness independent of primary quota refreshes) and hardened `src/usageTime.ts` / `parseResetEpochSeconds` against `NaN`, non-finite, zero, negative, and future-skewed timestamps.
-* **Shared sidebar refresh-failure footer:** Replaced the extra error banner above sidebar quota meters with a concise failure footer (`Refresh timed out` / `Refresh failed` + preserved observation age), retaining full failure details and the last successful observation timestamp in the footer tooltip while preserving last-known-valid readings across recovery.
-* **Bounded Antigravity acquisition:** Single-flight subprocess coalescing, isolated per-waiter `AbortSignal` cancellation, child-process ownership until termination, `shell: false`, closed stdin, 15s timeout, and 256 KiB output cap.
-* **Immediate imported status-bar reformatting:** Density switches reformat cached remote snapshots synchronously without waiting for a new snapshot poll.
+* A source is judged by its 7d and 5h windows only, in every density, the sidebar, the overview and the dashboard. Claude extra usage and other meters no longer change its color, order or headline. In summary density extra usage follows as `· Extra 19%`, and an allowance that was never used is not shown.
+* A 7d or 5h window that the provider should have reported is marked as missing in every density (`5h ?` in compact, `5h missing` otherwise) and explained in the tooltip. A window that the account does not have is left out, also on other machines.
+* A failed refresh names its reason: sign-in required, sign-in not found, waiting for Claude Code to renew an expired sign-in, refresh paused by a rate limit, service error, connection failed or an unreadable response. An expired or missing sign-in no longer causes a waiting period, so the next refresh after signing in works at once.
+* Each old reading is marked with `~` by itself, and the tooltip gives its age.
 
-**Corrections:**
+**Fixed:**
 
-* Showed Codex credit balances with independent observed ages on Dashboard Overview and provider tabs (`431.79 cr` formatting) and associated Claude extra usage inline beneath each Claude source label.
-* Restored reset countdowns for imported snapshot sources in the Fuel sidebar.
-* Kept `promptFuel.showUsageOverview` independent of Fuel sidebar visibility (`sidebar: false`).
-
-**Optional telemetry capabilities:**
-
-* **OpenCode consumption dashboard tab (`promptFuel.opencode.enabled`, default `false`):** Read-only `node:sqlite` aggregate reader against `session_v2` displaying session counts and the six independent token/cost counters without mixing into Claude, Codex, or Antigravity subscription accounting.
+* A Claude window at 1% or less was read as a fraction, so 1% used could appear as 100% used.
+* A reset more than about 24 days away made PromptFuel refresh continuously.
+* Every refresh button and command now asks for the same refresh.
+* An Antigravity check no longer delays the other sources, and an answer that lacks a window keeps the last known value marked as old.
+* Imported sources show reset countdowns in the sidebar, and changing the density applies to them at once.
+* Codex credit balances show their own age on the dashboard, separate from the age of the quota.
+* Invalid or future timestamps are never shown as fresh.
 
 **Known limitations:**
 
-* Antigravity historical token/cost analytics are not currently available; the `Antigravity` tab displays live quota pools only.
-* Cross-machine snapshot sharing for Antigravity (`G3`) is pending independent architectural review; Antigravity pools are currently local-only and excluded from machine snapshots.
-* OpenCode consumption is session-start-based and aggregate-only (no per-model attribution or daily breakdown), and requires Node `node:sqlite` support in the VS Code extension host.
+* Antigravity has live allowances only, without usage history.
+* OpenCode totals have no daily or per-model breakdown and need a VS Code version that includes `node:sqlite`.
+* If a machine runs an older PromptFuel under the same label, that version's snapshots leave the Antigravity pools out until the newer one writes again.
 
-## Unreleased
+## 1.0.32
 
 Know how much fuel you have.
 
