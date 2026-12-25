@@ -2764,6 +2764,14 @@
     var issues = [];
     (providers || []).forEach(function(provider) {
       var windows = provider && provider.windows || [];
+      if (provider && provider.failure) {
+        issues.push({
+          source: provider.label || (provider.provider === 'claude' ? 'Claude' : 'Codex'),
+          window: 'All',
+          state: 'failed',
+          details: provider.failure.label + '. ' + provider.failure.detail
+        });
+      }
       ['sevenDay', 'fiveHour'].forEach(function(key) {
         var window = glanceWindowByKey(windows, key);
         if (!window || (window.health !== 'missing' && window.health !== 'stale')) { return; }
@@ -2791,7 +2799,7 @@
   }
 
   function renderQuotaIssueRow(issue) {
-    var label = issue.state === 'missing' ? 'Missing' : 'Stale';
+    var label = issue.state === 'missing' ? 'Missing' : issue.state === 'failed' ? 'Not live' : 'Stale';
     return '<div class="quota-issue-row" role="listitem">' +
       '<span class="quota-issue-source" title="' + escAttr(issue.source) + '">' + esc(issue.source) + '</span>' +
       '<span class="quota-issue-window">' + esc(issue.window) + '</span>' +

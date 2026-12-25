@@ -16,6 +16,7 @@ import { cacheMatchesClaudeHome, claudeHomeFingerprint, resolveClaudeCredentials
 import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
 import { isStale, MAX_VALID_EPOCH_MS } from '../usageTime';
 import { USER_AGENT } from '../version';
+import { isLocalStatus } from '../quota/failureCause';
 import { parseOpenAiCredits } from '../quota/openAiCredits';
 
 const CACHE_FILE = 'authenticated-quota-cache.json';
@@ -157,7 +158,8 @@ async function fetchClaudeQuota(): Promise<AuthenticatedQuotaFetchOutcome> {
     return authFailure(provider, 'not_configured', 'Claude OAuth credentials were not found.');
   }
   if (expiresAt !== undefined && expiresAt <= Date.now() + 60_000) {
-    return authFailure(provider, 'auth_expired', 'Claude OAuth token is expired or near expiry.');
+    // Claude Code renews this token itself. Sending it anyway would only earn a rejection.
+    return authFailure(provider, 'token_expired', 'Claude access token is expired or near expiry.');
   }
 
   const response = await requestJson('https://api.anthropic.com/api/oauth/usage', {
@@ -250,6 +252,13 @@ export function buildAuthenticatedQuotaSuccessOutcome(
   };
 }
 
+function failedResponseStatus(statusCode: number | undefined): AuthenticatedQuotaStatus {
+  if (statusCode === undefined) return 'network_error';
+  if (statusCode === 401 || statusCode === 403) return 'auth_expired';
+  // A successful status that still failed means the body was not JSON.
+  return statusCode >= 200 && statusCode < 300 ? 'parse_error' : 'http_error';
+}
+
 function httpFailure(provider: ProviderName, response: HttpJsonResult): AuthenticatedQuotaFetchOutcome {
   return {
     provider,
@@ -260,11 +269,7 @@ function httpFailure(provider: ProviderName, response: HttpJsonResult): Authenti
       sourceKind: 'cache',
       source: 'authenticated quota provider',
       lastAuthenticatedRefreshEpochMs: Date.now(),
-      authenticatedStatus: response.statusCode === undefined
-        ? 'network_error'
-        : response.statusCode === 401 || response.statusCode === 403
-          ? 'auth_expired'
-          : 'http_error',
+      authenticatedStatus: failedResponseStatus(response.statusCode),
       authenticatedHttpStatus: response.statusCode,
       authenticatedError: response.statusCode ? `HTTP ${response.statusCode}` : 'Network request failed',
       stale: true,
@@ -285,7 +290,7 @@ function authFailure(
       provider,
       sourceKind: 'cache',
       source: 'authenticated quota provider',
-      lastAuthenticatedRefreshEpochMs: Date.now(),
+      ...(isLocalStatus(status) ? {} : { lastAuthenticatedRefreshEpochMs: Date.now() }),
       authenticatedStatus: status,
       authenticatedError: message,
       stale: true,

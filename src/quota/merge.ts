@@ -43,8 +43,19 @@ export function mergeLocalAndAuthenticated(
   options?: QuotaMergeOptions
 ): ProviderUsageState {
   const localWithMetadata = annotateStateWindows(local, options);
-  if (!authenticated || (!stateHasQuota(authenticated) && !authenticated.openAiCredits)) {
+  if (!authenticated) {
     return localWithMetadata;
+  }
+  if (!stateHasQuota(authenticated) && !authenticated.openAiCredits) {
+    // Nothing to merge, but the reason there is nothing must outlive this refresh cycle.
+    return {
+      ...localWithMetadata,
+      lastAuthenticatedRefreshEpochMs: authenticated.lastAuthenticatedRefreshEpochMs,
+      nextAuthenticatedRefreshEpochMs: authenticated.nextAuthenticatedRefreshEpochMs,
+      authenticatedStatus: authenticated.authenticatedStatus,
+      authenticatedHttpStatus: authenticated.authenticatedHttpStatus,
+      authenticatedError: authenticated.authenticatedError
+    };
   }
 
   const authenticatedWithMetadata = annotateStateWindows(authenticated, options);
@@ -115,6 +126,7 @@ export function mergeAuthenticatedQuotaSuccess(
       authenticatedStatus: authenticated.authenticatedStatus,
       authenticatedHttpStatus: authenticated.authenticatedHttpStatus,
       authenticatedError: undefined,
+      authenticatedBackoffUntilEpochMs: undefined,
       authenticatedWindows: {
         fiveHour: fiveHour.state,
         sevenDay: sevenDay.state
@@ -139,6 +151,7 @@ export function mergeAuthenticatedQuotaSuccess(
     authenticatedStatus: authenticated.authenticatedStatus,
     authenticatedHttpStatus: authenticated.authenticatedHttpStatus,
     authenticatedError: undefined,
+    authenticatedBackoffUntilEpochMs: undefined,
     authenticatedWindows: undefined,
     stale: false,
     error: undefined,
@@ -149,7 +162,8 @@ export function mergeAuthenticatedQuotaSuccess(
 export function mergeAuthenticatedFailure(
   current: ProviderUsageState | undefined,
   failure: ProviderUsageState,
-  backoffUntil: number,
+  /** Undefined when no request was sent, so no retry is pending. */
+  backoffUntil: number | undefined,
   options?: QuotaMergeOptions
 ): ProviderUsageState {
   const hasQuota = stateHasQuota(current);
@@ -159,7 +173,7 @@ export function mergeAuthenticatedFailure(
   return {
     ...fallback,
     openAiCredits: undefined,
-    lastAuthenticatedRefreshEpochMs: failure.lastAuthenticatedRefreshEpochMs,
+    lastAuthenticatedRefreshEpochMs: failure.lastAuthenticatedRefreshEpochMs ?? state.lastAuthenticatedRefreshEpochMs,
     nextAuthenticatedRefreshEpochMs: failure.nextAuthenticatedRefreshEpochMs,
     authenticatedStatus: failure.authenticatedStatus,
     authenticatedHttpStatus: failure.authenticatedHttpStatus,

@@ -26,6 +26,7 @@ import {
 import { readCodexUsageStateWithinBudget } from './providers/codexSessionScanner';
 import { readCodexBridgeState } from './providers/codexState';
 import { estimateClaudeCostUsd, estimateCodexCostUsd } from './providers/pricing';
+import { isLocalStatus, wasPreviouslyAuthenticated } from './quota/failureCause';
 import { calculateAuthenticatedBackoffSeconds, getAuthenticatedRefreshGate } from './quota/refreshPolicy';
 import { getNextResetRefreshPlan, type ResetRefreshPlan } from './quota/resetRefresh';
 import { isUsageDashboardOpen, postUsageDashboardRefreshIfOpen } from './panel/promptFuelPanel';
@@ -43,15 +44,14 @@ import {
   type ReadSnapshotResult,
   type ValidatedSnapshot
 } from './snapshot/readMachineSnapshots';
-import { aggregateSnapshotBucketModels, buildRemoteUsageProjection, type RemoteUsageProjection } from './snapshot/remoteUsageProjection';
+import { buildRemoteUsageProjection, type RemoteUsageProjection } from './snapshot/remoteUsageProjection';
 import { filterSelfSnapshots, filterSelfSourceIds, supplementLocalHistoryWithSelfArchives, type LocalHistorySupplementResult } from './snapshot/selfArchiveSupplement';
 import { EMPTY_MACHINE_FOLDS, describeUnresolvedFolds, filterFoldedSnapshots, filterFoldedSourceIds } from './snapshot/machineFold';
 import { createHistoryViewBuilder, type HistoryViewContext } from './snapshot/historyView';
-import type { SanitizedHistorySource } from './snapshot/types';
 import { getRefillContext } from './refills/service';
 import { getBonusFuelView } from './bonusFuel/register';
 import { writeMachineSnapshotIfEnabled, type ModelContributionInput, type ProviderHistoryInput } from './snapshot/writeMachineSnapshot';
-import { isAntigravityProvider, type AntigravityProviderName, type ProviderName, type ProviderUsageState } from './types';
+import { isAntigravityProvider, type AntigravityProviderName, type AuthenticatedQuotaStatus, type ProviderName, type ProviderUsageState } from './types';
 import { createAntigravityAcquirer } from './providers/antigravityAcquisition';
 import { applyAntigravityAcquisitionToStates } from './providers/antigravityPresentation';
 import { RESET_EXPIRY_GRACE_MS } from './usageTime';
@@ -123,6 +123,10 @@ const authState = {
   backoffEpochMs: {} as Partial<Record<ProviderName, number>>,
   lastBypassAttemptEpochMs: {} as Partial<Record<ProviderName, number>>,
   consecutiveFailures: {} as Partial<Record<ProviderName, number>>,
+  /** The running backoff came from a 429, which nothing may cut short. */
+  rateLimited: {} as Partial<Record<ProviderName, boolean>>,
+  /** Local causes are re-checked every cycle; each is logged once until something changes. */
+  loggedLocalStatus: {} as Partial<Record<ProviderName, AuthenticatedQuotaStatus>>,
   recentResetRefreshAttemptEpochMs: new Map<string, number>()
 };
 
@@ -306,6 +310,7 @@ function logAuthenticatedQuotaOutcome(outcome: AuthenticatedQuotaFetchOutcome, d
   const sevenDay = authenticatedWindowDiagnostic(outcome.state, 'sevenDay');
   logPromptFuel(
     `Authenticated refresh completed provider=${outcome.provider} outcome=${outcome.success ? 'success' : outcome.state.authenticatedStatus ?? 'failure'}`
+    + ` request=${isLocalStatus(outcome.state.authenticatedStatus) ? 'none' : 'sent'}`
     + ` http=${outcome.state.authenticatedHttpStatus ?? 'none'} ms=${Math.round(durationMs)} source=${sourceKind} 5h=${fiveHour} 7d=${sevenDay}`
     + (outcome.creditObservation ? ` credits=${outcome.creditObservation}` : '')
   );
@@ -414,11 +419,8 @@ function annotateAuthenticatedDisabled(
 }
 
 function annotateBackoff(current: ProviderUsageState | undefined, backoffUntil: number): ProviderUsageState | undefined {
-  return patchState(current, {
-    authenticatedStatus: 'backoff',
-    authenticatedBackoffUntilEpochMs: backoffUntil,
-    authenticatedError: `Authenticated refresh is in backoff until ${new Date(backoffUntil).toLocaleString()}.`
-  });
+  // Only the wait is added: the state already carries the cause that started it.
+  return patchState(current, { authenticatedBackoffUntilEpochMs: backoffUntil });
 }
 
 function annotateNextRefresh(current: ProviderUsageState | undefined, nextRefresh: number): ProviderUsageState | undefined {
@@ -480,6 +482,18 @@ function scheduleResetRefresh(plan: ResetRefreshPlan | undefined): void {
       bypassAuthenticatedBackoff: true
     });
   }, delayMs);
+}
+
+/** The one definition of a refresh a person asked for, shared by every button and command. */
+export function refreshManually(trigger: 'manual' | 'dashboard' = 'manual'): Promise<void> {
+  return refreshNow({
+    trigger,
+    allowAuthenticated: true,
+    manual: true,
+    bypassAuthenticatedBackoff: true,
+    // The panel drives its own loading and result sequence.
+    ...(trigger === 'dashboard' ? { suppressPanelBroadcast: true } : {})
+  });
 }
 
 export async function refreshNow(options: RefreshOptions = {}): Promise<void> {
@@ -593,7 +607,9 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     for (const provider of httpProviders) {
       const now = Date.now();
       const allowBackoffBypass =
-        Boolean(options.bypassAuthenticatedBackoff) && hasExpiredQuotaWindow(statesByProvider[provider], now);
+        Boolean(options.bypassAuthenticatedBackoff)
+        && !authState.rateLimited[provider]
+        && hasExpiredQuotaWindow(statesByProvider[provider], now);
       const gate = getAuthenticatedRefreshGate({
         manual: options.manual,
         bypassPollDelay: options.bypassAuthenticatedPollDelay,
@@ -616,7 +632,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         authState.lastBypassAttemptEpochMs[provider] = now;
       }
 
-      logPromptFuel(`Authenticated refresh started provider=${provider}`);
+      const priorLocalStatus = authState.loggedLocalStatus[provider];
+      if (!priorLocalStatus) logPromptFuel(`Authenticated refresh started provider=${provider}`);
       trace.enter('authRevisionPreFetch');
       const before = provider === 'codex' ? await readAuthRevision(resolveCodexAuthPath()) : undefined;
       let generation = creditObservation.begin();
@@ -634,7 +651,15 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         }
       } } : {});
       trace.note(`${provider}Http`, outcome.state.authenticatedHttpStatus ?? 'none');
-      logAuthenticatedQuotaOutcome(outcome, performance.now() - fetchStartedAt);
+      if (outcome.state.authenticatedStatus === 'not_configured' && wasPreviouslyAuthenticated(authState.cache[provider])) {
+        outcome.state.authenticatedStatus = 'credentials_missing';
+        outcome.state.diagnosticSeverity = 'warning';
+      }
+      const localStatus = isLocalStatus(outcome.state.authenticatedStatus) ? outcome.state.authenticatedStatus : undefined;
+      if (!localStatus || localStatus !== priorLocalStatus) {
+        logAuthenticatedQuotaOutcome(outcome, performance.now() - fetchStartedAt);
+      }
+      authState.loggedLocalStatus[provider] = localStatus;
       trace.enter('authMerge');
       if (provider === 'codex') {
         const after = await readAuthRevision(resolveCodexAuthPath());
@@ -646,6 +671,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         const nextRefresh = Date.now() + cfg.refreshIntervalMinutes * 60 * 1000;
         authState.nextPollEpochMs[provider] = nextRefresh;
         authState.backoffEpochMs[provider] = 0;
+        authState.rateLimited[provider] = false;
         authState.consecutiveFailures[provider] = 0;
         outcome.state.nextAuthenticatedRefreshEpochMs = nextRefresh;
         // Refill detection sees the raw live result, before any merge with cached or local state.
@@ -655,6 +681,13 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
           .catch(() => logPromptFuel('Refill observation failed'));
         authState.cache[provider] = mergeAuthenticatedQuotaSuccess(authState.cache[provider], outcome.state, mergeOptions);
         statesByProvider[provider] = mergeAuthenticatedQuotaSuccess(statesByProvider[provider], outcome.state, mergeOptions);
+      } else if (localStatus) {
+        // Nothing was sent, so there is nothing to back off from: look again on the next cycle.
+        authState.backoffEpochMs[provider] = 0;
+        authState.rateLimited[provider] = false;
+        authState.nextPollEpochMs[provider] = 0;
+        statesByProvider[provider] = mergeAuthenticatedFailure(statesByProvider[provider], outcome.state, undefined, mergeOptions);
+        authState.cache[provider] = mergeAuthenticatedFailure(authState.cache[provider], outcome.state, undefined, mergeOptions);
       } else {
         const failures = (authState.consecutiveFailures[provider] ?? 0) + 1;
         authState.consecutiveFailures[provider] = failures;
@@ -662,6 +695,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
         const backoffUntilNext = Date.now() + backoffSeconds * 1000;
         const nextRefresh = Date.now() + cfg.refreshIntervalMinutes * 60 * 1000;
         authState.backoffEpochMs[provider] = backoffUntilNext;
+        authState.rateLimited[provider] = outcome.state.authenticatedHttpStatus === 429;
         authState.nextPollEpochMs[provider] = nextRefresh;
         outcome.state.nextAuthenticatedRefreshEpochMs = nextRefresh;
         const failedState = mergeAuthenticatedFailure(statesByProvider[provider], outcome.state, backoffUntilNext, mergeOptions);

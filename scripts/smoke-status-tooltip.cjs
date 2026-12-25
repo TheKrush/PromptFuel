@@ -246,7 +246,8 @@ function main() {
       fiveHour: { usedPercentage: 40, resetsAtEpochSeconds: fiveHourReset, sourceKind: 'cache' }
     }], opts);
 
-    assert.match(result.tooltip, /Some live quota data is incomplete\. Open the dashboard for details\./, 'authenticated provider failure retains concise tooltip context');
+    assert.match(result.tooltip, /^Codex: Connection failed\. OpenAI could not be reached\.$/m, 'authenticated provider failure names its reason once');
+    assert.doesNotMatch(result.tooltip, /Some live quota data is incomplete/, 'a failed refresh with both windows present is not called incomplete');
     assertDefaultStatusBarBackground('authenticated provider error');
   }
 

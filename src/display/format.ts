@@ -7,15 +7,15 @@ import {
   OpenAiCredits,
   ProviderName,
   ProviderUsageState,
-  QuotaSourceKind,
   SourceConfigEntry,
   UsageMeter,
   defaultProviderLabel,
   defaultProviderShortLabel
 } from '../types';
-import { RESET_EXPIRY_GRACE_MS, formatCountdown, formatAgeLabel, formatRelativeTime, isStale } from '../usageTime';
+import { formatCountdown, formatAgeLabel, isStale } from '../usageTime';
 import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
-import { classifyQuotaWindowHealth, classifyTimestampFreshness, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
+import { classifyTimestampFreshness, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
+import { describeQuotaFailure, quotaFailureFromState } from '../quota/failureCause';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
@@ -46,17 +46,6 @@ export type StatusSeverity = 'normal' | 'low' | 'warning' | 'critical';
 export type QuotaIndicatorLevel = 'purple' | 'blue' | 'green' | 'yellow' | 'orange' | 'red' | 'unavailable';
 export type PresentableQuotaSeverity = StatusSeverity | 'unavailable';
 export type PresentableQuotaFreshness = 'live' | 'cached' | 'local' | 'stale' | 'unavailable' | 'unknown';
-export type PresentableQuotaIncident =
-  | 'auth_expired'
-  | 'network_error'
-  | 'http_error'
-  | 'parse_error'
-  | 'backoff'
-  | 'disabled'
-  | 'not_configured'
-  | 'provider_error';
-
-const STATUS_EMPTY_THRESHOLD = 1;
 
 /** In summary density, a source collapses to its indicator dot when every displayed window keeps at least this much remaining and the reading is fresh. */
 export const SUMMARY_HEALTHY_REMAINING_PERCENT = 50;
@@ -65,7 +54,6 @@ export interface PresentableQuotaWindowState {
   value: LimitWindow | undefined;
   severity: PresentableQuotaSeverity;
   freshness: PresentableQuotaFreshness;
-  incident?: PresentableQuotaIncident;
 }
 
 export interface RemoteQuotaRow {
@@ -114,8 +102,7 @@ export function derivePresentableQuotaWindowState(
     severity: value && value.usedPercentage !== undefined ? windowSeverity(value) : 'unavailable',
     freshness: authenticatedWindow
       ? presentableFreshness(authenticatedWindowAvailabilityForPresentation(state, value, authenticatedWindow))
-      : quotaFreshnessForWindow(state, value),
-    incident: providerIncident(state)
+      : quotaFreshnessForWindow(state, value)
   };
 }
 
@@ -576,6 +563,7 @@ function formatCombinedTooltip(
     ...(remoteRows ?? []).filter(r => r.provider === 'codex')
   ]));
 
+  lines.push(...formatFailureLines(states, options));
   if (localLiveQuotaAttention) {
     lines.push('', LIVE_QUOTA_ATTENTION_SUMMARY);
   }
@@ -586,6 +574,18 @@ function formatCombinedTooltip(
   }
 
   return lines.join('\n');
+}
+
+/** One paragraph per source whose last live refresh failed, naming the reason. */
+function formatFailureLines(states: ProviderUsageState[], options: FormatOptions): string[] {
+  return states.flatMap(state => {
+    const failure = quotaFailureFromState(state);
+    if (!failure) {
+      return [];
+    }
+    const { label, detail } = describeQuotaFailure(failure, state.provider);
+    return ['', `${escapeLabel(providerDisplayName(state, options))}: ${label}. ${detail}`];
+  });
 }
 
 /** One age per source, so a fresh source cannot make an old one look current. */
@@ -805,8 +805,7 @@ function newestReadingEpochMs(state: ProviderUsageState): number {
     state.sevenDay?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
     state.fiveHour?.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0,
     ...(state.meters ?? []).filter(meter => isStatusBarMeterVisible(state, meter))
-      .map(meter => meter.window.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0),
-    state.lastAuthenticatedRefreshEpochMs ?? 0
+      .map(meter => meter.window.sourceUpdatedEpochMs ?? state.lastUpdatedEpochMs ?? 0)
   );
 }
 
@@ -840,12 +839,6 @@ export function formatTokenCount(value: number): string {
 
 function providerDisplayName(state: Pick<ProviderUsageState, 'provider'>, formatOptions?: FormatOptions): string {
   return formatOptions?.normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
-}
-
-function formatCostShort(costUsd: number): string {
-  if (costUsd >= 1) return `$${addThousandsSeparators(costUsd.toFixed(2))}`;
-  if (costUsd >= 0.01) return `¢${(costUsd * 100).toFixed(1)}`;
-  return '&lt;¢1';
 }
 
 function formatQuotaSummaryLines(state: ProviderUsageState, options: FormatOptions): string[] {
@@ -926,11 +919,6 @@ function formatWindowPercent(value: number, showPercentSymbol: boolean, preserve
   return `${Math.round(value)}${showPercentSymbol ? '%' : ''}`;
 }
 
-function hasUsableQuota(state: ProviderUsageState): boolean {
-  return isUsableWindow(state.fiveHour) || isUsableWindow(state.sevenDay)
-    || (state.meters ?? []).some(meter => isStatusBarMeterVisible(state, meter));
-}
-
 function isUsableWindow(window: LimitWindow | undefined): boolean {
   return window?.usedPercentage !== undefined;
 }
@@ -950,163 +938,6 @@ function isStatusBarMeterVisible(state: ProviderUsageState, meter: UsageMeter): 
   const used = meter.window.usedPercentage ?? 0;
   const remaining = 100 - used;
   return used > 0 && remaining > 0;
-}
-
-function formatSharedDetails(states: ProviderUsageState[], options: FormatOptions): string[] {
-  const details = [`- Source: ${formatSourceSummary(states)}`];
-  const freshness = formatQuotaFreshnessSummary(states, options);
-  if (freshness) {
-    details.push(`- Freshness: ${freshness}`);
-  }
-  const updated = formatMostRecentTime(states);
-  if (updated) {
-    details.push(`- Updated: ${updated}`);
-  }
-
-  const nextRefresh = formatNextRefresh(states);
-  if (nextRefresh) {
-    details.push(`- Next refresh: ${nextRefresh}`);
-  }
-
-  const nextResetRefresh = formatNextResetRefresh(options.nextResetRefreshEpochMs);
-  if (nextResetRefresh) {
-    details.push(`- Next reset refresh: ${nextResetRefresh}`);
-  }
-
-  const status = formatStatusSummary(states);
-  if (status) {
-    details.push(`- Status: ${status}`);
-  }
-
-  const note = formatNotesLine(states, options);
-  if (note) {
-    details.push(note);
-  }
-
-  return details;
-}
-
-function formatNotesLine(states: ProviderUsageState[], options: FormatOptions): string | undefined {
-  const parts: string[] = [];
-  const expired = formatExpiredFallbackNote(states);
-  if (expired) parts.push(expired);
-  const fallback = formatAuthenticatedFallbackNote(states);
-  if (fallback) parts.push(fallback);
-  const ignored = formatIgnoredQuotaSource(states);
-  if (ignored) parts.push(ignored);
-  const blocked = formatFiveHourBlockedNote(states, options);
-  if (blocked) parts.push(blocked);
-  if (parts.length === 0) return undefined;
-  return `- Note: ${parts.join('; ')}`;
-}
-
-function formatFiveHourBlockedNote(states: ProviderUsageState[], _options: FormatOptions): string | undefined {
-  for (const state of states) {
-    if (!state.sevenDay || state.sevenDay.usedPercentage === undefined) continue;
-    const sevenDayRemaining = 100 - clamp(state.sevenDay.usedPercentage, 0, 100);
-    if (sevenDayRemaining <= STATUS_EMPTY_THRESHOLD) {
-      return '7d quota nearly exhausted; actual 5h availability may be limited';
-    }
-  }
-  return undefined;
-}
-
-function formatSourceSummary(states: ProviderUsageState[]): string {
-  const normalized = unique(
-    states.flatMap(state => quotaSourceLabels(state)).map(entry => normalizeSourceSummary(entry))
-  );
-  if (normalized.length === 0) {
-    return 'unknown';
-  }
-  if (normalized.length === 1) {
-    return normalized[0];
-  }
-  return 'mixed sources';
-}
-
-function formatMostRecentTime(states: ProviderUsageState[]): string | undefined {
-  const epochMs = Math.max(
-    ...states.flatMap(state => [
-      state.sevenDay?.sourceUpdatedEpochMs ?? 0,
-      state.fiveHour?.sourceUpdatedEpochMs ?? 0,
-      state.lastUpdatedEpochMs ?? 0
-    ])
-  );
-  return epochMs > 0 ? formatClockTime(epochMs) : undefined;
-}
-
-function formatNextRefresh(states: ProviderUsageState[]): string | undefined {
-  const candidates = states
-    .map(state => state.nextAuthenticatedRefreshEpochMs)
-    .filter((value): value is number => typeof value === 'number' && value > 0);
-  if (candidates.length > 0) {
-    return formatClockTime(Math.min(...candidates));
-  }
-  return undefined;
-}
-
-function formatNextResetRefresh(epochMs: number | undefined): string | undefined {
-  if (!epochMs || !Number.isFinite(epochMs)) {
-    return undefined;
-  }
-  const date = new Date(epochMs);
-  if (Number.isNaN(date.valueOf())) {
-    return undefined;
-  }
-
-  return `${formatClockTime(epochMs)} (${formatRelativeTime(epochMs / 1000) ?? 'now'})`;
-}
-
-function formatStatusSummary(states: ProviderUsageState[]): string | undefined {
-  const noteworthy = unique(
-    states
-      .map(state => summarizeProviderStatus(state))
-      .filter((value): value is string => Boolean(value))
-  );
-
-  if (noteworthy.length === 0) {
-    return undefined;
-  }
-  if (noteworthy.length === 1) {
-    return noteworthy[0];
-  }
-  return 'mixed';
-}
-
-function summarizeProviderStatus(state: ProviderUsageState): string | undefined {
-  const incident = providerIncident(state);
-  if (incident) {
-    return formatProviderIncident(incident);
-  }
-  if (state.stale) {
-    return 'stale snapshot';
-  }
-  if (!state.fiveHour && !state.sevenDay && !(state.meters ?? []).some(meter => isStatusBarMeterVisible(state, meter))) {
-    return 'quota unavailable';
-  }
-  return undefined;
-}
-
-function formatQuotaFreshnessSummary(states: ProviderUsageState[], options: FormatOptions): string | undefined {
-  const labels = unique(
-    states
-      .flatMap(state =>
-        [state.sevenDay, state.fiveHour, ...(state.meters ?? [])
-          .filter(meter => isStatusBarMeterVisible(state, meter))
-          .map(meter => meter.window)]
-          .filter(isUsableWindow)
-          .map(window => formatFreshnessLabel(derivePresentableQuotaWindowState(state, window, options).freshness))
-      )
-      .filter((value): value is string => Boolean(value))
-  );
-
-  if (labels.length === 0) {
-    return undefined;
-  }
-  if (labels.length === 1) {
-    return labels[0];
-  }
-  return 'mixed';
 }
 
 function quotaFreshnessForWindow(
@@ -1171,14 +1002,8 @@ function authenticatedWindowAvailabilityForPresentation(
 }
 
 function hasActionableLocalQuotaIssue(state: ProviderUsageState): boolean {
-  if (hasActionableLocalQuotaWindowIssue(state, state.sevenDay, '7d')
-      || hasActionableLocalQuotaWindowIssue(state, state.fiveHour, '5h')) return true;
-
-  return state.authenticatedStatus === 'auth_expired'
-    || state.authenticatedStatus === 'network_error'
-    || state.authenticatedStatus === 'http_error'
-    || state.authenticatedStatus === 'parse_error'
-    || state.authenticatedStatus === 'backoff';
+  return hasActionableLocalQuotaWindowIssue(state, state.sevenDay, '7d')
+    || hasActionableLocalQuotaWindowIssue(state, state.fiveHour, '5h');
 }
 
 function hasActionableLocalQuotaWindowIssue(state: ProviderUsageState, window: LimitWindow | undefined, label?: string): boolean {
@@ -1210,145 +1035,6 @@ function isAuthenticatedDerivedWindow(window: LimitWindow): boolean {
     || window.sourceKind === 'stale';
 }
 
-function formatFreshnessLabel(freshness: PresentableQuotaFreshness): string | undefined {
-  switch (freshness) {
-    case 'live':
-      return 'live';
-    case 'cached':
-      return 'cached';
-    case 'local':
-      return 'local';
-    case 'stale':
-      return 'stale';
-    default:
-      return undefined;
-  }
-}
-
-function providerIncident(state: ProviderUsageState): PresentableQuotaIncident | undefined {
-  switch (state.authenticatedStatus) {
-    case 'auth_expired':
-    case 'network_error':
-    case 'http_error':
-    case 'parse_error':
-    case 'backoff':
-    case 'disabled':
-    case 'not_configured':
-      return state.authenticatedStatus;
-    default:
-      break;
-  }
-
-  return state.error ? 'provider_error' : undefined;
-}
-
-function formatProviderIncident(incident: PresentableQuotaIncident): string {
-  switch (incident) {
-    case 'auth_expired':
-      return 'auth expired';
-    case 'network_error':
-      return 'network error';
-    case 'http_error':
-      return 'HTTP error';
-    case 'parse_error':
-      return 'parse error';
-    case 'backoff':
-      return 'refresh backoff';
-    case 'disabled':
-      return 'provider disabled';
-    case 'not_configured':
-      return 'provider not configured';
-    default:
-      return 'provider error';
-  }
-}
-
-function formatAuthenticatedFallbackNote(states: ProviderUsageState[]): string | undefined {
-  const notes = unique(
-    states
-      .map(state => authenticatedFallbackNote(state))
-      .filter((value): value is string => Boolean(value))
-  );
-  if (notes.length === 0) {
-    return undefined;
-  }
-  if (notes.length === 1) {
-    return notes[0];
-  }
-  return 'Live refresh failed; using last known quota';
-}
-
-function formatExpiredFallbackNote(states: ProviderUsageState[]): string | undefined {
-  const windows = states.flatMap(state => expiredFallbackWindowLabels(state));
-  if (windows.length === 0) {
-    return undefined;
-  }
-
-  return `Expired cached fallback shown for ${unique(windows).join(', ')}; waiting for post-reset quota data.`;
-}
-
-function expiredFallbackWindowLabels(state: ProviderUsageState): string[] {
-  const provider = defaultProviderLabel(state.provider);
-  return [
-    { label: '7d', window: state.sevenDay },
-    { label: '5h', window: state.fiveHour },
-    ...(state.meters ?? [])
-      .filter(meter => isStatusBarMeterVisible(state, meter))
-      .map(meter => ({ label: meter.label, window: meter.window }))
-  ]
-    .filter(item => isExpiredFallbackWindow(item.window))
-    .map(item => `${provider} ${item.label}`);
-}
-
-function isExpiredFallbackWindow(window: LimitWindow | undefined): boolean {
-  if (!window || (window.sourceKind !== 'cache' && window.sourceKind !== 'stale')) {
-    return false;
-  }
-  const reset = window.resetsAtEpochSeconds;
-  if (typeof reset !== 'number' || !Number.isFinite(reset) || reset <= 0) {
-    return false;
-  }
-  return reset * 1000 + RESET_EXPIRY_GRACE_MS < Date.now();
-}
-
-function authenticatedFallbackNote(state: ProviderUsageState): string | undefined {
-  if (!state.authenticatedStatus || ['success', 'disabled', 'skipped', 'not_configured'].includes(state.authenticatedStatus)) {
-    return undefined;
-  }
-  if (!hasUsableQuota(state)) {
-    return undefined;
-  }
-  if (state.authenticatedStatus === 'backoff') {
-    return `Auth refresh in backoff; showing ${fallbackQuotaDescription(state)}`;
-  }
-  if (state.authenticatedStatus === 'auth_expired') {
-    return 'Auth expired; showing last known quota';
-  }
-  return `Live refresh failed; using ${fallbackQuotaDescription(state)}`;
-}
-
-function fallbackQuotaDescription(state: ProviderUsageState): string {
-  if (expiredFallbackWindowLabels(state).length > 0) {
-    return 'expired cached quota';
-  }
-  const sourceKinds = unique(
-    [
-      state.fiveHour?.sourceKind,
-      state.sevenDay?.sourceKind,
-      ...(state.meters ?? [])
-        .filter(meter => isStatusBarMeterVisible(state, meter))
-        .map(meter => meter.window.sourceKind)
-    ].filter((value): value is QuotaSourceKind => Boolean(value))
-  );
-  if (sourceKinds.includes('cache')) {
-    return 'cached quota';
-  }
-  if (sourceKinds.every(kind => kind === 'localSession' || kind === 'statusLine' || kind === 'hook')) {
-    return 'local quota';
-  }
-  return 'last known quota';
-}
-
 
 function formatResetTime(epochSeconds: number | undefined): string {
   if (!epochSeconds) {
@@ -1371,84 +1057,6 @@ function isSameLocalDay(left: Date, right: Date): boolean {
     left.getMonth() === right.getMonth() &&
     left.getDate() === right.getDate()
   );
-}
-
-function formatClockTime(epochMs: number): string {
-  const date = new Date(epochMs);
-  return Number.isNaN(date.valueOf())
-    ? 'unknown'
-    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function normalizeSourceSummary({ label, kind }: { label: string; kind?: QuotaSourceKind }): string {
-  if (kind) {
-    switch (kind) {
-      case 'authenticated': return 'live authenticated refresh';
-      case 'statusLine':
-      case 'hook': return 'local bridge snapshot';
-      case 'localSession': return 'local session snapshot';
-      case 'cache': return 'cached quota snapshot';
-      case 'stale': return 'stale local snapshot';
-      default: return escapeMarkdownHtml(label || 'unknown');
-    }
-  }
-  // Legacy fallback: substring inference on label string
-  const value = (label ?? '').toLowerCase();
-  if (!value) {
-    return 'unknown';
-  }
-  if (value.includes('authenticated')) {
-    return value.includes('stale') ? 'stale cached authenticated quota' : 'live authenticated refresh';
-  }
-  if (value.includes('session')) {
-    return 'local session snapshot';
-  }
-  if (value.includes('bridge')) {
-    return 'local bridge snapshot';
-  }
-  if (value.includes('cache')) {
-    return 'cached quota snapshot';
-  }
-  if (value.includes('local')) {
-    return 'local state';
-  }
-  return escapeMarkdownHtml(label ?? 'unknown');
-}
-
-function quotaSourceLabels(state: ProviderUsageState): { label: string; kind?: QuotaSourceKind }[] {
-  const windows = [state.sevenDay, state.fiveHour, ...(state.meters ?? [])
-    .filter(meter => isStatusBarMeterVisible(state, meter))
-    .map(meter => meter.window)]
-    .filter((w): w is LimitWindow & { sourceLabel: string } => Boolean(w?.sourceLabel));
-  if (windows.length > 0) {
-    const seen = new Set<string>();
-    return windows.filter(w => {
-      if (seen.has(w.sourceLabel)) return false;
-      seen.add(w.sourceLabel);
-      return true;
-    }).map(w => ({ label: w.sourceLabel, kind: w.sourceKind }));
-  }
-  return [{ label: state.source ?? 'unknown', kind: state.sourceKind }];
-}
-
-function formatIgnoredQuotaSource(states: ProviderUsageState[]): string | undefined {
-  const ignored = unique(
-    states
-      .map(state => state.ignoredQuotaSource)
-      .filter((value): value is string => Boolean(value))
-      .map(escapeMarkdownHtml)
-  );
-  if (ignored.length === 0) {
-    return undefined;
-  }
-  if (ignored.length === 1) {
-    return ignored[0];
-  }
-  return 'Lower-authority quota snapshots ignored';
-}
-
-function unique(values: string[]): string[] {
-  return [...new Set(values)];
 }
 
 function joinStatusParts(parts: Array<string | undefined>): string {
@@ -1476,13 +1084,6 @@ function formatSourceInline(state: ProviderUsageState): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function escapeMarkdownHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 interface ResolvedDisplayParts {

@@ -37,6 +37,7 @@ import {
   getHistoryViews,
   getLatestUsageState,
   initRefreshController,
+  refreshManually,
   refreshNow
 } from './refreshController';
 import { formatCountdown } from './usageTime';
@@ -94,7 +95,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   initRefillService(context);
   const refreshSidebar = registerFuelSidebarView(context, {
-    refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true }),
+    refreshNow: () => refreshManually(),
     getSidebarModel: () => {
       const cfg = getConfig();
       return buildFuelSidebarModel(filterSidebarProviders(usageProviders(), cfg.normalizedSources), {
@@ -123,7 +124,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   });
 
-  context.subscriptions.push(vscode.commands.registerCommand('promptFuel.refresh', () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true })));
+  context.subscriptions.push(vscode.commands.registerCommand('promptFuel.refresh', () => refreshManually()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.showUsageOverview', () => showUsageOverview()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.openDataFolder', () => openStateFolder()));
   context.subscriptions.push(vscode.commands.registerCommand('promptFuel.upgradeSnapshotFiles', () => validateSnapshotFiles()));
@@ -144,7 +145,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       restore: restoreBonusFuel,
       restoreAll: restoreAllBonusFuel
     },
-    refreshNow: () => refreshNow({ trigger: 'dashboard', allowAuthenticated: true, manual: true, bypassAuthenticatedBackoff: true, suppressPanelBroadcast: true }),
+    refreshNow: () => refreshManually('dashboard'),
     refreshOpenAiAnalytics: (days?: number) => {
       const cfg = getConfig();
       // Analytics reuse the Codex auth, so they follow the Codex source: a Codex-disabled
@@ -157,7 +158,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     getUsageDashboardModel: () => { return dashboardModel(); }
   });
   registerSetupPanel(context, {
-    refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true })
+    refreshNow: () => refreshManually()
   });
   registerBonusFuel(context, () => postUsageDashboardRefreshIfOpen(dashboardModel()));
   logPromptFuel('Commands registered.');
@@ -300,7 +301,7 @@ async function showUsageOverview(): Promise<void> {
       return;
     }
     if (picked.action === 'refresh') {
-      await refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true });
+      await refreshManually();
     } else if (picked.action === 'openDashboard') {
       await vscode.commands.executeCommand('promptFuel.openDashboard');
     } else {

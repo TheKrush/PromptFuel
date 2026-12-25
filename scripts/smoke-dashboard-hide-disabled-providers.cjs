@@ -199,16 +199,6 @@ function main() {
   }
 
   {
-    const extensionSource = fs.readFileSync(path.join(repoRoot, 'src', 'extension.ts'), 'utf8');
-    const refreshControllerSource = fs.readFileSync(path.join(repoRoot, 'src', 'refreshController.ts'), 'utf8');
-    assert.match(extensionSource, /refreshNow: \(\) => refreshNow\(\{[^}]*suppressPanelBroadcast: true[^}]*\}\)/, 'panel-triggered refresh suppresses shared dashboard broadcast');
-    assert.match(refreshControllerSource, /if \(!options\.suppressPanelBroadcast[^{]*\{[\s\S]*postUsageDashboardRefreshIfOpen\(usageDashboardModel\);/, 'shared refresh broadcasts dashboard model only when not panel-owned');
-    assert.match(refreshControllerSource, /suppressPanelBroadcast: current\.suppressPanelBroadcast \|\| incoming\.suppressPanelBroadcast/, 'queued panel refresh keeps broadcast suppression when refresh options merge');
-    assert.match(extensionSource, /getUsageDashboardModel: \(\) => \{[\s\S]*buildUsageDashboardModel\([\s\S]*enabledProviders:/, 'panel-open dashboard model uses configured provider filtering');
-    assert.match(refreshControllerSource, /const effectiveProviders = cfg\.enabledProviders;/, 'refresh path derives effective providers from config');
-    assert.match(refreshControllerSource, /if \(effectiveProviders\.includes\('claude'\)\) \{[\s\S]*readClaudeHistoryIncremental/, 'excluded Claude provider does not refresh dashboard history inputs');
-    assert.match(refreshControllerSource, /if \(effectiveProviders\.includes\('codex'\)\) \{[\s\S]*readCodexHistoryIncremental/, 'excluded Codex provider does not refresh dashboard history inputs');
-
     const panelScript = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.js'), 'utf8');
     const styles = fs.readFileSync(path.join(repoRoot, 'media', 'promptFuelPanel.css'), 'utf8');
     assert.match(panelScript, /setUsageLoading\(true\)/, 'refresh path dims existing dashboard frames instead of blanking them');

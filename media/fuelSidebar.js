@@ -100,9 +100,10 @@
 
     var body = el('div', 'fuel-group-body');
     if (!collapsedNow) {
-      if (!source.available && !source.error) {
+      if (!source.available && !source.failureLabel) {
         var unavailable = el('div', 'fuel-unavailable');
         unavailable.textContent = 'No quota values reported';
+        if (source.unavailableDetail) unavailable.title = source.unavailableDetail;
         body.appendChild(unavailable);
       }
       source.windows.forEach(function (window) {
@@ -111,27 +112,28 @@
       if (source.credits) {
         body.appendChild(renderCredits(source.credits));
       }
-      if (source.error || source.lastUpdatedIso) {
-        var updated = el('div', source.error ? 'fuel-updated fuel-updated-error' : 'fuel-updated');
-        if (source.error) {
-          updated.textContent = conciseErrorLabel(source.error)
-            + (source.lastUpdatedIso ? ' \u00B7 ' + ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '') : '');
-          var footerTitle = [source.error];
-          if (source.lastUpdatedIso) {
-            footerTitle.push('Last updated ' + new Date(source.lastUpdatedIso).toLocaleString());
-          }
-          updated.title = footerTitle.join('\n');
-        } else {
-          updated.textContent = 'Updated ' + ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '');
-          updated.title = new Date(source.lastUpdatedIso).toLocaleString();
-        }
-        body.appendChild(updated);
+      if (source.failureLabel || source.lastUpdatedIso) {
+        body.appendChild(renderFooter(source));
       }
     }
 
     group.appendChild(header);
     group.appendChild(body);
     return group;
+  }
+
+  // A failure says why the reading is old; the age stays beside it because the value above is still shown.
+  function renderFooter(source) {
+    var footer = el('div', source.failureLabel ? 'fuel-updated fuel-updated-error' : 'fuel-updated');
+    var age = source.lastUpdatedIso ? ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '') : '';
+    footer.textContent = source.failureLabel
+      ? source.failureLabel + (age ? ' \u00B7 ' + age : '')
+      : 'Updated ' + age;
+    footer.title = [
+      source.failureDetail,
+      source.lastUpdatedIso && 'Last updated ' + new Date(source.lastUpdatedIso).toLocaleString()
+    ].filter(Boolean).join('\n');
+    return footer;
   }
 
   function summaryText(source) {
@@ -214,14 +216,6 @@
     var rounded = Math.floor(Number(balance));
     if (!Number.isFinite(rounded) || rounded < 0) return '0';
     return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  }
-
-  function conciseErrorLabel(error) {
-    var text = String(error || '');
-    if (/timed?\s*out/i.test(text)) return 'Refresh timed out';
-    if (/sign-?in|auth/i.test(text)) return 'Sign-in required';
-    if (/backoff|rate.?limit|429/i.test(text)) return 'Refresh paused';
-    return 'Refresh failed';
   }
 
   function ageText(iso) {

@@ -16,13 +16,14 @@ import type { RemoteUsageProjection } from '../snapshot/remoteUsageProjection';
 import { formatDetailedAgeLabel, formatEpochToIso, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { classifyQuotaWindowHealth, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
+import { describeQuotaFailure, quotaFailureFromState, type QuotaFailure } from '../quota/failureCause';
 import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 
 import {
   formatCount, formatUsd, formatPercent, formatPercentSuffix, clamp,
   normalizePercent, normalizePositiveNumber, firstNumber, addNumbers,
-  sourceInfo, AUTH_DISABLED_STATUSES, buildUnavailableBreakdownCard
+  sourceInfo, buildUnavailableBreakdownCard
 } from './dashboard/format';
 
 import { buildClaudeHistoryChart, buildCodexHistoryChart, buildCombinedHistoryChart } from './dashboard/historyChart';
@@ -30,7 +31,6 @@ import { buildClaudeModelDistribution, buildCodexModelDistribution } from './das
 import { annotateSourceConfidence } from './dashboard/sourceConfidence';
 import type { OpenAiAnalyticsDashboardModel } from './dashboard/openAiAnalyticsDashboard';
 import type { OpenCodeTelemetryDashboardModel } from './dashboard/openCodeTelemetryDashboard';
-import { quotaWindowIsFresh } from '../quota/windowFreshness';
 import { formatHistoryProgressNote, type ProviderHistoryProgress } from '../providers/progressiveHistory';
 import { buildRefillView, type RefillScheduleInput, type RefillView } from '../refills/view';
 import type { RefillEvent } from '../refills/detector';
@@ -80,7 +80,10 @@ export interface UsageDashboardProvider {
   label: string;
   stale: boolean;
   source?: string;
+  /** A problem reading local data. Live refresh problems are in `failure`. */
   error?: string;
+  /** Why the last live refresh failed, already worded for people. */
+  failure?: QuotaFailure & { label: string; detail: string };
   lastUpdatedIso?: string;
   lastAuthenticatedRefreshIso?: string;
   nextAuthenticatedRefreshIso?: string;
@@ -545,6 +548,7 @@ function buildProvider(
   ];
   const hasLiveWindow = windows.some(window => window.available && window.freshness === 'live');
   const credits = state.provider === 'codex' ? sanitizeOpenAiCredits(state.openAiCredits) : undefined;
+  const failure = quotaFailureFromState(state);
 
   return {
     provider: state.provider,
@@ -558,7 +562,8 @@ function buildProvider(
     label: normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider),
     stale: Boolean(state.stale) && !hasLiveWindow,
     source: state.source,
-    error: state.error ?? (state.authenticatedStatus && !AUTH_DISABLED_STATUSES.has(state.authenticatedStatus) ? state.authenticatedError : undefined),
+    error: state.error,
+    ...(failure ? { failure: { ...failure, ...describeQuotaFailure(failure, state.provider) } } : {}),
     lastUpdatedIso: formatEpochToIso(state.lastUpdatedEpochMs),
     lastAuthenticatedRefreshIso: formatEpochToIso(state.lastAuthenticatedRefreshEpochMs),
     nextAuthenticatedRefreshIso: formatEpochToIso(state.nextAuthenticatedRefreshEpochMs),
@@ -1080,4 +1085,4 @@ function hasAnyTracingValue(tracing: UsageTracing | undefined): boolean {
   ].some(value => typeof value === 'number' && Number.isFinite(value));
 }
 
-export { AUTH_DISABLED_STATUSES, shortenClaudeModel, shortenCodexModel } from './dashboard/format';
+export { shortenClaudeModel, shortenCodexModel } from './dashboard/format';

@@ -43,11 +43,4 @@ describe('fuel sidebar rendering contract', () => {
       'the host routes openSettings to the existing graphical settings page'
     );
   });
-
-  it('replaces the update footer with a concise failure notice without adding an error row above meters', () => {
-    assert.ok(!js.includes("el('div', 'fuel-error')"), 'no separate error row is added above quota meters');
-    assert.ok(js.includes('fuel-updated-error'), 'failure notice reuses the footer slot');
-    assert.ok(js.includes('conciseErrorLabel(source.error)'), 'footer uses a concise failure label');
-    assert.ok(js.includes('Last updated '), 'tooltip retains both failure detail and last successful observation time');
-  });
 });

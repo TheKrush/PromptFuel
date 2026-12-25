@@ -39,7 +39,11 @@ export interface FuelSidebarSource {
   provider: ProviderName;
   stale: boolean;
   lastUpdatedIso?: string;
-  error?: string;
+  /** Why the live reading is not current: a short footer label and the full explanation for its tooltip. */
+  failureLabel?: string;
+  failureDetail?: string;
+  /** Explains an empty source that has no failure to report. */
+  unavailableDetail?: string;
   /** True when at least one window carries a usable value. */
   available: boolean;
   /** Level and remaining of the worst available window; undefined when nothing is available. */
@@ -101,7 +105,9 @@ function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource
     provider: provider.provider,
     stale: provider.stale,
     lastUpdatedIso: provider.lastUpdatedIso,
-    ...(provider.error ? { error: provider.error } : {}),
+    ...(provider.failure
+      ? { failureLabel: provider.failure.label, failureDetail: provider.failure.detail }
+      : provider.error ? { unavailableDetail: provider.error } : {}),
     available: available.length > 0,
     ...(worst?.level ? { summaryLevel: worst.level } : {}),
     ...(worst?.remainingPercent !== undefined ? { summaryRemainingPercent: worst.remainingPercent } : {}),

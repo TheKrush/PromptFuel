@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { AUTH_DISABLED_STATUSES, buildUsageDashboardModel } from '../panel/usageDashboardModel';
-import type { AuthenticatedQuotaStatus, ProviderUsageState } from '../types';
+import { buildUsageDashboardModel } from '../panel/usageDashboardModel';
+import type { ProviderUsageState } from '../types';
 
 function makeProviderState(overrides: Partial<ProviderUsageState> = {}): ProviderUsageState {
   return {
@@ -21,33 +21,19 @@ function dashboardProvider(overrides: Partial<ProviderUsageState> = {}) {
 }
 
 describe('authenticated status presentation', () => {
-  it('classifies only disabled-style auth statuses as non-errors', () => {
-    assert.ok(AUTH_DISABLED_STATUSES instanceof Set);
-    assert.deepEqual([...AUTH_DISABLED_STATUSES].sort(), ['disabled', 'not_configured', 'skipped']);
-    for (const status of ['backoff', 'http_error', 'network_error', 'auth_expired', 'parse_error', 'success']) {
-      assert.equal(AUTH_DISABLED_STATUSES.has(status as AuthenticatedQuotaStatus), false);
+  it('reports no failure while signed in, switched off or never configured', () => {
+    for (const authenticatedStatus of [undefined, 'success', 'disabled', 'not_configured', 'skipped'] as const) {
+      const provider = dashboardProvider({ authenticatedStatus, authenticatedError: 'Authenticated refresh is disabled.' });
+      assert.equal(provider.failure, undefined, String(authenticatedStatus));
+      assert.equal(provider.error, undefined, String(authenticatedStatus));
     }
   });
 
-  it('suppresses authenticated errors for disabled statuses', () => {
-    for (const authenticatedStatus of AUTH_DISABLED_STATUSES) {
-      const provider = dashboardProvider({
-        authenticatedStatus,
-        authenticatedError: 'Authenticated refresh is disabled.'
-      });
-
-      assert.equal(provider.error, undefined);
-    }
-  });
-
-  it('preserves authenticated errors for active failure statuses', () => {
-    for (const authenticatedStatus of ['http_error', 'network_error', 'auth_expired', 'parse_error', 'backoff'] as const) {
-      const provider = dashboardProvider({
-        authenticatedStatus,
-        authenticatedError: 'Quota refresh failed'
-      });
-
-      assert.equal(provider.error, 'Quota refresh failed');
+  it('describes a failed refresh from its typed status and never from its raw message', () => {
+    for (const authenticatedStatus of ['http_error', 'network_error', 'auth_expired', 'parse_error', 'token_expired', 'credentials_missing'] as const) {
+      const provider = dashboardProvider({ authenticatedStatus, authenticatedError: 'raw internal text' });
+      assert.ok(provider.failure?.label && provider.failure.detail, authenticatedStatus);
+      assert.doesNotMatch(JSON.stringify(provider), /raw internal text/);
     }
   });
 
@@ -59,5 +45,6 @@ describe('authenticated status presentation', () => {
     });
 
     assert.equal(provider.error, 'Corrupt local state file');
+    assert.equal(provider.failure, undefined);
   });
 });

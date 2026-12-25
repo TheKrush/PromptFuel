@@ -1,4 +1,3 @@
-import type { AuthenticatedQuotaStatus } from '../../types';
 import type {
   UsageDashboardSourceInfo,
   UsageDashboardSourceConfidence,
@@ -22,8 +21,6 @@ interface LocalHistoryModelUsageRow {
   cacheReadInputTokens: number;
   reasoningOutputTokens?: number;
 }
-
-export const AUTH_DISABLED_STATUSES = new Set<AuthenticatedQuotaStatus>(['disabled', 'not_configured', 'skipped']);
 
 export function sourceInfo(
   confidence: UsageDashboardSourceConfidence,

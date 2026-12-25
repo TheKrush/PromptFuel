@@ -125,12 +125,21 @@ describe('fuel sidebar model', () => {
     assert.deepEqual(sources.map(source => source.label), ['A', 'B']);
   });
 
-  it('keeps source errors and update times for honest state display', () => {
+  it('keeps the failure wording and the time of the last good reading', () => {
     const iso = new Date(Date.now() - 5 * 60_000).toISOString();
-    const sources = buildFuelSidebarModel([provider({ error: 'auth expired', lastUpdatedIso: iso, stale: true })]).sources;
-    assert.equal(sources[0].error, 'auth expired');
-    assert.equal(sources[0].lastUpdatedIso, iso);
-    assert.equal(sources[0].stale, true);
+    const failure = { cause: 'token_expired' as const, label: 'Waiting', detail: 'Why it waits.' };
+    const [source] = buildFuelSidebarModel([provider({ failure, error: 'raw text', lastUpdatedIso: iso, stale: true })]).sources;
+    assert.equal(source.failureLabel, 'Waiting');
+    assert.equal(source.failureDetail, 'Why it waits.');
+    assert.equal(source.unavailableDetail, undefined);
+    assert.equal(source.lastUpdatedIso, iso);
+    assert.equal(source.stale, true);
+  });
+
+  it('explains an empty source without calling it a failure', () => {
+    const [source] = buildFuelSidebarModel([provider({ error: 'No local state yet.' })]).sources;
+    assert.equal(source.failureLabel, undefined);
+    assert.equal(source.unavailableDetail, 'No local state yet.');
   });
 
   it('shortens the Extra usage row label to Extra with the full label kept for hover', () => {
@@ -268,7 +277,7 @@ describe('fuel sidebar model', () => {
 
     const s1 = makeSidebar(failedFresh, t0 + 60_000);
     assert.equal(s1.available, true);
-    assert.equal(s1.error, 'Antigravity CLI timed out.');
+    assert.equal(s1.failureLabel, 'Refresh failed');
     assert.equal(s1.lastUpdatedIso, new Date(t0).toISOString(), 'failed refresh keeps last successful timestamp');
     assert.equal(s1.stale, false);
     assert.equal(s1.windows.find(w => w.key === 'fiveHour')?.remainingPercent, 80);
@@ -278,7 +287,7 @@ describe('fuel sidebar model', () => {
     assert.equal(s2.lastUpdatedIso, new Date(t0).toISOString());
 
     const s3 = makeSidebar(recovered, t0 + 1_805_000);
-    assert.equal(s3.error, undefined, 'recovery clears error and restores normal footer');
+    assert.equal(s3.failureLabel, undefined, 'recovery clears the failure and restores the normal footer');
     assert.equal(s3.stale, false);
     assert.equal(s3.lastUpdatedIso, new Date(t0 + 1_800_000).toISOString());
     assert.equal(s3.windows.find(w => w.key === 'fiveHour')?.remainingPercent, 75);

@@ -726,7 +726,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(httpFallback.sevenDay?.sourceKind, 'cache');
     assert.equal(httpFallback.authenticatedStatus, 'http_error');
     assert.equal(httpFiveHour.freshness, 'cached');
-    assert.equal(httpFiveHour.incident, 'http_error');
     assert.equal(dashboardWindow(httpFallback, 'fiveHour').remainingPercent, 65);
     assert.equal(dashboardWindow(httpFallback, 'sevenDay').remainingPercent, 80);
 
@@ -739,7 +738,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(networkFallback.sevenDay?.sourceKind, 'localSession');
     assert.equal(networkFallback.authenticatedStatus, 'network_error');
     assert.equal(networkFiveHour.freshness, 'local');
-    assert.equal(networkFiveHour.incident, 'network_error');
     assert.equal(dashboardWindow(networkFallback, 'fiveHour').remainingPercent, 20);
     assert.equal(dashboardWindow(networkFallback, 'sevenDay').remainingPercent, 35);
   });
@@ -758,7 +756,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(cached.sevenDay?.sourceKind, 'cache');
     assert.equal(cached.authenticatedStatus, 'parse_error');
     assert.equal(cachedFiveHour.freshness, 'cached');
-    assert.equal(cachedFiveHour.incident, 'parse_error');
     assert.equal(dashboardWindow(cached, 'fiveHour').remainingPercent, 65);
     assert.equal(dashboardWindow(cached, 'sevenDay').remainingPercent, 80);
 
@@ -771,7 +768,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(localFallback.sevenDay?.sourceKind, 'localSession');
     assert.equal(localFallback.authenticatedStatus, 'auth_expired');
     assert.equal(localFiveHour.freshness, 'local');
-    assert.equal(localFiveHour.incident, 'auth_expired');
     assert.equal(dashboardWindow(localFallback, 'fiveHour').remainingPercent, 20);
     assert.equal(dashboardWindow(localFallback, 'sevenDay').remainingPercent, 35);
   });
@@ -786,10 +782,8 @@ describe('quota fallback regression coverage', () => {
     assert.equal(unavailable.authenticatedStatus, 'network_error');
     assert.equal(fiveHour.severity, 'unavailable');
     assert.equal(fiveHour.freshness, 'unknown');
-    assert.equal(fiveHour.incident, 'network_error');
     assert.equal(sevenDay.severity, 'unavailable');
     assert.equal(sevenDay.freshness, 'unknown');
-    assert.equal(sevenDay.incident, 'network_error');
   });
 
   it('stale cached critical quota remains critical instead of unavailable', () => {
@@ -804,7 +798,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(fallback.fiveHour?.sourceKind, 'cache');
     assert.equal(fiveHour.severity, 'critical');
     assert.equal(fiveHour.freshness, 'cached');
-    assert.equal(fiveHour.incident, 'http_error');
     assert.equal(dashboardWindow(fallback, 'fiveHour').available, true);
     assert.equal(dashboardWindow(fallback, 'fiveHour').remainingPercent, 3);
   });
@@ -820,10 +813,8 @@ describe('quota fallback regression coverage', () => {
 
     assert.equal(fiveHour.severity, 'normal');
     assert.equal(fiveHour.freshness, 'cached');
-    assert.equal(fiveHour.incident, 'auth_expired');
     assert.equal(sevenDay.severity, 'normal');
     assert.equal(sevenDay.freshness, 'cached');
-    assert.equal(sevenDay.incident, 'auth_expired');
     assert.equal(dashboardWindow(fallback, 'fiveHour').remainingPercent, 85);
     assert.equal(dashboardWindow(fallback, 'sevenDay').remainingPercent, 90);
   });
@@ -986,7 +977,6 @@ describe('quota fallback regression coverage', () => {
     assert.equal(expiredCached.authenticatedStatus, 'network_error');
     assert.equal(fiveHour.severity, 'normal');
     assert.equal(fiveHour.freshness, 'cached');
-    assert.equal(fiveHour.incident, 'network_error');
     assert.equal(dashboardWindow(expiredCached, 'fiveHour').remainingPercent, 100);
   });
 

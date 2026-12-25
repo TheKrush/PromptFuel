@@ -116,13 +116,24 @@ export interface ProviderUsageState {
   ignoredQuotaSource?: string;
 }
 
+/**
+ * The last cause, never whether a retry is pending: `authenticatedBackoffUntilEpochMs` alone says
+ * that. `quota/failureCause.ts` turns these into what people see.
+ */
 export type AuthenticatedQuotaStatus =
   | 'disabled'
+  /** No sign-in, and no sign of an earlier one. */
   | 'not_configured'
+  /** No sign-in now, although this provider was signed in before. No request was sent. */
+  | 'credentials_missing'
+  /** The saved access token is at or near its expiry. No request was sent. */
+  | 'token_expired'
+  /** Written by 1.0.32 and earlier; still read from saved state, no longer produced. */
   | 'backoff'
   | 'success'
   | 'http_error'
   | 'network_error'
+  /** The provider rejected the sign-in. */
   | 'auth_expired'
   | 'parse_error'
   | 'skipped';
