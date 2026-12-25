@@ -3,7 +3,7 @@
 import { isExtraUsageMeter } from '../display/meterVisibility';
 import { creditObservationStale } from '../quota/openAiCredits';
 import type { UsageDashboardLevel, UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
-import type { SourceConfigEntry } from '../types';
+import type { ProviderName, SourceConfigEntry } from '../types';
 
 export interface FuelSidebarWindow {
   key: string;
@@ -36,7 +36,7 @@ export interface FuelSidebarSource {
   id: string;
   label: string;
   kind: 'local' | 'remote';
-  provider: 'claude' | 'codex';
+  provider: ProviderName;
   stale: boolean;
   lastUpdatedIso?: string;
   error?: string;

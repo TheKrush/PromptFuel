@@ -19,7 +19,9 @@ let monitor: BonusFuelMonitor | undefined;
 function userLevelProviders(): string[] {
   const globalValue = vscode.workspace.getConfiguration('promptFuel').inspect<Record<string, Partial<SourceConfigEntry>>>('sources')?.globalValue;
   const sources = resolveSourcesFromRaw(resolveConfiguredSourcesFromInspection({ globalValue }));
-  return getEnabledProvidersFromSources(sources).map(provider => FEED_PROVIDERS[provider]);
+  return getEnabledProvidersFromSources(sources)
+    .map(provider => (FEED_PROVIDERS as Record<string, string | undefined>)[provider])
+    .filter((p): p is string => Boolean(p));
 }
 
 /** The opt-in switches are user-level only, so a workspace cannot turn on network access or popups. */

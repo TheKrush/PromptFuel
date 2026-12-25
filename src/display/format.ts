@@ -9,7 +9,9 @@ import {
   ProviderUsageState,
   QuotaSourceKind,
   SourceConfigEntry,
-  UsageMeter
+  UsageMeter,
+  defaultProviderLabel,
+  defaultProviderShortLabel
 } from '../types';
 import { RESET_EXPIRY_GRACE_MS, formatCountdown, formatAgeLabel, formatRelativeTime, isStale } from '../usageTime';
 import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
@@ -68,7 +70,7 @@ export interface PresentableQuotaWindowState {
 
 export interface RemoteQuotaRow {
   label: string;
-  provider?: ProviderName;
+  provider?: 'claude' | 'codex';
   openAiCredits?: OpenAiCredits;
   sevenDayRemainingPercent?: number;
   fiveHourRemainingPercent?: number;
@@ -287,9 +289,9 @@ function resolveDisplayParts(options: FormatOptions): ResolvedDisplayParts {
 function formatProviderLabel(state: ProviderUsageState, options: ResolvedDisplayParts, _formatOptions?: FormatOptions): string {
   const sources = _formatOptions?.normalizedSources;
   if (options.providerNameStyle === 'full') {
-    return sources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex');
+    return sources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
   }
-  return sources?.[state.provider]?.shortLabel ?? (state.provider === 'claude' ? 'C' : 'X');
+  return sources?.[state.provider]?.shortLabel ?? defaultProviderShortLabel(state.provider);
 }
 
 function formatProviderWindows(
@@ -724,7 +726,7 @@ function formatCombinedQuotaWindowRow(
 }
 
 function formatProviderTooltip(state: ProviderUsageState, options: FormatOptions): string {
-  const label = options.normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex');
+  const label = options.normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
   const lines = [`## ${escapeLabel(label)} Quota`, '', ...formatQuotaSummaryLines(state, options)];
   if (state.provider === 'codex') lines.push(...formatCreditLines([{ label, openAiCredits: state.openAiCredits }]));
 
@@ -843,7 +845,7 @@ export function formatTokenCount(value: number): string {
 }
 
 function providerDisplayName(state: Pick<ProviderUsageState, 'provider'>, formatOptions?: FormatOptions): string {
-  return formatOptions?.normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex');
+  return formatOptions?.normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider);
 }
 
 function formatCostShort(costUsd: number): string {
@@ -1292,7 +1294,7 @@ function formatExpiredFallbackNote(states: ProviderUsageState[]): string | undef
 }
 
 function expiredFallbackWindowLabels(state: ProviderUsageState): string[] {
-  const provider = state.provider === 'claude' ? 'Claude' : 'Codex';
+  const provider = defaultProviderLabel(state.provider);
   return [
     { label: '7d', window: state.sevenDay },
     { label: '5h', window: state.fiveHour },

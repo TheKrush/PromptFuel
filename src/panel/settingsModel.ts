@@ -40,9 +40,25 @@ export function validSettingUpdate(key: unknown, value: unknown): key is string 
 
 export const SETTING_KEYS = Object.keys(WRITABLE);
 
+export function isValidImportedSourceId(id: unknown): id is string {
+  if (typeof id !== 'string' || id.length < 3 || id.length > 96 || /[\u0000-\u001f]/.test(id)) {
+    return false;
+  }
+  const slash = id.indexOf('/');
+  if (slash <= 0 || slash >= id.length - 1 || id.indexOf('/', slash + 1) !== -1) {
+    return false;
+  }
+  const machine = id.slice(0, slash);
+  const provider = id.slice(slash + 1);
+  if (machine === '.' || machine === '..' || machine.includes('\\')) {
+    return false;
+  }
+  return provider === 'claude' || provider === 'codex';
+}
+
 /**
  * A non-empty `promptFuel.sources` replaces the defaults, so the result always carries the complete
- * set: both local providers plus whatever else was already configured. Returns undefined when the
+ * set: all local providers plus whatever else was already configured. Returns undefined when the
  * change is not allowed.
  */
 export function applySourceUpdate(
@@ -51,7 +67,7 @@ export function applySourceUpdate(
   field: unknown,
   value: unknown
 ): RawSources | undefined {
-  if (typeof id !== 'string' || !LOCAL_PROVIDER_IDS.has(id)) return undefined;
+  if (typeof id !== 'string' || (!LOCAL_PROVIDER_IDS.has(id) && !isValidImportedSourceId(id))) return undefined;
   const allowed = field === 'enabled' || field === 'statusBar' || field === 'sidebar' ? flag(value)
     : (field === 'label' || field === 'shortLabel') && text(40)(value);
   if (!allowed) return undefined;
@@ -62,6 +78,15 @@ export function applySourceUpdate(
   // A provider absent from a configured set is disabled; keep it that way unless this change enables it.
   for (const providerId of LOCAL_PROVIDER_IDS) {
     base[providerId] ??= { ...KNOWN_PROVIDERS[providerId], enabled: false };
+  }
+  if (!LOCAL_PROVIDER_IDS.has(id) && !base[id]) {
+    base[id] = {
+      enabled: true,
+      label: id,
+      shortLabel: id.charAt(0).toUpperCase(),
+      statusBar: true,
+      sidebar: true
+    };
   }
   base[id] = { ...base[id], [field as string]: value };
   return base;

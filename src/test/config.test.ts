@@ -13,7 +13,7 @@ import type { SourceConfigEntry } from '../types';
 describe('source config normalization', () => {
   it('returns known provider defaults when no sources configured', () => {
     const result = resolveSourcesFromRaw(undefined);
-    assert.equal(Object.keys(result).length, 2);
+    assert.equal(Object.keys(result).length, 4);
     assert.ok(result.claude);
     assert.ok(result.codex);
     assert.equal(result.claude.enabled, true);
@@ -22,13 +22,17 @@ describe('source config normalization', () => {
     assert.equal(result.claude.statusBar, true);
     assert.equal(result.codex.label, 'Codex');
     assert.equal(result.codex.shortLabel, 'X');
+    assert.equal(result['antigravity-gemini'].enabled, false);
+    assert.equal(result['antigravity-claude-gpt'].enabled, false);
   });
 
   it('returns known provider defaults when empty sources configured', () => {
     const result = resolveSourcesFromRaw({});
-    assert.equal(Object.keys(result).length, 2);
+    assert.equal(Object.keys(result).length, 4);
     assert.equal(result.claude.label, 'Claude');
     assert.equal(result.codex.label, 'Codex');
+    assert.equal(result['antigravity-gemini'].enabled, false);
+    assert.equal(result['antigravity-claude-gpt'].enabled, false);
   });
 
   it('absorbs custom source configuration', () => {

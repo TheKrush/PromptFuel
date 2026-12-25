@@ -39,6 +39,19 @@ describe('settings writes', () => {
     assert.ok(!validSettingUpdate('sidebarShowSourceTags', 'no'));
   });
 
+  it('supports opting into Antigravity pools and editing imported source preferences without mutating snapshots', () => {
+    const enabledGemini = applySourceUpdate(undefined, 'antigravity-gemini', 'enabled', true);
+    assert.equal(enabledGemini?.['antigravity-gemini'].enabled, true);
+    assert.equal(enabledGemini?.['antigravity-claude-gpt'].enabled, false, 'pools remain independently opt-in');
+
+    const imported = applySourceUpdate({ claude: { enabled: true }, codex: { enabled: true } }, 'workstation/codex', 'label', 'Codex Work');
+    assert.equal(imported?.['workstation/codex'].label, 'Codex Work');
+    assert.equal(imported?.['workstation/codex'].enabled, true);
+    assert.equal(applySourceUpdate(undefined, '../codex', 'enabled', false), undefined);
+    assert.equal(applySourceUpdate(undefined, 'workstation/other', 'enabled', false), undefined);
+    assert.equal(applySourceUpdate(undefined, 'other', 'enabled', true), undefined);
+  });
+
   it('offers onboarding only to a brand new install', () => {
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: false }), true);
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: true }), false);

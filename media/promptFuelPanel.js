@@ -2086,6 +2086,11 @@
   function scopeProvidersByTab(providers, tab) {
     // At-a-glance always shows every source row as-is; split/combined never affects it.
     if (tab === 'overview') { return providers || []; }
+    if (tab === 'antigravity') {
+      return (providers || []).filter(function(p) {
+        return p && (p.provider === 'antigravity-gemini' || p.provider === 'antigravity-claude-gpt');
+      });
+    }
     return (providers || []).filter(function(p) { return p && p.provider === tab; });
   }
 
@@ -2179,6 +2184,28 @@
         claudeSourceHistoryPanels: undefined,
         claudeSourceModelDistributionPanels: undefined,
         providers: (details.providers || []).filter(function(p) { return p && p.provider === 'codex'; })
+      });
+    }
+    if (tab === 'antigravity') {
+      return Object.assign({}, details, {
+        historyChart: undefined,
+        codexHistoryChart: undefined,
+        modelDistribution: undefined,
+        codexModelDistribution: undefined,
+        combinedHistoryChart: undefined,
+        claudeHistorySectionLabel: undefined,
+        codexHistorySectionLabel: undefined,
+        claudeModelDistributionSectionLabel: undefined,
+        codexModelDistributionSectionLabel: undefined,
+        combinedHistorySectionLabel: undefined,
+        combinedModelDistributionSectionLabel: undefined,
+        claudeSourceHistoryPanels: undefined,
+        codexSourceHistoryPanels: undefined,
+        claudeSourceModelDistributionPanels: undefined,
+        codexSourceModelDistributionPanels: undefined,
+        providers: (details.providers || []).filter(function(p) {
+          return p && (p.provider === 'antigravity-gemini' || p.provider === 'antigravity-claude-gpt');
+        })
       });
     }
     return details;
@@ -2486,6 +2513,7 @@
     if (tab && tab.label) { return tab.label; }
     if (tabKey === 'claude') { return 'Claude'; }
     if (tabKey === 'codex') { return 'Codex'; }
+    if (tabKey === 'antigravity') { return 'Antigravity'; }
     if (tabKey === 'openai') { return 'OpenAI Analytics'; }
     return 'Overview';
   }

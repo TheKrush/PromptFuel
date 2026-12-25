@@ -144,7 +144,7 @@ function measuredPercent(window: LimitWindow | undefined, nowEpochMs: number): {
   return { used, at };
 }
 
-function buildProvider(state: ProviderUsageState, options: CompactBuildOptions, nowEpochMs: number): CompactProvider {
+function buildProvider(state: ProviderUsageState, options: CompactBuildOptions, nowEpochMs: number): CompactProvider | undefined {
   const windows = WINDOWS.map(definition => ({
     ...definition,
     window: state[definition.key],
@@ -189,10 +189,14 @@ function buildProvider(state: ProviderUsageState, options: CompactBuildOptions, 
     meters.push(entry);
   }
 
+  if (state.provider !== 'claude' && state.provider !== 'codex') {
+    return undefined;
+  }
+  const compactProvider: CompactProviderId = state.provider;
   const observedAt = observedMs === undefined ? undefined : isoFromMs(observedMs);
   return {
-    provider: state.provider,
-    sourceLabel: SOURCE_LABELS[state.provider],
+    provider: compactProvider,
+    sourceLabel: SOURCE_LABELS[compactProvider],
     ...(observedAt ? { observedAt } : {}),
     stale: observedMs === undefined || staleKind || isStale(observedMs, nowEpochMs),
     source,
@@ -214,6 +218,7 @@ export function buildCompactSnapshot(states: ProviderUsageState[], options: Comp
     providers: states
       .filter(state => state.fiveHour || state.sevenDay || state.meters?.length)
       .map(state => buildProvider(state, options, nowEpochMs))
+      .filter((provider): provider is CompactProvider => Boolean(provider))
   };
 }
 

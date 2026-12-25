@@ -49,7 +49,9 @@ import type { SanitizedHistorySource } from './snapshot/types';
 import { getRefillContext } from './refills/service';
 import { getBonusFuelView } from './bonusFuel/register';
 import { writeMachineSnapshotIfEnabled, type ModelContributionInput, type ProviderHistoryInput } from './snapshot/writeMachineSnapshot';
-import { type ProviderName, type ProviderUsageState } from './types';
+import { isAntigravityProvider, type AntigravityProviderName, type ProviderName, type ProviderUsageState } from './types';
+import { createAntigravityAcquirer } from './providers/antigravityAcquisition';
+import { applyAntigravityAcquisitionToStates } from './providers/antigravityPresentation';
 import { RESET_EXPIRY_GRACE_MS } from './usageTime';
 import { buildRemoteStatusBarItems } from './statusBar';
 import { cancelDebouncedRefresh, markSnapshotSelfWriteTargets } from './watchers';
@@ -104,6 +106,12 @@ export interface RefreshOptions {
 
 const MIN_BYPASS_BACKOFF_INTERVAL_MS = 60_000;
 const creditObservation = createCreditObservation();
+const antigravityAcquirer = createAntigravityAcquirer();
+let antigravityStateCache: Partial<Record<AntigravityProviderName, ProviderUsageState>> = {};
+let antigravityNextPollEpochMs = 0;
+let antigravityBackoffEpochMs = 0;
+let antigravityLastBypassAttemptEpochMs = 0;
+let antigravityConsecutiveFailures = 0;
 let creditScope: string | undefined;
 let creditLifecycleEpoch = 0;
 
@@ -227,6 +235,7 @@ export function disposeRefreshController(): void {
   disposed = true;
   creditLifecycleEpoch++;
   creditObservation.invalidate();
+  antigravityAcquirer.dispose();
 }
 
 function clearVisibleCodexCredits(): void {
@@ -552,6 +561,11 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // so the status bar reflects usage and reset timers right away.
   trace.enter('authRevisionEarlyStatus');
   if (statesByProvider.codex) statesByProvider.codex.openAiCredits = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
+  for (const agyProvider of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
+    if (cfg.enabledProviders.includes(agyProvider) && antigravityStateCache[agyProvider]) {
+      statesByProvider[agyProvider] = antigravityStateCache[agyProvider];
+    }
+  }
   trace.enter('statusEarly');
   publishEarlyStatus(cfg, cfg.enabledProviders
     .map(provider => statesByProvider[provider])
@@ -569,9 +583,12 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   }
 
   trace.enter('authGate');
+  const httpProviders = cfg.enabledProviders.filter(
+    provider => cfg.authenticatedQuota.providers.includes(provider) && !isAntigravityProvider(provider)
+  );
+  const antigravityEnabled = cfg.enabledProviders.some(isAntigravityProvider);
   if (options.allowAuthenticated !== false) {
-    const providers = cfg.enabledProviders.filter(provider => cfg.authenticatedQuota.providers.includes(provider));
-    for (const provider of providers) {
+    for (const provider of httpProviders) {
       const now = Date.now();
       const allowBackoffBypass =
         Boolean(options.bypassAuthenticatedBackoff) && hasExpiredQuotaWindow(statesByProvider[provider], now);
@@ -657,10 +674,63 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     } catch {
       logPromptFuel('Authenticated cache write failed');
     }
+
+    if (antigravityEnabled) {
+      const now = Date.now();
+      const hasExpiredAgy = (['antigravity-gemini', 'antigravity-claude-gpt'] as const).some(
+        p => cfg.enabledProviders.includes(p) && hasExpiredQuotaWindow(antigravityStateCache[p], now)
+      );
+      const agyGate = getAuthenticatedRefreshGate({
+        manual: options.manual,
+        bypassPollDelay: options.bypassAuthenticatedPollDelay,
+        bypassBackoff: Boolean(options.bypassAuthenticatedBackoff) && hasExpiredAgy,
+        nowEpochMs: now,
+        backoffUntilEpochMs: antigravityBackoffEpochMs,
+        nextPollEpochMs: antigravityNextPollEpochMs,
+        lastBypassBackoffAttemptEpochMs: antigravityLastBypassAttemptEpochMs,
+        minBypassBackoffIntervalMs: MIN_BYPASS_BACKOFF_INTERVAL_MS
+      });
+      if (agyGate.action === 'backoff') {
+        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
+          if (cfg.enabledProviders.includes(p)) {
+            statesByProvider[p] = annotateBackoff(antigravityStateCache[p] ?? { provider: p, stale: true }, agyGate.backoffUntilEpochMs);
+          }
+        }
+      } else if (agyGate.action === 'nextPoll') {
+        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
+          if (cfg.enabledProviders.includes(p)) {
+            statesByProvider[p] = annotateNextRefresh(antigravityStateCache[p] ?? { provider: p, stale: true }, agyGate.nextPollEpochMs);
+          }
+        }
+      } else {
+        if (agyGate.bypassedBackoff) {
+          antigravityLastBypassAttemptEpochMs = now;
+        }
+        trace.enter('fetchAntigravity');
+        const agyResult = await antigravityAcquirer.acquire();
+        const nextRefresh = Date.now() + cfg.refreshIntervalMinutes * 60 * 1000;
+        antigravityNextPollEpochMs = nextRefresh;
+        if (agyResult.ok) {
+          antigravityBackoffEpochMs = 0;
+          antigravityConsecutiveFailures = 0;
+        } else {
+          antigravityConsecutiveFailures += 1;
+          const backoffSeconds = calculateAuthenticatedBackoffSeconds(antigravityConsecutiveFailures);
+          antigravityBackoffEpochMs = Date.now() + backoffSeconds * 1000;
+        }
+        const updatedAgy = applyAntigravityAcquisitionToStates(agyResult, antigravityStateCache, Date.now(), nextRefresh);
+        antigravityStateCache = updatedAgy;
+        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
+          if (cfg.enabledProviders.includes(p) && updatedAgy[p]) {
+            statesByProvider[p] = updatedAgy[p];
+          }
+        }
+      }
+    }
   } else {
     for (const provider of cfg.enabledProviders) {
       statesByProvider[provider] = annotateAuthenticatedDisabled(
-        statesByProvider[provider],
+        statesByProvider[provider] ?? (isAntigravityProvider(provider) ? { provider, stale: true } : undefined),
         'skipped',
         'Authenticated provider skipped for this refresh.'
       );
@@ -864,16 +934,18 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   if (!options.skipSnapshotWrite) {
     markSnapshotSelfWriteTargets(cfg);
     trace.enter('snapshotWrite');
+    const snapshotProviders = cfg.enabledProviders.filter(p => !isAntigravityProvider(p));
+    const snapshotStates = latest.providerStates.filter(s => !isAntigravityProvider(s.provider));
     await writeMachineSnapshotIfEnabled(
       {
         enabled: cfg.snapshot.enabled,
         machineLabel: cfg.snapshot.machineLabel,
         refreshIntervalMinutes: cfg.refreshIntervalMinutes,
         path: cfg.snapshot.path,
-        enabledProviders: cfg.enabledProviders,
+        enabledProviders: snapshotProviders,
       },
       cfg.stateDirectory,
-      latest.providerStates,
+      snapshotStates,
       Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
       Object.keys(historyData).length > 0 ? historyData : undefined,
       async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,

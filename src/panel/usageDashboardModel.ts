@@ -5,7 +5,9 @@ import {
   ProviderName,
   ProviderUsageState,
   SourceConfigEntry,
-  UsageTracing
+  UsageTracing,
+  defaultProviderLabel,
+  isAntigravityProvider
 } from '../types';
 import type { ClaudeUsageHistory } from '../providers/claudeDayBucketScanner';
 import type { CodexCorrelatedHistory } from '../providers/codexCorrelatedDayBucketScanner';
@@ -37,7 +39,7 @@ export interface UsageDashboardTab {
   key: string;
   label: string;
   isDefault?: boolean;
-  provider?: 'claude' | 'codex';
+  provider?: ProviderName;
 }
 
 export interface UsageDashboardModel {
@@ -68,7 +70,7 @@ export interface GroupedRemoteProvider {
 }
 
 export interface UsageDashboardProvider {
-  provider: 'claude' | 'codex';
+  provider: ProviderName;
   label: string;
   stale: boolean;
   source?: string;
@@ -285,7 +287,7 @@ export interface UsageDashboardMetricCard {
 }
 
 export interface UsageDashboardProviderDetails {
-  provider: 'claude' | 'codex';
+  provider: ProviderName;
   label: string;
   model?: string;
   workspace?: string;
@@ -456,8 +458,8 @@ function refillSchedules(providers: UsageDashboardProvider[]): RefillScheduleInp
   });
 }
 
-function sourceLabel(provider: string, normalizedSources?: Record<string, SourceConfigEntry>): string {
-  return normalizedSources?.[provider]?.label ?? (provider === 'claude' ? 'Claude' : 'Codex');
+function sourceLabel(provider: ProviderName, normalizedSources?: Record<string, SourceConfigEntry>): string {
+  return normalizedSources?.[provider]?.label ?? defaultProviderLabel(provider);
 }
 
 function buildProviderTabs(
@@ -481,6 +483,12 @@ function buildProviderTabs(
   if (codexEnabled) {
     seen.add('codex');
     tabs.push({ key: 'codex', label: sourceLabel('codex', normalizedSources), provider: 'codex' });
+  }
+
+  if (allProviders.some(provider => isAntigravityProvider(provider.provider))) {
+    seen.add('antigravity-gemini');
+    seen.add('antigravity-claude-gpt');
+    tabs.push({ key: 'antigravity', label: 'Antigravity' });
   }
 
   for (const provider of allProviders) {
@@ -525,7 +533,7 @@ function buildProvider(
         creditsStale: creditObservationStale(credits.observedAtEpochMs)
       }
       : {}),
-    label: normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex'),
+    label: normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider),
     stale: Boolean(state.stale) && !hasLiveWindow,
     source: state.source,
     error: state.error ?? (state.authenticatedStatus && !AUTH_DISABLED_STATUSES.has(state.authenticatedStatus) ? state.authenticatedError : undefined),
@@ -854,7 +862,7 @@ function buildSectionLabel(
   if (remoteMachineLabels.length === 0) {
     return baseLabels.join(' + ');
   }
-  const providerLabel = provider === 'claude' ? 'Claude' : 'Codex';
+  const providerLabel = defaultProviderLabel(provider);
   const seen = new Set(baseLabels);
   const parts = [...baseLabels];
   for (const ml of remoteMachineLabels) {
@@ -957,7 +965,7 @@ function buildProviderDetails(state: ProviderUsageState, normalizedSources?: Rec
 
   return {
     provider: state.provider,
-    label: normalizedSources?.[state.provider]?.label ?? (state.provider === 'claude' ? 'Claude' : 'Codex'),
+    label: normalizedSources?.[state.provider]?.label ?? defaultProviderLabel(state.provider),
     model: state.model,
     workspace: state.workspace,
     totalTokens: firstNumber(tracing?.totalTokens, addNumbers(tracing?.totalInputTokens, tracing?.totalOutputTokens)),

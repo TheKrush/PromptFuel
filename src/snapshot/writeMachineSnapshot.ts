@@ -439,7 +439,8 @@ async function tryWriteCompact(
   enabled: SnapshotWriterConfig['enabledProviders']
 ): Promise<string[]> {
   try {
-    await writeCompactSnapshot(dir, compact, enabled);
+    const compactEnabled = enabled?.filter((p): p is 'claude' | 'codex' => p === 'claude' || p === 'codex');
+    await writeCompactSnapshot(dir, compact, compactEnabled);
     return [];
   } catch {
     return [`${where} Compact snapshot could not be written.`];

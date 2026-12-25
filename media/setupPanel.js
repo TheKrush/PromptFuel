@@ -142,12 +142,28 @@
     settingToggle(model, 'statusBarCompactShowExtraUsage', 'Show Claude extra usage in compact and summary status bar'),
     settingToggle(model, 'sidebarShowSourceTags', 'Show the local/imported tag next to each Fuel sidebar source')
   ];
-  const sourceControls = model => model.sources.map(source => el('div', { class: 'row' },
+  const sourceRow = source => el('div', { class: 'row' },
     toggle(source.enabled, source.label + ' enabled', value => post('setSource', { id: source.id, field: 'enabled', value })),
     toggle(source.statusBar, 'Show in status bar', value => post('setSource', { id: source.id, field: 'statusBar', value })),
     toggle(source.sidebar, 'Show in Fuel sidebar', value => post('setSource', { id: source.id, field: 'sidebar', value })),
     field('Label', el('input', { type: 'text', value: source.label, on: { change: e => post('setSource', { id: source.id, field: 'label', value: e.target.value }) } })),
-    field('Short label', el('input', { type: 'text', value: source.shortLabel, on: { change: e => post('setSource', { id: source.id, field: 'shortLabel', value: e.target.value }) } }))));
+    field('Short label', el('input', { type: 'text', value: source.shortLabel, on: { change: e => post('setSource', { id: source.id, field: 'shortLabel', value: e.target.value }) } })));
+  const sourceControls = model => [
+    ...model.sources.map(sourceRow),
+    note('Antigravity pools are opt-in and share one Windows-native agy.exe CLI check when either pool is enabled.')
+  ];
+  const importedSourceControls = model => {
+    const imported = model.importedSources || [];
+    if (!imported.length) {
+      return [note('No imported snapshot sources discovered yet. Set a Shared snapshot folder below to discover remote machines automatically.')];
+    }
+    return [
+      ...imported.map(source => el('div', {},
+        el('p', { class: 'muted', text: 'Imported source: ' + source.id + ' (' + (source.stale ? 'stale' : 'fresh') + ')' }),
+        sourceRow(source))),
+      note('Hiding or disabling an imported source updates local presentation only and never modifies or deletes snapshot files.')
+    ];
+  };
   const refreshControls = model => [
     settingInput(model, 'refreshIntervalMinutes', 'Refresh interval (minutes)', 'number'),
     note('2 minutes is a good choice for fresh readings. 1 minute is often rate limited by providers.')
@@ -187,7 +203,8 @@
         note('Changes are saved to your user settings.'),
         model.overridden.length ? el('div', { class: 'banner', text: 'This workspace overrides: ' + model.overridden.join(', ') + '.' }) : '',
         ...section('Status bar and display', statusBarControls(model)),
-        ...section('Sources', sourceControls(model)),
+        ...section('Local sources', sourceControls(model)),
+        ...section('Imported sources', importedSourceControls(model)),
         ...section('Refresh', refreshControls(model)),
         ...section('Refill notifications', refillControls(model)),
         ...section('Bonus Fuel', bonusControls(model)),

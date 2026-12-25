@@ -1,4 +1,5 @@
-export type ProviderName = 'claude' | 'codex';
+export type AntigravityProviderName = 'antigravity-gemini' | 'antigravity-claude-gpt';
+export type ProviderName = 'claude' | 'codex' | AntigravityProviderName;
 
 export interface OpenAiCredits {
   balance?: number;
@@ -21,10 +22,24 @@ export interface SourceConfigEntry {
 
 export const KNOWN_PROVIDERS: Record<string, SourceConfigEntry> = {
   claude: { enabled: true, label: 'Claude', shortLabel: 'C', statusBar: true, sidebar: true },
-  codex: { enabled: true, label: 'Codex', shortLabel: 'X', statusBar: true, sidebar: true }
+  codex: { enabled: true, label: 'Codex', shortLabel: 'X', statusBar: true, sidebar: true },
+  'antigravity-gemini': { enabled: false, label: 'AGY Gemini', shortLabel: 'AG', statusBar: true, sidebar: true },
+  'antigravity-claude-gpt': { enabled: false, label: 'AGY Claude/GPT', shortLabel: 'AC', statusBar: true, sidebar: true }
 };
 
-export const LOCAL_PROVIDER_IDS = new Set<string>(['claude', 'codex']);
+export const LOCAL_PROVIDER_IDS = new Set<string>(['claude', 'codex', 'antigravity-gemini', 'antigravity-claude-gpt']);
+
+export function isAntigravityProvider(provider: ProviderName): provider is AntigravityProviderName {
+  return provider === 'antigravity-gemini' || provider === 'antigravity-claude-gpt';
+}
+
+export function defaultProviderLabel(provider: ProviderName): string {
+  return KNOWN_PROVIDERS[provider]?.label ?? provider;
+}
+
+export function defaultProviderShortLabel(provider: ProviderName): string {
+  return KNOWN_PROVIDERS[provider]?.shortLabel ?? provider.charAt(0).toUpperCase();
+}
 
 export interface LimitWindow {
   usedPercentage?: number;

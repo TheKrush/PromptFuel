@@ -4,7 +4,7 @@ import { formatStatus, quotaIndicatorForRemaining, type FormatOptions } from '..
 import { getEnabledProvidersFromSources, resolveSourcesFromRaw } from '../configSources';
 import { buildRemoteStatusBarItems } from '../statusBarBuild';
 import type { ValidatedSnapshot } from '../snapshot/readMachineSnapshots';
-import type { ProviderUsageState } from '../types';
+import type { ProviderName, ProviderUsageState } from '../types';
 
 function makeSnapshot(
   machineLabel = 'WATCHER',
@@ -45,7 +45,7 @@ function compactOptions(): FormatOptions {
   };
 }
 
-function makeLocalState(provider: 'claude' | 'codex', sevenDayUsedPercent: number, fiveHourUsedPercent: number): ProviderUsageState {
+function makeLocalState(provider: ProviderName, sevenDayUsedPercent: number, fiveHourUsedPercent: number): ProviderUsageState {
   return {
     provider,
     sevenDay: { usedPercentage: sevenDayUsedPercent },

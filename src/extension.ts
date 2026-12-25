@@ -101,7 +101,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   });
   initRefreshController({
-    onLiveQuota: observeRefills,
+    onLiveQuota: (provider, state, accountChanged) =>
+      (provider === 'claude' || provider === 'codex') ? observeRefills(provider, state, accountChanged) : Promise.resolve(),
     onStatusUpdate: (text, tooltip) => {
       combinedStatusItem.command = statusBarClickCommand();
       applyStatusBarItem(

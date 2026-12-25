@@ -1,7 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { antigravityMinimum, antigravityObservation, antigravityPoolStates, currentAntigravityBuckets } from '../providers/antigravityPresentation';
+import {
+  antigravityMinimum,
+  antigravityObservation,
+  antigravityPoolStates,
+  applyAntigravityAcquisitionToStates,
+  currentAntigravityBuckets
+} from '../providers/antigravityPresentation';
 import { parseAntigravityCliQuota } from '../providers/antigravityQuota';
+import { formatStatus } from '../display/format';
+import { buildUsageDashboardModel, buildUsageProviders } from '../panel/usageDashboardModel';
+import { buildFuelSidebarModel } from '../sidebar/fuelSidebarModel';
+import { buildUsageOverviewItems } from '../usageOverview';
+import { KNOWN_PROVIDERS } from '../types';
 
 describe('Antigravity current quota presentation', () => {
   it('chooses minimum per explicit window and excludes expired allowances', () => {
@@ -59,5 +70,52 @@ describe('Antigravity current quota presentation', () => {
 
     const agedPools = antigravityPoolStates(summary, now - 25 * 60_000, now);
     assert.equal(agedPools[0].stale, true, 'B1 freshness marks observations older than 20m stale');
+  });
+
+  it('integrates both Antigravity pools across status bar, sidebar, overview, and dashboard without touching Claude/Codex', () => {
+    const now = Date.now();
+    const summary = parseAntigravityCliQuota({
+      status: 'SUCCESS',
+      command: { data: { groups: [
+        { name: 'Gemini Models', buckets: [
+          { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.92, reset_time: '2030-01-04T00:00:00Z' },
+          { id: 'gemini-5h', window: '5h', remaining_fraction: 0.93, reset_time: '2030-01-01T05:00:00Z' }
+        ] },
+        { name: 'Claude and GPT models', buckets: [
+          { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.04, reset_time: '2030-01-04T01:00:00Z' },
+          { id: '3p-5h', window: '5h', remaining_fraction: 1 }
+        ] }
+      ] } }
+    });
+    const statesMap = applyAntigravityAcquisitionToStates({ ok: true, summary, observedAtEpochMs: now - 30_000 }, {}, now);
+    const states = [statesMap['antigravity-gemini']!, statesMap['antigravity-claude-gpt']!];
+
+    const enabledSources = {
+      ...KNOWN_PROVIDERS,
+      'antigravity-gemini': { ...KNOWN_PROVIDERS['antigravity-gemini'], enabled: true },
+      'antigravity-claude-gpt': { ...KNOWN_PROVIDERS['antigravity-claude-gpt'], enabled: true }
+    };
+
+    const compact = formatStatus(states, { displayMode: 'compact', statusMode: 'remaining', normalizedSources: enabledSources });
+    assert.ok(compact.text.includes('AG '), `compact includes AG: ${compact.text}`);
+    assert.ok(compact.text.includes('AC '), `compact includes AC: ${compact.text}`);
+
+    const summaryMode = formatStatus(states, { displayMode: 'summary', statusMode: 'remaining', normalizedSources: enabledSources });
+    assert.ok(summaryMode.text.includes('+1 healthy'), `AGY Gemini collapses while AGY Claude/GPT stays detailed: ${summaryMode.text}`);
+    assert.ok(summaryMode.text.includes('AC '), `at-risk pool keeps short label: ${summaryMode.text}`);
+
+    const providers = buildUsageProviders({ states, enabledProviders: ['antigravity-gemini', 'antigravity-claude-gpt'], normalizedSources: enabledSources });
+    const sidebar = buildFuelSidebarModel(providers);
+    assert.deepEqual(sidebar.sources.map(s => s.label), ['AGY Gemini', 'AGY Claude/GPT']);
+    const overview = buildUsageOverviewItems(providers, 'compact');
+    assert.equal(overview.filter(i => i.kind === 'source').length, 2);
+
+    const dashboard = buildUsageDashboardModel({ states, enabledProviders: ['antigravity-gemini', 'antigravity-claude-gpt'], normalizedSources: enabledSources });
+    assert.ok(dashboard.tabs.some(t => t.key === 'antigravity'), 'Antigravity tab is present');
+    assert.equal(dashboard.tabs.some(t => t.key === 'claude' || t.key === 'codex'), false, 'native Claude/Codex tabs are not enabled');
+
+    const failed = applyAntigravityAcquisitionToStates({ ok: false, category: 'timeout' }, statesMap, now + 1000);
+    assert.equal(failed['antigravity-gemini']?.fiveHour !== undefined, true, 'last known valid window is preserved on transient timeout');
+    assert.equal(failed['antigravity-gemini']?.error, 'Antigravity CLI timed out.');
   });
 });

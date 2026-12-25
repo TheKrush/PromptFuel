@@ -213,4 +213,29 @@ describe('Antigravity bounded subprocess acquisition (G2)', () => {
     acquirer.dispose();
     assert.deepEqual(await acquirer.acquire(), { ok: false, category: 'cancelled' });
   });
+
+  it('cancelling one waiter does not abort unrelated consumers of a shared acquisition', async () => {
+    let killed = false;
+    const acquirer = createAntigravityAcquirer({
+      ...baseDeps,
+      spawnProcess: () => {
+        const { child, stdout, killedRef } = makeFakeChild();
+        setTimeout(() => {
+          killed = killedRef.killed;
+          stdout.end(VALID_PAYLOAD);
+          child.emit('close', 0);
+        }, 25);
+        return child;
+      }
+    });
+    const ac1 = new AbortController();
+    const p1 = acquirer.acquire(ac1.signal);
+    const p2 = acquirer.acquire();
+    ac1.abort();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.deepEqual(r1, { ok: false, category: 'cancelled' });
+    assert.equal(r2.ok, true, 'unrelated waiter still receives the live result');
+    assert.equal(killed, false, 'shared subprocess is not killed while another waiter remains');
+    acquirer.dispose();
+  });
 });

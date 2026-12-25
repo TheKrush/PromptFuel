@@ -92,28 +92,54 @@ export interface AntigravityAcquirer {
 
 /**
  * Creates a single-flight bounded Antigravity CLI acquirer. Concurrent callers coalesce onto the
- * active subprocess instead of spawning overlapping `agy.exe` processes.
+ * active subprocess instead of spawning overlapping `agy.exe` processes. Cancelling one caller
+ * never aborts unrelated waiters; the subprocess is terminated only when all waiters abort or
+ * `dispose()` is called, and subprocess ownership is retained until termination settles.
  */
 export function createAntigravityAcquirer(deps: AntigravityAcquisitionDeps = {}): AntigravityAcquirer {
   let inFlight: Promise<AntigravityAcquisitionResult> | undefined;
   let internalAbort: AbortController | undefined;
+  let activeWaiters = 0;
   let disposed = false;
 
   const acquire = (signal?: AbortSignal): Promise<AntigravityAcquisitionResult> => {
     if (disposed || signal?.aborted) {
       return Promise.resolve({ ok: false, category: 'cancelled' });
     }
-    if (inFlight) {
-      return awaitWithExternalAbort(inFlight, signal);
+    if (!inFlight) {
+      internalAbort = new AbortController();
+      const run = runSingleAcquisition(deps, internalAbort.signal).finally(() => {
+        inFlight = undefined;
+        internalAbort = undefined;
+        activeWaiters = 0;
+      });
+      inFlight = run;
     }
 
-    internalAbort = new AbortController();
-    const run = runSingleAcquisition(deps, internalAbort.signal).finally(() => {
-      inFlight = undefined;
-      internalAbort = undefined;
+    activeWaiters += 1;
+    const sharedRun = inFlight;
+    if (!signal) {
+      return sharedRun;
+    }
+    return new Promise(resolve => {
+      let waiterDone = false;
+      const onAbort = () => {
+        if (waiterDone) return;
+        waiterDone = true;
+        activeWaiters = Math.max(0, activeWaiters - 1);
+        if (activeWaiters === 0) {
+          internalAbort?.abort();
+        }
+        resolve({ ok: false, category: 'cancelled' });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      void sharedRun.then(result => {
+        if (waiterDone) return;
+        waiterDone = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      });
     });
-    inFlight = run;
-    return awaitWithExternalAbort(run, signal);
   };
 
   const dispose = (): void => {
@@ -122,29 +148,6 @@ export function createAntigravityAcquirer(deps: AntigravityAcquisitionDeps = {})
   };
 
   return { acquire, dispose };
-}
-
-function awaitWithExternalAbort(
-  promise: Promise<AntigravityAcquisitionResult>,
-  signal?: AbortSignal
-): Promise<AntigravityAcquisitionResult> {
-  if (!signal) {
-    return promise;
-  }
-  if (signal.aborted) {
-    return Promise.resolve({ ok: false, category: 'cancelled' });
-  }
-  return new Promise(resolve => {
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort);
-      resolve({ ok: false, category: 'cancelled' });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    void promise.then(result => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(result);
-    });
-  });
 }
 
 export async function acquireAntigravityQuota(
@@ -227,7 +230,13 @@ async function runSingleAcquisition(
     const onAbort = () => {
       cancelled = true;
       terminateChild();
-      finish({ ok: false, category: 'cancelled' });
+      // If the process already exited or has no PID, settle immediately; otherwise retain
+      // ownership until 'close'/'error' confirms termination (with a 1s safety bound).
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish({ ok: false, category: 'cancelled' });
+      } else {
+        setTimeout(() => finish({ ok: false, category: 'cancelled' }), 1000).unref();
+      }
     };
 
     if (signal) {
@@ -241,7 +250,11 @@ async function runSingleAcquisition(
     const timer = setTimeout(() => {
       timedOut = true;
       terminateChild();
-      finish({ ok: false, category: 'timeout' });
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish({ ok: false, category: 'timeout' });
+      } else {
+        setTimeout(() => finish({ ok: false, category: 'timeout' }), 1000).unref();
+      }
     }, timeoutMs);
 
     child.stdout?.on('data', (chunk: Buffer | string) => {
@@ -250,7 +263,11 @@ async function runSingleAcquisition(
       if (stdoutBytes > maxStdoutBytes) {
         oversized = true;
         terminateChild();
-        finish({ ok: false, category: 'oversized_output' });
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish({ ok: false, category: 'oversized_output' });
+        } else {
+          setTimeout(() => finish({ ok: false, category: 'oversized_output' }), 1000).unref();
+        }
         return;
       }
       stdoutChunks.push(buf);
