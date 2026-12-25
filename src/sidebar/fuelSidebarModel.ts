@@ -3,6 +3,7 @@
 import { isExtraUsageMeter } from '../display/meterVisibility';
 import { creditObservationStale } from '../quota/openAiCredits';
 import type { UsageDashboardLevel, UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
+import type { SourceConfigEntry } from '../types';
 
 export interface FuelSidebarWindow {
   key: string;
@@ -70,6 +71,20 @@ export function buildFuelSidebarModel(
     sources: providers.map(sourceFromProvider),
     showSourceTags: options.showSourceTags ?? true
   };
+}
+
+/** Filters shared providers by per-source Fuel sidebar visibility (`sidebar !== false`). Presentation only. */
+export function filterSidebarProviders(
+  providers: UsageDashboardProvider[],
+  normalizedSources?: Record<string, SourceConfigEntry>
+): UsageDashboardProvider[] {
+  if (!normalizedSources) {
+    return providers;
+  }
+  return providers.filter(provider => {
+    const id = provider.machineLabel ? `${provider.machineLabel}/${provider.provider}` : provider.provider;
+    return normalizedSources[id]?.sidebar ?? true;
+  });
 }
 
 function sourceFromProvider(provider: UsageDashboardProvider): FuelSidebarSource {

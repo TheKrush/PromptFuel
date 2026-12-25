@@ -72,12 +72,12 @@ describe('dashboard credit visibility (#19)', () => {
       sourceConfidence: 'quotaState',
       openAiCredits
     });
-    const fresh = snapshotProviderToDashboardProvider(snap({ balance: 17.5, observedAtEpochMs: Date.now() - 60_000, availability: 'cached' }), 'WATCHER', false, Date.now());
+    const fresh = snapshotProviderToDashboardProvider(snap({ balance: 17.5, observedAtEpochMs: Date.now() - 60_000, availability: 'cached' }), 'workstation', false, Date.now());
     assert.equal(fresh.label, 'Codex Work');
     assert.equal(fresh.credits, 17.5);
     assert.equal(fresh.creditsStale, false);
 
-    const aged = snapshotProviderToDashboardProvider(snap({ balance: 17.5, observedAtEpochMs: Date.now() - 21 * 60_000, availability: 'stale' }), 'WATCHER', false, Date.now());
+    const aged = snapshotProviderToDashboardProvider(snap({ balance: 17.5, observedAtEpochMs: Date.now() - 21 * 60_000, availability: 'stale' }), 'workstation', false, Date.now());
     assert.equal(aged.creditsStale, true, 'an imported stale snapshot balance is marked stale');
   });
 

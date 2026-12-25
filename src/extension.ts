@@ -9,7 +9,7 @@ import { postUsageDashboardRefreshIfOpen, registerPromptFuelPanelCommands } from
 import { registerSetupPanel } from './panel/setupPanel';
 import { shouldOfferOnboarding } from './panel/settingsModel';
 import { registerFuelSidebarView } from './sidebar/fuelSidebarView';
-import { buildFuelSidebarModel } from './sidebar/fuelSidebarModel';
+import { buildFuelSidebarModel, filterSidebarProviders } from './sidebar/fuelSidebarModel';
 import { buildUsageOverviewItems, nextDensity, type UsageOverviewAction, type UsageOverviewItem } from './usageOverview';
 import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
 import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
@@ -93,7 +93,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   initRefillService(context);
   const refreshSidebar = registerFuelSidebarView(context, {
     refreshNow: () => refreshNow({ trigger: 'manual', allowAuthenticated: true, manual: true }),
-    getSidebarModel: () => buildFuelSidebarModel(usageProviders(), { showSourceTags: getConfig().sidebarShowSourceTags })
+    getSidebarModel: () => {
+      const cfg = getConfig();
+      return buildFuelSidebarModel(filterSidebarProviders(usageProviders(), cfg.normalizedSources), {
+        showSourceTags: cfg.sidebarShowSourceTags
+      });
+    }
   });
   initRefreshController({
     onLiveQuota: observeRefills,
@@ -180,7 +185,7 @@ function statusBarClickCommand(): string {
   return getConfig().statusBarClickAction === 'overview' ? 'promptFuel.showUsageOverview' : 'promptFuel.openDashboard';
 }
 
-/** Local (enabled) plus selected remote providers with per-source Fuel sidebar visibility applied. Presentation only. */
+/** Local (enabled) plus selected remote providers from shared state. */
 function usageProviders(): UsageDashboardProvider[] {
   const cfg = getConfig();
   const state = getLatestUsageState();
@@ -190,9 +195,6 @@ function usageProviders(): UsageDashboardProvider[] {
     selectedRemoteProviders: state.selectedRemoteProviders,
     normalizedSources: cfg.normalizedSources,
     meterVisibility: cfg.meterVisibility
-  }).filter(provider => {
-    const id = provider.machineLabel ? `${provider.machineLabel}/${provider.provider}` : provider.provider;
-    return cfg.normalizedSources[id]?.sidebar ?? true;
   });
 }
 

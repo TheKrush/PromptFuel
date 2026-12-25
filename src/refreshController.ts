@@ -38,7 +38,8 @@ import {
   buildSelectedRemoteSourceProviders,
   readMachineSnapshots,
   type GroupedRemoteProvider,
-  type ReadSnapshotResult
+  type ReadSnapshotResult,
+  type ValidatedSnapshot
 } from './snapshot/readMachineSnapshots';
 import { aggregateSnapshotBucketModels, buildRemoteUsageProjection, type RemoteUsageProjection } from './snapshot/remoteUsageProjection';
 import { filterSelfSnapshots, filterSelfSourceIds, supplementLocalHistoryWithSelfArchives, type LocalHistorySupplementResult } from './snapshot/selfArchiveSupplement';
@@ -145,6 +146,7 @@ let codexHistorySessionDirPath: string | undefined;
 let lastStatusContext: {
   states: ProviderUsageState[];
   cfg: ReturnType<typeof getConfig>;
+  remoteSnapshots: ValidatedSnapshot[];
   remoteStatusBarItems: ReturnType<typeof buildRemoteStatusBarItems>;
   remoteHoverUsage: RemoteUsageProjection;
 } | undefined;
@@ -888,6 +890,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   lastStatusContext = {
     states,
     cfg,
+    remoteSnapshots,
     remoteStatusBarItems,
     remoteHoverUsage
   };
@@ -1147,11 +1150,29 @@ function supplementStageHistory<T extends ClaudeUsageHistory | CodexCorrelatedHi
   return (supplemented.codexCorrelatedHistory ?? history) as T;
 }
 
+function statusBarClickHint(cfg: ReturnType<typeof getConfig>): string {
+  return cfg.statusBarClickAction === 'overview'
+    ? 'Click to open PromptFuel usage overview'
+    : 'Click to open PromptFuel dashboard';
+}
+
 function publishEarlyStatus(cfg: ReturnType<typeof getConfig>, states: ProviderUsageState[]): void {
   if (disposed || !_onStatusUpdate) { return; }
-  // Reuse the last known-good remote status-bar segments (this refresh hasn't
-  // read snapshots yet) so an early publish doesn't visibly drop remote
-  // sources for the duration of the authenticated network call that follows.
+  // Reformat the last known-good remote snapshots under the current config (density, labels,
+  // credit visibility) so config switches apply immediately without waiting for snapshot I/O.
+  const remoteStatusBarItems = lastStatusContext
+    ? buildRemoteStatusBarItems(
+      lastStatusContext.remoteSnapshots,
+      filterFoldedSourceIds(
+        filterSelfSourceIds(cfg.snapshot.statusBarSources ?? [], cfg.snapshot.machineLabel),
+        cfg.snapshot.foldedMachines ?? EMPTY_MACHINE_FOLDS
+      ),
+      cfg.snapshot.remoteMachineLabels ?? {},
+      cfg.displayMode,
+      cfg.normalizedSources,
+      cfg.statusBarCompactShowCredits
+    )
+    : undefined;
   const formatted = formatStatus(states, {
     displayMode: cfg.displayMode,
     statusMode: cfg.statusMode,
@@ -1161,13 +1182,13 @@ function publishEarlyStatus(cfg: ReturnType<typeof getConfig>, states: ProviderU
     meterVisibility: cfg.meterVisibility,
     compactShowCredits: cfg.statusBarCompactShowCredits,
     compactShowExtraUsage: cfg.statusBarCompactShowExtraUsage
-  }, lastStatusContext?.remoteStatusBarItems);
+  }, remoteStatusBarItems);
   // Only claim history is loading when a provider session is actually running;
   // a warm refresh of already-loaded history must not assert this on every cycle.
   const note = formatHistoryProgressNote(currentHistoryProgress());
   _onStatusUpdate?.(
     formatted.text,
-    `${formatted.tooltip}${note ? `\n\n${note}` : ''}\n\nClick to open PromptFuel dashboard`
+    `${formatted.tooltip}${note ? `\n\n${note}` : ''}\n\n${statusBarClickHint(cfg)}`
   );
 }
 
@@ -1238,6 +1259,6 @@ function publishStatusFromLatest(): void {
   }, ctx.remoteStatusBarItems);
   _onStatusUpdate?.(
     formatted.text,
-    `${formatted.tooltip}${note ? `\n\n${note}` : ''}\n\nClick to open PromptFuel dashboard`
+    `${formatted.tooltip}${note ? `\n\n${note}` : ''}\n\n${statusBarClickHint(ctx.cfg)}`
   );
 }

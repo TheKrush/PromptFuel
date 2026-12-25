@@ -24,7 +24,7 @@ describe('usage overview', () => {
   it('sorts sources worst first, keeps configured order on ties, and puts unavailable last', () => {
     const items = buildUsageOverviewItems([
       provider({ label: 'Claude' }),
-      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'WATCHER' }),
+      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'workstation' }),
       provider({ label: 'At Risk', windows: [{ key: 'fiveHour', label: '5h', remainingPercent: 10, level: 'red', available: true }] }),
       provider({ label: 'Nothing', windows: [{ key: 'sevenDay', label: '7d', available: false }] })
     ], 'standard');

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFuelSidebarModel, parseFuelSidebarCommand } from '../sidebar/fuelSidebarModel';
+import { buildFuelSidebarModel, filterSidebarProviders, parseFuelSidebarCommand } from '../sidebar/fuelSidebarModel';
 import type { UsageDashboardProvider } from '../panel/usageDashboardModel';
 
 function provider(overrides: Partial<UsageDashboardProvider> = {}): UsageDashboardProvider {
@@ -39,10 +39,10 @@ describe('fuel sidebar model', () => {
 
   it('keeps imported sources distinct with machine-scoped ids', () => {
     const sources = buildFuelSidebarModel([
-      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'WATCHER' }),
+      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'workstation' }),
       provider({ provider: 'codex', label: 'Codex' })
     ]).sources;
-    assert.equal(sources[0].id, 'WATCHER/codex');
+    assert.equal(sources[0].id, 'workstation/codex');
     assert.equal(sources[0].kind, 'remote');
     assert.equal(sources[0].label, 'Codex Work');
     assert.equal(sources[1].id, 'codex');
@@ -172,6 +172,19 @@ describe('fuel sidebar model', () => {
     assert.equal(shown.showSourceTags, true, 'tags render by default');
     const hidden = buildFuelSidebarModel([provider()], { showSourceTags: false });
     assert.equal(hidden.showSourceTags, false, 'an explicit opt-out hides the tags');
+  });
+
+  it('filters Fuel sidebar providers independently without affecting shared providers', () => {
+    const shared = [
+      provider({ provider: 'claude', label: 'Claude' }),
+      provider({ provider: 'codex', label: 'Codex Work', machineLabel: 'workstation' })
+    ];
+    const filtered = filterSidebarProviders(shared, {
+      claude: { enabled: true, label: 'Claude', shortLabel: 'C', statusBar: true, sidebar: false },
+      'workstation/codex': { enabled: true, label: 'Codex Work', shortLabel: 'XW', statusBar: true }
+    });
+    assert.deepEqual(filtered.map(item => item.label), ['Codex Work']);
+    assert.equal(shared.length, 2, 'shared provider list for other surfaces such as Usage Overview is untouched');
   });
 });
 

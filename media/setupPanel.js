@@ -138,6 +138,8 @@
       settingSelect(model, 'statusBarDensity', 'Status bar density', [['standard', 'Standard: names and countdowns'], ['compact', 'Compact: short labels'], ['summary', 'Summary: healthy sources collapse to dots']]),
       settingSelect(model, 'statusBarClickAction', 'Status bar click opens', [['dashboard', 'Dashboard'], ['overview', 'Usage overview']]),
       settingSelect(model, 'weekStartsOn', 'Week starts on', [['sunday', 'Sunday'], ['monday', 'Monday'], ['saturday', 'Saturday']])),
+    settingToggle(model, 'statusBarCompactShowCredits', 'Show Codex credit balance in compact and summary status bar'),
+    settingToggle(model, 'statusBarCompactShowExtraUsage', 'Show Claude extra usage in compact and summary status bar'),
     settingToggle(model, 'sidebarShowSourceTags', 'Show the local/imported tag next to each Fuel sidebar source')
   ];
   const sourceControls = model => model.sources.map(source => el('div', { class: 'row' },

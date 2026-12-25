@@ -12,7 +12,7 @@ import {
   UsageMeter
 } from '../types';
 import { RESET_EXPIRY_GRACE_MS, formatCountdown, formatAgeLabel, formatRelativeTime, isStale } from '../usageTime';
-import { applyMeterVisibility, MeterVisibilityPolicy } from './meterVisibility';
+import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
@@ -926,12 +926,7 @@ function isUsableWindow(window: LimitWindow | undefined): boolean {
 
 /** True for the Claude extra usage meter specifically (normalized id or label); other providers' meters are not affected. */
 function isClaudeExtraUsageMeter(state: ProviderUsageState, meter: UsageMeter): boolean {
-  if (state.provider !== 'claude') {
-    return false;
-  }
-  const id = normalizeStatusMeterId(meter.id);
-  const label = normalizeStatusMeterLabel(meter.label);
-  return id === 'extra-usage' || label === 'extra usage';
+  return state.provider === 'claude' && isExtraUsageMeter(meter);
 }
 
 function isStatusBarMeterVisible(state: ProviderUsageState, meter: UsageMeter): boolean {
@@ -944,19 +939,6 @@ function isStatusBarMeterVisible(state: ProviderUsageState, meter: UsageMeter): 
   const used = meter.window.usedPercentage ?? 0;
   const remaining = 100 - used;
   return used > 0 && remaining > 0;
-}
-
-function normalizeStatusMeterId(value: string): string {
-  return value
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/[^a-zA-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase();
-}
-
-function normalizeStatusMeterLabel(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function formatSharedDetails(states: ProviderUsageState[], options: FormatOptions): string[] {
