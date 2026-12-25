@@ -491,9 +491,3 @@ function toNumber(value: unknown): number | undefined {
   }
   return undefined;
 }
-
-function normalizePercent(value: number | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  if (value >= 0 && value <= 1) return value * 100;
-  return Math.max(0, Math.min(100, value));
-}

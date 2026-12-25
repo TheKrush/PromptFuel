@@ -457,8 +457,10 @@ export function parseClaudeWindow(window: Record<string, unknown> | undefined): 
   if (!window) {
     return undefined;
   }
+  // Every Claude field here is already a 0–100 percentage, so 1 means 1%. Scaling small values up
+  // turned a window's first percent after a reset into "fully used".
   return parsedWindow(
-    normalizePercent(toNumber(window.utilization) ?? toNumber(window.used_percentage) ?? toNumber(window.usedPercent)),
+    clampPercent(toNumber(window.utilization) ?? toNumber(window.used_percentage) ?? toNumber(window.usedPercent)),
     parseResetEpochSeconds(window.resets_at) ?? parseResetEpochSeconds(window.reset_at) ?? parseResetEpochSeconds(window.resetsAt)
   );
 }
@@ -475,7 +477,7 @@ export function parseCodexWindow(window: Record<string, unknown> | undefined, ex
   // used_percent and usedPercentage are 0–100 values; only utilization is a 0–1 fraction
   const rawPercent = toNumber(window.used_percent) ?? toNumber(window.usedPercentage);
   const usedPercentage = rawPercent !== undefined
-    ? Math.max(0, Math.min(100, rawPercent))
+    ? clampPercent(rawPercent)
     : normalizePercent(toNumber(window.utilization));
 
   return parsedWindow(
@@ -911,14 +913,13 @@ function toNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function clampPercent(value: number | undefined): number | undefined {
+  return value === undefined ? undefined : Math.max(0, Math.min(100, value));
+}
+
+/** For fields that carry a 0–1 fraction (Codex `utilization`). Never use this for a percentage. */
 export function normalizePercent(value: number | undefined): number | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value >= 0 && value <= 1) {
-    return value * 100;
-  }
-  return Math.max(0, Math.min(100, value));
+  return clampPercent(value !== undefined && value >= 0 && value <= 1 ? value * 100 : value);
 }
 
 export function parseResetEpochSeconds(value: unknown): number | undefined {

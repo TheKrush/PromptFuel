@@ -148,12 +148,25 @@ describe('authenticated quota parsing', () => {
   it('parses Claude windows across known field aliases', () => {
     assert.equal(parseClaudeWindow(undefined), undefined);
     assert.equal(parseClaudeWindow({}), undefined);
-    assert.deepEqual(parseClaudeWindow({ utilization: 0.5, resets_at: S_EPOCH }), { usedPercentage: 50, resetsAtEpochSeconds: S_EPOCH });
+    assert.deepEqual(parseClaudeWindow({ utilization: 50, resets_at: S_EPOCH }), { usedPercentage: 50, resetsAtEpochSeconds: S_EPOCH });
     assert.deepEqual(parseClaudeWindow({ used_percentage: 42, reset_at: MS_EPOCH }), { usedPercentage: 42, resetsAtEpochSeconds: S_EPOCH });
-    assert.deepEqual(parseClaudeWindow({ usedPercent: 1, resetsAt: ISO_STR }), { usedPercentage: 100, resetsAtEpochSeconds: ISO_S });
-    assert.deepEqual(parseClaudeWindow({ utilization: 0.25 }), { usedPercentage: 25, resetsAtEpochSeconds: undefined });
+    assert.deepEqual(parseClaudeWindow({ usedPercent: 17, resetsAt: ISO_STR }), { usedPercentage: 17, resetsAtEpochSeconds: ISO_S });
+    assert.deepEqual(parseClaudeWindow({ utilization: 25 }), { usedPercentage: 25, resetsAtEpochSeconds: undefined });
     assert.deepEqual(parseClaudeWindow({ resets_at: S_EPOCH }), { usedPercentage: undefined, resetsAtEpochSeconds: S_EPOCH });
     assert.equal(parseClaudeWindow({ utilization: 'bad', resets_at: 'bad' }), undefined);
+  });
+
+  it('keeps small Claude percentages as they are, for windows and meters alike', () => {
+    for (const [raw, expected] of [[0, 0], [0.4, 0.4], [1, 1], ['1', 1], [2, 2], [100, 100], [140, 100], [-5, 0]] as const) {
+      const parsed = parseClaudeQuotaPayload({
+        five_hour: { utilization: raw, resets_at: S_EPOCH },
+        seven_day: { utilization: raw, resets_at: S_EPOCH },
+        extra_usage: { utilization: raw, resets_at: S_EPOCH }
+      });
+      assert.equal(parsed?.fiveHour?.usedPercentage, expected, `5h ${raw}`);
+      assert.equal(parsed?.sevenDay?.usedPercentage, expected, `7d ${raw}`);
+      assert.equal(parsed?.meters?.[0].window?.usedPercentage, expected, `meter ${raw}`);
+    }
   });
 
   it('parses Codex windows and rejects mismatched window sizes', () => {
@@ -611,7 +624,7 @@ describe('authenticated quota parsing', () => {
         label: 'preview 1d',
         scope: 'modelFamily',
         window_seconds: 86_400,
-        utilization: 0.3
+        utilization: 30
       }
     });
 

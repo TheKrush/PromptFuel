@@ -7,6 +7,7 @@ import { detectRefill, type RefillBaseline, type RefillReading } from '../refill
 import { liveReadings, observeLiveQuota, readLedger } from '../refills/ledger';
 import { claimAlert, shouldNotify, type RefillAlertPrefs } from '../refills/notify';
 import { buildRefillView } from '../refills/view';
+import { buildAuthenticatedQuotaSuccessOutcome, parseClaudeQuotaPayload } from '../providers/authenticatedQuota';
 import { removeStaleLockSync } from '../fileLock';
 
 const T = 1_800_000_000;
@@ -57,6 +58,25 @@ describe('refill detector', () => {
 });
 
 describe('refill ledger and alerts', () => {
+  it('records nothing while a Claude window climbs through its first percent', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'promptfuel-refill-climb-'));
+    try {
+      for (const [index, utilization] of [0, 1, 2, 3].entries()) {
+        const quota = parseClaudeQuotaPayload({
+          five_hour: { utilization, resets_at: T + HOUR },
+          seven_day: { utilization, resets_at: T + 100 * HOUR }
+        });
+        assert.ok(quota);
+        const at = (T + index * 600) * 1000;
+        const { state } = buildAuthenticatedQuotaSuccessOutcome('claude', quota, 200, at);
+        assert.deepEqual(await observeLiveQuota(dir, { provider: 'claude', home: 'h', readings: liveReadings('claude', state, at) }, at), []);
+      }
+      assert.deepEqual((await readLedger(dir)).events, []);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('records once across repeated observers, survives damage and claims an alert once', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-refill-'));
     try {
