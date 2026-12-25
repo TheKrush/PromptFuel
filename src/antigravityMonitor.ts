@@ -14,8 +14,6 @@ export interface AntigravityCheckRequest {
   bypassPollDelay?: boolean;
   bypassBackoff?: boolean;
   refreshIntervalMinutes: number;
-  /** Asked again when the CLI answers: a pool may have been turned off meanwhile. */
-  isWanted(): boolean;
   /** Runs after a check changed what is known. Never runs once the monitor is disposed. */
   onChange(): void;
 }
@@ -88,7 +86,7 @@ export function createAntigravityMonitor(log: (message: string) => void): Antigr
       void acquirer.acquire()
         .then(result => {
           running = false;
-          if (disposed || !request.isWanted()) return;
+          if (disposed) return;
           if (record(result, performance.now() - startedAt, request.refreshIntervalMinutes)) request.onChange();
         })
         .catch(() => {

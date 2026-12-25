@@ -120,6 +120,7 @@ describe('Antigravity checks in the refresh cycle', () => {
       assert.equal(cli.runs[0].killed, true);
       assert.equal(harness.status.text, shown);
       assert.equal(harness.state('antigravity-gemini'), undefined);
+      assert.deepEqual(harness.logs.filter(line => line.includes('Antigravity')), [], 'the log may be closed by now');
     });
   });
 
@@ -199,25 +200,6 @@ describe('Antigravity checks in the refresh cycle', () => {
       assert.equal(harness.state('antigravity-gemini')?.stale, true, 'its reset has passed, so the 0% is no longer current');
       assert.match(harness.status.text, /AGY Gemini .*0%~/);
     });
-  });
-
-  it('leave Antigravity out of the machine snapshot', async () => {
-    const cli = createFakeAntigravityCli();
-    const harness = await createControllerHarness({ settings: { sources: ALL }, modules: cli.modules });
-    try {
-      const folder = path.join(harness.root, 'shared');
-      Object.assign(harness.settings, { 'snapshot.enabled': true, 'snapshot.path': folder, 'snapshot.machineLabel': 'TEST' });
-      await harness.controller.refreshManually();
-      await cli.answer(FULL);
-      await harness.controller.refreshNow({ trigger: 'timer' });
-      const files = (await fs.readdir(folder, { recursive: true })).filter(file => file.endsWith('.json'));
-      assert.ok(files.length > 0, 'a snapshot was written');
-      for (const file of files) {
-        assert.doesNotMatch(await fs.readFile(path.join(folder, file), 'utf8'), /antigravity/i, file);
-      }
-    } finally {
-      await harness.dispose();
-    }
   });
 });
 

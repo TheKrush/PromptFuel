@@ -1,3 +1,4 @@
+import { defaultProviderLabel, type ProviderName } from '../types';
 import { formatCoarseAgeLabel } from '../usageTime';
 
 export interface RemoteSourceId {
@@ -29,17 +30,12 @@ export function getDisplayAlias(
   return aliasMap[machineLabel] ?? machineLabel;
 }
 
-const PROVIDER_LABEL: Record<string, string> = {
-  claude: 'Claude',
-  codex: 'Codex'
-};
-
 export function formatSourceLabel(
-  provider: string,
+  provider: ProviderName,
   machineLabel: string,
   aliasMap: Record<string, string>
 ): string {
-  const providerLabel = PROVIDER_LABEL[provider] ?? provider;
+  const providerLabel = defaultProviderLabel(provider);
   const alias = getDisplayAlias(machineLabel, aliasMap);
   return `${providerLabel} ${alias}`;
 }

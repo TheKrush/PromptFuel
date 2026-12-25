@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import type { ProviderUsageState, LimitWindow, QuotaSourceKind } from '../types';
+import { isAntigravityProvider, type ProviderUsageState, type LimitWindow, type QuotaSourceKind } from '../types';
 import type { UsageDashboardSourceConfidence } from '../panel/usageDashboardModel';
 import { EXTENSION_VERSION } from '../version';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
@@ -13,6 +13,7 @@ import type {
   SnapshotUsageMeter
 } from './types';
 import { sanitizeRefreshIntervalSeconds, SNAPSHOT_SCHEMA_V1 } from './types';
+import { buildQuotaPools } from './quotaPools';
 import { hasTokenData } from './tokenMath';
 import { writeSnapshotHistoryArchives } from './historyArchive';
 import { cleanupSnapshotFiles, cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
@@ -338,9 +339,11 @@ export function buildMachineSnapshot(
   historyData?: Record<string, ProviderHistoryInput | undefined>
 ): PromptFuelMachineSnapshotV2 {
   const providers = states
+    .filter(state => !isAntigravityProvider(state.provider))
     .map(state => buildProviderUsage(state, extraModelData?.[state.provider], historyData?.[state.provider]))
     .filter((p): p is SnapshotProviderUsageV2 => p !== undefined);
 
+  const quotaPools = buildQuotaPools(states);
   const refreshIntervalSeconds = sanitizeRefreshIntervalSeconds((config.refreshIntervalMinutes ?? NaN) * 60);
 
   return {
@@ -350,6 +353,7 @@ export function buildMachineSnapshot(
     machineLabel: config.machineLabel || 'unknown',
     ...(refreshIntervalSeconds !== undefined ? { refreshIntervalSeconds } : {}),
     providerUsage: providers.length > 0 ? providers : undefined,
+    ...(quotaPools.length > 0 ? { quotaPools } : {})
   };
 }
 

@@ -39,6 +39,7 @@ import {
   buildDiscoveredRemoteGroups,
   buildSanitizedHistorySources,
   buildSelectedRemoteSourceProviders,
+  listImportedSources,
   readMachineSnapshots,
   type GroupedRemoteProvider,
   type ReadSnapshotResult,
@@ -741,8 +742,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // Folded machines are hidden as independent sources (snapshots, quota groups, source IDs);
   // their history is counted only through the destination machine.
   const remoteSnapshots = filterFoldedSnapshots(filterSelfSnapshots(readResult.snapshots, cfg.snapshot.machineLabel), folds);
-  latest.importedSources = remoteSnapshots.flatMap(({ snapshot, stale }) =>
-    (snapshot.providerUsage ?? []).map(usage => ({ id: `${snapshot.machineLabel}/${usage.provider}`, stale })));
+  latest.importedSources = listImportedSources(remoteSnapshots);
   latest.remoteProviderGroups = buildDiscoveredRemoteGroups(remoteSnapshots, cfg.sourcesConfigured, cfg.meterVisibility);
   historySupplementContext = {
     machineLabel: cfg.snapshot.machineLabel,
@@ -890,18 +890,16 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   if (!options.skipSnapshotWrite) {
     markSnapshotSelfWriteTargets(cfg);
     trace.enter('snapshotWrite');
-    const snapshotProviders = cfg.enabledProviders.filter(p => !isAntigravityProvider(p));
-    const snapshotStates = latest.providerStates.filter(s => !isAntigravityProvider(s.provider));
     await writeMachineSnapshotIfEnabled(
       {
         enabled: cfg.snapshot.enabled,
         machineLabel: cfg.snapshot.machineLabel,
         refreshIntervalMinutes: cfg.refreshIntervalMinutes,
         path: cfg.snapshot.path,
-        enabledProviders: snapshotProviders,
+        enabledProviders: cfg.enabledProviders,
       },
       cfg.stateDirectory,
-      snapshotStates,
+      latest.providerStates,
       Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
       Object.keys(historyData).length > 0 ? historyData : undefined,
       async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
@@ -934,7 +932,6 @@ function startAntigravityCheck(options: RefreshOptions, cfg: ReturnType<typeof g
     bypassBackoff: Boolean(options.bypassAuthenticatedBackoff)
       && pools.some(pool => hasExpiredQuotaWindow(antigravityMonitor.state(pool), now)),
     refreshIntervalMinutes: cfg.refreshIntervalMinutes,
-    isWanted: () => getConfig().enabledProviders.some(isAntigravityProvider),
     onChange: () => void publishAntigravityResult().catch(err => logSwallowedError('Antigravity publish', err))
   });
 }

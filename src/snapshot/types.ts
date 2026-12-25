@@ -1,5 +1,6 @@
 import type { UsageDashboardSourceConfidence } from '../panel/usageDashboardModel';
 import type { UsageMeterScope, OpenAiCredits } from '../types';
+import type { SnapshotQuotaPool } from './quotaPools';
 
 export type SnapshotProviderName = 'claude' | 'codex';
 
@@ -89,6 +90,8 @@ export interface PromptFuelMachineSnapshotV2 {
   /** Polling interval configured in the producing instance. Expected cadence, not a freshness guarantee. */
   refreshIntervalSeconds?: number;
   providerUsage?: SnapshotProviderUsageV2[];
+  /** Antigravity allowances; see quotaPools.ts for why they are not in `providerUsage`. */
+  quotaPools?: SnapshotQuotaPool[];
 }
 
 /** A usable declared polling interval, or undefined. */

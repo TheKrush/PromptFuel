@@ -157,7 +157,7 @@
     const imported = model.importedSources;
     const discovered = model.discoveredSources;
     const machineInput = el('input', { type: 'text', placeholder: 'machine-label' });
-    const providerSelect = select([['codex', 'Codex'], ['claude', 'Claude']], 'codex', () => {});
+    const providerSelect = select([['codex', 'Codex'], ['claude', 'Claude'], ['antigravity-gemini', 'Antigravity Gemini'], ['antigravity-claude-gpt', 'Antigravity Claude/GPT']], 'codex', () => {});
     const addError = el('div', { class: 'error', role: 'alert' });
     const addRow = el('div', { class: 'row' },
       field('Machine label', machineInput),

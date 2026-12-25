@@ -19,6 +19,8 @@ import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/mete
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
 import { classifyTimestampFreshness, IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS } from '../quota/freshness';
 import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
+import { defaultProviderLabel, type ProviderName } from '../types';
+import { importedQuotaPools, sanitizeQuotaPools, type ImportedPoolWindow, type ImportedQuotaPool } from './quotaPools';
 
 export interface SnapshotReaderConfig {
   readEnabled: boolean;
@@ -324,6 +326,8 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
   // An unusable cadence value is dropped; it never rejects the snapshot.
   const refreshIntervalSeconds = sanitizeRefreshIntervalSeconds(obj.refreshIntervalSeconds);
 
+  const quotaPools = sanitizeQuotaPools(obj.quotaPools);
+
   const snap: PromptFuelMachineSnapshotV2 = {
     schemaVersion: SNAPSHOT_SCHEMA_CURRENT,
     writerVersion: String(obj.writerVersion),
@@ -331,6 +335,7 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
     machineLabel: obj.machineLabel as string,
     ...(refreshIntervalSeconds !== undefined ? { refreshIntervalSeconds } : {}),
     ...(providerUsage !== undefined ? { providerUsage } : {}),
+    ...(quotaPools.length > 0 ? { quotaPools } : {})
   };
 
   return snap;
@@ -669,6 +674,37 @@ export function snapshotProviderToDashboardProvider(
   };
 }
 
+function quotaPoolToDashboardProvider(pool: ImportedQuotaPool, machineLabel: string): UsageDashboardProvider {
+  const window = (key: 'sevenDay' | 'fiveHour', label: string, reading: ImportedPoolWindow | undefined): UsageDashboardWindow => ({
+    ...buildSnapshotWindow(key, label, reading?.usedPercent, reading?.resetAtEpochSeconds),
+    ...(!reading ? { health: 'missing' } : reading.stale ? { health: 'stale' } : {})
+  });
+  return {
+    provider: pool.provider,
+    label: defaultProviderLabel(pool.provider),
+    stale: pool.stale,
+    source: `Snapshot from ${machineLabel} ${formatStaleTime(pool.observedAtEpochMs)}${pool.stale ? ' (stale snapshot)' : ''}`,
+    lastUpdatedIso: new Date(pool.observedAtEpochMs).toISOString(),
+    windows: [window('sevenDay', '7d', pool.sevenDay), window('fiveHour', '5h', pool.fiveHour)],
+    machineLabel
+  };
+}
+
+/** Everything one snapshot offers to show, in the order it is shown. */
+function importedProviders(imported: ValidatedSnapshot, meterVisibility?: MeterVisibilityPolicy): UsageDashboardProvider[] {
+  const { machineLabel, generatedAtEpochMs, providerUsage } = imported.snapshot;
+  return [
+    ...(providerUsage ?? []).map(usage => snapshotProviderToDashboardProvider(usage, machineLabel, imported.stale, generatedAtEpochMs, meterVisibility)),
+    ...importedQuotaPools(imported).map(pool => quotaPoolToDashboardProvider(pool, machineLabel))
+  ];
+}
+
+/** The imported sources that can be turned on, by ID. */
+export function listImportedSources(snapshots: readonly ValidatedSnapshot[]): Array<{ id: string; provider: ProviderName; stale: boolean }> {
+  return snapshots.flatMap(imported => importedProviders(imported)
+    .map(({ provider, stale }) => ({ id: `${imported.snapshot.machineLabel}/${provider}`, provider, stale })));
+}
+
 export function buildRemoteProvidersFromSnapshots(
   snapshots: ValidatedSnapshot[],
   selectedSources?: Set<string>,
@@ -676,11 +712,10 @@ export function buildRemoteProvidersFromSnapshots(
 ): GroupedRemoteProvider[] {
   return snapshots.map(vs => {
     const machineLabel = vs.snapshot.machineLabel;
-    const providers = (vs.snapshot.providerUsage ?? [])
-      .map(sp => snapshotProviderToDashboardProvider(sp, machineLabel, vs.stale, vs.snapshot.generatedAtEpochMs, meterVisibility));
+    const providers = importedProviders(vs, meterVisibility);
 
-    const hasSelectedSources = selectedSources !== undefined && (vs.snapshot.providerUsage ?? []).some(sp =>
-      selectedSources.has(`${machineLabel}/${sp.provider}`)
+    const hasSelectedSources = selectedSources !== undefined && providers.some(provider =>
+      selectedSources.has(`${machineLabel}/${provider.provider}`)
     );
 
     const filteredProviders = hasSelectedSources
@@ -720,14 +755,12 @@ export function buildSelectedRemoteSourceProviders(
 
   for (const vs of snapshots) {
     const machineLabel = vs.snapshot.machineLabel;
-    for (const sp of vs.snapshot.providerUsage ?? []) {
-      const sourceId = `${machineLabel}/${sp.provider}`;
+    for (const provider of importedProviders(vs, meterVisibility)) {
+      const sourceId = `${machineLabel}/${provider.provider}`;
       if (!selectedSources.has(sourceId)) {
         continue;
       }
-      const dp = snapshotProviderToDashboardProvider(sp, machineLabel, vs.stale, vs.snapshot.generatedAtEpochMs, meterVisibility);
-      dp.label = sourceLabels?.[sourceId]?.label || formatSourceLabel(sp.provider, machineLabel, aliasMap);
-      providers.push(dp);
+      providers.push({ ...provider, label: sourceLabels?.[sourceId]?.label || formatSourceLabel(provider.provider, machineLabel, aliasMap) });
     }
   }
 

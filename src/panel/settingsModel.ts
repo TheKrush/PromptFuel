@@ -62,7 +62,7 @@ export function isValidImportedSourceId(id: unknown): id is string {
   if (machine === '.' || machine === '..' || machine.includes('\\')) {
     return false;
   }
-  return provider === 'claude' || provider === 'codex';
+  return LOCAL_PROVIDER_IDS.has(provider);
 }
 
 /**

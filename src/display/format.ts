@@ -57,9 +57,12 @@ export interface PresentableQuotaWindowState {
   freshness: PresentableQuotaFreshness;
 }
 
+/** Windows that were read at their own time. Without it, the age of the snapshot covers both. */
+export type OwnWindowTimes = Partial<Record<AuthenticatedQuotaWindowKey, { observedAtEpochMs: number; stale: boolean }>>;
+
 export interface RemoteQuotaRow {
   label: string;
-  provider?: 'claude' | 'codex';
+  provider?: ProviderName;
   openAiCredits?: OpenAiCredits;
   sevenDayRemainingPercent?: number;
   fiveHourRemainingPercent?: number;
@@ -67,6 +70,7 @@ export interface RemoteQuotaRow {
   fiveHourResetEpochSeconds?: number;
   stale: boolean;
   snapshotAgeLabel?: string;
+  windowTimes?: OwnWindowTimes;
 }
 
 export interface FormattedProviderStatus {
@@ -541,7 +545,7 @@ function formatSourceFreshnessLine(
         : [];
     }),
     ...(remoteRows ?? []).flatMap(row => row.snapshotAgeLabel
-      ? [`${escapeLabel(row.label)} ${row.snapshotAgeLabel}${row.snapshotAgeLabel === 'just now' ? '' : ' ago'}${row.stale ? ` ${STALE_MARK}` : ''}`]
+      ? [`${escapeLabel(row.label)} ${row.snapshotAgeLabel}${row.snapshotAgeLabel === 'just now' ? '' : ' ago'}${row.stale ? ` ${STALE_MARK}` : ''}${remoteOlderWindowNote(row.windowTimes)}`]
       : [])
   ];
   return parts.length > 0 ? `Updated: ${parts.join(' · ')}` : undefined;
@@ -577,14 +581,14 @@ function formatCombinedQuotaSummaryLines(
         '7d',
         row.sevenDayRemainingPercent,
         row.sevenDayResetEpochSeconds,
-        row.stale
+        row.windowTimes?.sevenDay?.stale ?? row.stale
       ));
       rows.push(formatCombinedRemoteQuotaRow(
         row.label,
         '5h',
         row.fiveHourRemainingPercent,
         row.fiveHourResetEpochSeconds,
-        row.stale
+        row.windowTimes?.fiveHour?.stale ?? row.stale
       ));
     }
   }
@@ -680,10 +684,15 @@ export interface RemoteProviderTooltipInput {
   staleReason?: string;
   snapshotAgeLabel: string;
   snapshotEpochMs?: number;
+  windowTimes?: OwnWindowTimes;
 }
 
 export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): string {
   const lines: string[] = [`## ${escapeLabel(input.label)} Quota`];
+  const provenance = (key: AuthenticatedQuotaWindowKey) => ({
+    sourceKind: input.windowTimes?.[key]?.stale ?? input.stale ? 'stale' as const : 'cache' as const,
+    sourceUpdatedEpochMs: input.windowTimes?.[key]?.observedAtEpochMs ?? input.snapshotEpochMs
+  });
 
   const fakeState: ProviderUsageState = {
     provider: input.provider,
@@ -692,14 +701,12 @@ export function formatRemoteProviderTooltip(input: RemoteProviderTooltipInput): 
     sevenDay: input.sevenDayRemainingPercent !== undefined ? {
       usedPercentage: 100 - input.sevenDayRemainingPercent,
       resetsAtEpochSeconds: input.sevenDayResetEpochSeconds,
-      sourceKind: input.stale ? 'stale' : 'cache',
-      sourceUpdatedEpochMs: input.snapshotEpochMs
+      ...provenance('sevenDay')
     } : undefined,
     fiveHour: input.fiveHourRemainingPercent !== undefined ? {
       usedPercentage: 100 - input.fiveHourRemainingPercent,
       resetsAtEpochSeconds: input.fiveHourResetEpochSeconds,
-      sourceKind: input.stale ? 'stale' : 'cache',
-      sourceUpdatedEpochMs: input.snapshotEpochMs
+      ...provenance('fiveHour')
     } : undefined
   };
 
@@ -751,13 +758,19 @@ function formatFreshnessLine(states: ProviderUsageState[]): string | undefined {
 
 /** The age of a subscription window that is old although the source also has a newer reading. */
 function olderWindowNote(state: ProviderUsageState): string {
-  const newest = newestReadingEpochMs(state);
-  const older = ([['7d', state.sevenDay], ['5h', state.fiveHour]] as const).flatMap(([label, window]) => {
-    const epochMs = window?.sourceUpdatedEpochMs;
-    return window && epochMs !== undefined && epochMs < newest && isStaleReading(window, state)
-      ? [`${label} ${formatAgeLabel(epochMs)} ago`]
-      : [];
-  });
+  const reading = (window: LimitWindow | undefined) => window?.sourceUpdatedEpochMs === undefined
+    ? undefined
+    : { observedAtEpochMs: window.sourceUpdatedEpochMs, stale: isStaleReading(window, state) };
+  return describeOlderWindows({ sevenDay: reading(state.sevenDay), fiveHour: reading(state.fiveHour) }, newestReadingEpochMs(state));
+}
+
+function remoteOlderWindowNote(times: OwnWindowTimes = {}): string {
+  return describeOlderWindows(times, Math.max(...Object.values(times).map(time => time.observedAtEpochMs)));
+}
+
+function describeOlderWindows(times: OwnWindowTimes, newestEpochMs: number): string {
+  const older = ([['7d', times.sevenDay], ['5h', times.fiveHour]] as const).flatMap(([label, time]) =>
+    time?.stale && time.observedAtEpochMs < newestEpochMs ? [`${label} ${formatAgeLabel(time.observedAtEpochMs)} ago`] : []);
   return older.length > 0 ? ` (${older.join(', ')})` : '';
 }
 
