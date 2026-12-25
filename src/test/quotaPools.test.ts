@@ -56,40 +56,46 @@ async function read(content: unknown) {
 async function withMachine(
   label: string,
   sources: Record<string, SourceConfigEntry>,
-  run: (harness: ControllerHarness, cli: FakeAntigravityCli, folder: string) => Promise<void>
+  run: (harness: ControllerHarness, cli: FakeAntigravityCli, folder: string, writtenPools: () => Promise<SnapshotQuotaPool[]>) => Promise<void>
 ): Promise<void> {
   const cli = createFakeAntigravityCli();
-  const harness = await createControllerHarness({ settings: { sources }, modules: cli.modules });
+  const writes: Array<Promise<unknown>> = [];
+  let seen = 0;
+  const harness = await createControllerHarness({ settings: { sources }, modules: { ...cli.modules, './snapshot/writeMachineSnapshot': load => {
+    const original = load() as typeof import('../snapshot/writeMachineSnapshot');
+    return { ...original, writeMachineSnapshotIfEnabled: (...args: Parameters<typeof original.writeMachineSnapshotIfEnabled>) => {
+      const write = original.writeMachineSnapshotIfEnabled(...args);
+      writes.push(write);
+      return write;
+    } };
+  } } });
   try {
     const folder = path.join(harness.root, 'shared');
     await fs.mkdir(folder);
     Object.assign(harness.settings, { 'snapshot.enabled': true, 'snapshot.path': folder, 'snapshot.machineLabel': label });
     await harness.writeClaudeCredentials({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 24 * HOUR } });
     harness.setReply({ status: 200, body: { five_hour: { utilization: 5, resets_at: null }, seven_day: { utilization: 10, resets_at: null } } });
-    await run(harness, cli, folder);
+    // An answer is written in the background. The file is read only after that write, because Windows cannot replace an open file.
+    await run(harness, cli, folder, async () => {
+      for (let attempt = 0; writes.length === seen && attempt < 1000; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.notEqual(writes.length, seen, 'the snapshot was written');
+      seen = writes.length;
+      await Promise.all(writes);
+      return JSON.parse(await fs.readFile(path.join(folder, `${label}-latest.json`), 'utf8')).quotaPools;
+    });
   } finally {
     await harness.dispose();
   }
 }
 
-/** The pools in a machine's file once they satisfy `ready`. An answer is written in the background, without a new refresh cycle. */
-async function writtenPools(file: string, ready: (pools: SnapshotQuotaPool[]) => boolean): Promise<SnapshotQuotaPool[]> {
-  let pools: SnapshotQuotaPool[] = [];
-  for (let attempt = 0; attempt < 200; attempt++) {
-    pools = JSON.parse(await fs.readFile(file, 'utf8')).quotaPools ?? [];
-    if (ready(pools)) return pools;
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  throw new Error(`not written in time; the file has ${JSON.stringify(pools)}`);
-}
-
 describe('Antigravity pools in the shared snapshot', () => {
   it('are written beside Claude and Codex, never as one of them, and 1.0.32 still reads the file', async () => {
-    await withMachine('DESK', LOCAL, async (harness, cli, folder) => {
+    await withMachine('DESK', LOCAL, async (harness, cli, folder, writtenPools) => {
       await harness.controller.refreshManually();
+      assert.equal(await writtenPools(), undefined);
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6, reset: '2090-01-01T00:00:00Z' }, '5h': { remaining: 0.75 } }, claudeGpt: { weekly: { remaining: 0.2 } } }));
       const readAt = harness.state('antigravity-gemini')?.lastUpdatedEpochMs;
-      await writtenPools(path.join(folder, 'DESK-latest.json'), pools => pools.length > 0);
+      await writtenPools();
       const content = await fs.readFile(path.join(folder, 'DESK-latest.json'), 'utf8');
       const written = JSON.parse(content);
       assert.deepEqual(written.providerUsage.map((entry: { provider: string }) => entry.provider), ['claude']);
@@ -108,13 +114,16 @@ describe('Antigravity pools in the shared snapshot', () => {
   });
 
   it('say which readings the latest answer did not confirm, and leave out a pool that is off', async () => {
-    await withMachine('DESK', { claude: LOCAL.claude, 'antigravity-gemini': LOCAL['antigravity-gemini'] }, async (harness, cli, folder) => {
+    await withMachine('DESK', { claude: LOCAL.claude, 'antigravity-gemini': LOCAL['antigravity-gemini'] }, async (harness, cli, _folder, writtenPools) => {
       await harness.controller.refreshManually();
+      await writtenPools();
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6 }, '5h': { remaining: 0.75 } }, claudeGpt: { weekly: { remaining: 0.2 } } }));
+      await writtenPools();
       harness.advance(10 * MINUTE);
       await harness.controller.refreshManually();
+      await writtenPools();
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.5 } } }));
-      const quotaPools = await writtenPools(path.join(folder, 'DESK-latest.json'), pools => pools[0]?.windows[0].usedPercent === 50);
+      const quotaPools = await writtenPools();
       assert.deepEqual(quotaPools.map((pool: SnapshotQuotaPool) => pool.pool), ['gemini']);
       const [weekly, fiveHour] = quotaPools[0].windows;
       assert.deepEqual([weekly.usedPercent, weekly.stale, fiveHour.usedPercent, fiveHour.stale], [50, false, 25, true]);
@@ -123,18 +132,18 @@ describe('Antigravity pools in the shared snapshot', () => {
   });
 
   it('are marked as old once this machine no longer counts them as current', async () => {
-    await withMachine('DESK', LOCAL, async (harness, cli, folder) => {
+    await withMachine('DESK', LOCAL, async (harness, cli, _folder, writtenPools) => {
+      const marked = async () => (await writtenPools())[0].windows[0].stale;
       await harness.controller.refreshManually();
+      await writtenPools();
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6 } } }));
-      const file = path.join(folder, 'DESK-latest.json');
-      const marked = (stale: boolean) => writtenPools(file, pools => pools[0]?.windows[0].stale === stale);
-      await marked(false);
+      assert.equal(await marked(), false);
       // The next check has started but not answered yet, as when the refresh interval is long.
       harness.advance(HOUR);
       await harness.controller.refreshNow({ trigger: 'timer' });
-      await marked(true);
+      assert.equal(await marked(), true);
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.5 } } }));
-      await marked(false);
+      assert.equal(await marked(), false);
     });
   });
 
