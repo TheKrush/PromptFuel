@@ -1,8 +1,29 @@
 export const RESET_EXPIRY_GRACE_MS = 15_000;
 export const STALE_USAGE_THRESHOLD_MS = 20 * 60 * 1000;
+/** Small skew tolerance for cross-process/clock jitter; timestamps further in the future are treated as stale. */
+export const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 60_000;
+export const MAX_VALID_EPOCH_MS = 8_640_000_000_000_000;
 
-export function isStale(epochMs: number | undefined, nowEpochMs = Date.now()): boolean {
-  return typeof epochMs !== 'number' || nowEpochMs - epochMs > STALE_USAGE_THRESHOLD_MS;
+export function isValidEpochMs(epochMs: unknown): epochMs is number {
+  return typeof epochMs === 'number'
+    && Number.isFinite(epochMs)
+    && epochMs > 0
+    && epochMs <= MAX_VALID_EPOCH_MS;
+}
+
+export function isStale(
+  epochMs: number | undefined,
+  nowEpochMs = Date.now(),
+  thresholdMs = STALE_USAGE_THRESHOLD_MS,
+  futureToleranceMs = FUTURE_CLOCK_SKEW_TOLERANCE_MS
+): boolean {
+  if (!isValidEpochMs(epochMs) || !Number.isFinite(nowEpochMs)) {
+    return true;
+  }
+  if (epochMs - nowEpochMs > futureToleranceMs) {
+    return true;
+  }
+  return nowEpochMs - epochMs > thresholdMs;
 }
 
 function computeCountdownParts(diffMs: number): { days: number; hours: number; minutes: number } {
@@ -45,8 +66,10 @@ export function formatRelativeTime(epochSeconds: number | undefined): string | u
 }
 
 export function formatAgeLabel(epochMs: number | undefined, compact?: boolean): string {
-  if (!epochMs) return 'unknown';
-  const ageMs = Math.max(0, Date.now() - epochMs);
+  if (!isValidEpochMs(epochMs)) return 'unknown';
+  const now = Date.now();
+  if (epochMs - now > FUTURE_CLOCK_SKEW_TOLERANCE_MS) return 'unknown';
+  const ageMs = Math.max(0, now - epochMs);
   const minutes = Math.floor(ageMs / 60000);
   if (minutes < 1) return compact ? 'just now' : 'under 1m';
   if (minutes < 60) return `${minutes}m`;
@@ -61,8 +84,10 @@ export function formatAgeLabel(epochMs: number | undefined, compact?: boolean): 
 }
 
 export function formatDetailedAgeLabel(epochMs: number | undefined): string | undefined {
-  if (typeof epochMs !== 'number' || !Number.isFinite(epochMs) || epochMs <= 0) return undefined;
-  const ageMs = Math.max(0, Date.now() - epochMs);
+  if (!isValidEpochMs(epochMs)) return undefined;
+  const now = Date.now();
+  if (epochMs - now > FUTURE_CLOCK_SKEW_TOLERANCE_MS) return undefined;
+  const ageMs = Math.max(0, now - epochMs);
   const minutes = Math.floor(ageMs / 60000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
@@ -73,8 +98,10 @@ export function formatDetailedAgeLabel(epochMs: number | undefined): string | un
 }
 
 export function formatCoarseAgeLabel(epochMs: number | undefined): string | undefined {
-  if (!epochMs) return undefined;
-  const diffMin = Math.round((Date.now() - epochMs) / 60000);
+  if (!isValidEpochMs(epochMs)) return undefined;
+  const now = Date.now();
+  if (epochMs - now > FUTURE_CLOCK_SKEW_TOLERANCE_MS) return undefined;
+  const diffMin = Math.round(Math.max(0, now - epochMs) / 60000);
   if (diffMin < 1) return 'just now';
   if (diffMin < 60) return `${diffMin}m`;
   const hours = Math.floor(diffMin / 60);
@@ -82,11 +109,13 @@ export function formatCoarseAgeLabel(epochMs: number | undefined): string | unde
 }
 
 export function formatEpochToIso(epochMs: number | undefined): string | undefined {
-  if (typeof epochMs !== 'number' || !Number.isFinite(epochMs) || epochMs <= 0) return undefined;
+  if (!isValidEpochMs(epochMs)) return undefined;
   return new Date(epochMs).toISOString();
 }
 
 export function formatEpochSecondsToIso(epochSeconds: number | undefined): string | undefined {
   if (typeof epochSeconds !== 'number' || !Number.isFinite(epochSeconds) || epochSeconds <= 0) return undefined;
-  return new Date(epochSeconds * 1000).toISOString();
+  const epochMs = epochSeconds * 1000;
+  if (!isValidEpochMs(epochMs)) return undefined;
+  return new Date(epochMs).toISOString();
 }

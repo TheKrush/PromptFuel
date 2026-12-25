@@ -13,6 +13,7 @@ import {
 } from '../types';
 import { RESET_EXPIRY_GRACE_MS, formatCountdown, formatAgeLabel, formatRelativeTime, isStale } from '../usageTime';
 import { applyMeterVisibility, isExtraUsageMeter, MeterVisibilityPolicy } from './meterVisibility';
+import { classifyQuotaWindowHealth, classifyTimestampFreshness, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
 import { sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface ModelBreakdownEntry {
@@ -418,8 +419,22 @@ function formatWindow(
 export const STALE_MARK = '~';
 
 function isStaleReading(window: LimitWindow, state: ProviderUsageState | undefined): boolean {
-  const updated = window.sourceUpdatedEpochMs ?? state?.lastUpdatedEpochMs;
-  return window.synthesized === true || window.sourceKind === 'stale' || (updated !== undefined && isStale(updated));
+  const authenticatedWindow = state ? authenticatedWindowStateFor(state, window) : undefined;
+  const isAuthenticated = Boolean(
+    authenticatedWindow
+    || window.sourceKind === 'authenticated'
+    || window.sourceKind === 'cache'
+  );
+  const updated = isAuthenticated
+    ? (authenticatedWindow?.lastLiveEpochMs ?? window.sourceUpdatedEpochMs)
+    : (window.sourceUpdatedEpochMs ?? state?.lastUpdatedEpochMs);
+  if (window.synthesized === true || window.sourceKind === 'stale' || (!isAuthenticated && state?.stale === true)) {
+    return true;
+  }
+  if (updated === undefined) {
+    return isAuthenticated && authenticatedWindow?.observation === 'valid';
+  }
+  return classifyTimestampFreshness(updated, { kind: 'quota-window' }).status !== 'healthy';
 }
 
 /** Labels can come from settings or imported snapshots; keep them from forming links, HTML or table cells. */
@@ -1155,19 +1170,8 @@ function authenticatedWindowAvailabilityForPresentation(
   window: LimitWindow | undefined,
   authenticatedWindow: AuthenticatedQuotaWindowState
 ): AuthenticatedQuotaWindowAvailability {
-  const lastLiveEpochMs = authenticatedWindow.lastLiveEpochMs ?? window?.sourceUpdatedEpochMs;
-  if (lastLiveEpochMs !== undefined) {
-    if (isStale(lastLiveEpochMs)) {
-      return 'stale';
-    }
-    if (window?.sourceKind === 'authenticated'
-        && authenticatedWindow.observation === 'valid'
-        && state.authenticatedStatus === 'success') {
-      return 'live';
-    }
-    return authenticatedWindow.availability === 'live' ? 'live' : 'cached';
-  }
-  return authenticatedWindow.observation === 'valid' ? 'stale' : authenticatedWindow.availability;
+  const key = window === state.fiveHour ? 'fiveHour' : window === state.sevenDay ? 'sevenDay' : undefined;
+  return resolveAuthenticatedWindowAvailability(state, window, authenticatedWindow, key);
 }
 
 function hasActionableLocalQuotaIssue(state: ProviderUsageState): boolean {

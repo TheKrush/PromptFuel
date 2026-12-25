@@ -17,6 +17,7 @@ import { formatCountdown } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
+import { classifyTimestampFreshness } from '../quota/freshness';
 import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface SnapshotReaderConfig {
@@ -337,15 +338,22 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
 }
 
 function isStale(generatedAtEpochMs: number, nowEpochMs: number): { stale: boolean; reason?: string } {
-  const ageMs = nowEpochMs - generatedAtEpochMs;
-  if (ageMs < 0) {
+  const result = classifyTimestampFreshness(generatedAtEpochMs, {
+    kind: 'imported-snapshot',
+    nowEpochMs,
+    futureToleranceMs: 0
+  });
+  if (result.status === 'healthy') {
+    return { stale: false };
+  }
+  if (result.reason === 'future_timestamp') {
     return { stale: true, reason: 'Snapshot timestamp is in the future' };
   }
-  if (ageMs > SNAPSHOT_STALE_THRESHOLD_MS) {
-    const ageMin = Math.round(ageMs / 60000);
+  if (result.reason === 'expired' && result.ageMs !== undefined) {
+    const ageMin = Math.round(result.ageMs / 60000);
     return { stale: true, reason: `Snapshot is ${ageMin} minutes old (threshold: ${SNAPSHOT_STALE_THRESHOLD_MS / 60000} minutes)` };
   }
-  return { stale: false };
+  return { stale: true, reason: 'Snapshot timestamp is invalid' };
 }
 
 function logArchiveDiscoveryTruncated(): void {

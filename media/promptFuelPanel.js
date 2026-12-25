@@ -2608,8 +2608,10 @@
     var row = renderGlanceRow(provider);
     var windows = provider.windows || [];
     var meters = windows.filter(function (w) { return w.key !== 'sevenDay' && w.key !== 'fiveHour'; });
-    if (!meters.length) { return row; }
-    return row + '<div class="usage-glance-meter-row">' + meters.map(function (w) { return renderGauge(w, w.label); }).join('') + '</div>';
+    var meterStrip = meters.length
+      ? '<div class="usage-glance-meter-row">' + meters.map(function (w) { return renderGauge(w, w.label); }).join('') + '</div>'
+      : '';
+    return '<div class="usage-glance-group' + (meters.length ? ' has-meters' : '') + '">' + row + meterStrip + '</div>';
   }
 
   function renderGlanceRow(provider) {

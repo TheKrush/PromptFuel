@@ -14,7 +14,7 @@ import {
 } from '../types';
 import { cacheMatchesClaudeHome, claudeHomeFingerprint, resolveClaudeCredentialsPath } from '../claudeHome';
 import { cacheMatchesCodexHome, codexHomeFingerprint, resolveCodexAuthPath } from '../codexHome';
-import { isStale } from '../usageTime';
+import { isStale, MAX_VALID_EPOCH_MS } from '../usageTime';
 import { USER_AGENT } from '../version';
 import { parseOpenAiCredits } from '../quota/openAiCredits';
 
@@ -922,14 +922,15 @@ export function normalizePercent(value: number | undefined): number | undefined 
 }
 
 export function parseResetEpochSeconds(value: unknown): number | undefined {
+  const maxSeconds = Math.floor(MAX_VALID_EPOCH_MS / 1000);
   const numeric = toNumber(value);
-  if (numeric !== undefined) {
-    if (numeric > 1_000_000_000_000) return Math.floor(numeric / 1000);
-    if (numeric > 1_000_000_000) return Math.floor(numeric);
+  if (numeric !== undefined && numeric > 0) {
+    const seconds = numeric > 1_000_000_000_000 ? Math.floor(numeric / 1000) : numeric > 1_000_000_000 ? Math.floor(numeric) : undefined;
+    if (seconds !== undefined && seconds <= maxSeconds) return seconds;
   }
   if (typeof value === 'string') {
     const parsed = Date.parse(value);
-    if (!Number.isNaN(parsed)) {
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_VALID_EPOCH_MS) {
       return Math.floor(parsed / 1000);
     }
   }

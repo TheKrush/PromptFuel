@@ -11,8 +11,9 @@ import type { ClaudeUsageHistory } from '../providers/claudeDayBucketScanner';
 import type { CodexCorrelatedHistory } from '../providers/codexCorrelatedDayBucketScanner';
 import { sumCostIfComplete } from '../display/apiEquivalentCost';
 import type { RemoteUsageProjection } from '../snapshot/remoteUsageProjection';
-import { formatDetailedAgeLabel, formatEpochToIso, formatEpochSecondsToIso, formatRelativeTime, isStale } from '../usageTime';
+import { formatDetailedAgeLabel, formatEpochToIso, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
+import { classifyQuotaWindowHealth, resolveAuthenticatedWindowAvailability } from '../quota/freshness';
 import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 
@@ -581,11 +582,8 @@ function dashboardWindowHealth(
   window: LimitWindow | undefined,
   authenticatedWindow: AuthenticatedQuotaWindowState | undefined
 ): UsageDashboardWindow['health'] {
-  if (!window || normalizePercent(window.usedPercentage) === undefined) {
-    return 'missing';
-  }
-  const sourceUpdatedEpochMs = authenticatedWindow?.lastLiveEpochMs ?? window.sourceUpdatedEpochMs;
-  return isStale(sourceUpdatedEpochMs) ? 'stale' : undefined;
+  const status = classifyQuotaWindowHealth(window, authenticatedWindow);
+  return status === 'healthy' ? undefined : status;
 }
 
 function dashboardWindowHealthDetail(
@@ -611,18 +609,8 @@ function dashboardWindowFreshness(
   authenticatedWindow: AuthenticatedQuotaWindowState,
   state: ProviderUsageState | undefined
 ): AuthenticatedQuotaWindowAvailability {
-  const lastLiveEpochMs = authenticatedWindow.lastLiveEpochMs ?? window?.sourceUpdatedEpochMs;
-  if (lastLiveEpochMs !== undefined) {
-    if (isStale(lastLiveEpochMs)) {
-      return 'stale';
-    }
-    if (state && (quotaWindowIsFresh(state, 'fiveHour', window) && state.fiveHour === window
-        || quotaWindowIsFresh(state, 'sevenDay', window) && state.sevenDay === window)) {
-      return 'live';
-    }
-    return 'cached';
-  }
-  return authenticatedWindow.observation === 'valid' ? 'stale' : authenticatedWindow.availability;
+  const key = state?.fiveHour === window ? 'fiveHour' : state?.sevenDay === window ? 'sevenDay' : undefined;
+  return resolveAuthenticatedWindowAvailability(state, window, authenticatedWindow, key);
 }
 
 function buildMeterWindow(meter: NonNullable<ProviderUsageState['meters']>[number]): UsageDashboardWindow {

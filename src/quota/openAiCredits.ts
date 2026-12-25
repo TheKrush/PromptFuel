@@ -1,5 +1,6 @@
 import type { OpenAiCredits } from '../types';
-import { isStale } from '../usageTime';
+import { isValidEpochMs } from '../usageTime';
+import { classifyTimestampFreshness } from './freshness';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -25,12 +26,13 @@ export function parseOpenAiCredits(body: Record<string, unknown>, observedAtEpoc
 
 export function sanitizeOpenAiCredits(value: unknown, cached = false): OpenAiCredits | undefined {
   const input = record(value);
-  if (!input || typeof input.observedAtEpochMs !== 'number' || !Number.isFinite(input.observedAtEpochMs) || input.observedAtEpochMs <= 0) return undefined;
+  if (!input || !isValidEpochMs(input.observedAtEpochMs)) return undefined;
   const unlimited = input.unlimited === true;
   const amount = unlimited ? undefined : balance(input.balance);
   if (!unlimited && amount === undefined) return undefined;
   const fundingSource = input.fundingSource === 'credits' || input.fundingSource === 'subscription' ? input.fundingSource : undefined;
-  const availability = cached ? (isStale(input.observedAtEpochMs) ? 'stale' : 'cached') : input.availability === 'live' ? 'live' : isStale(input.observedAtEpochMs) ? 'stale' : 'cached';
+  const stale = classifyTimestampFreshness(input.observedAtEpochMs, { kind: 'credit-balance' }).status !== 'healthy';
+  const availability = cached ? (stale ? 'stale' : 'cached') : input.availability === 'live' ? 'live' : stale ? 'stale' : 'cached';
   return { ...(amount !== undefined ? { balance: amount } : {}), ...(unlimited ? { unlimited: true } : {}), ...(fundingSource ? { fundingSource } : {}), observedAtEpochMs: input.observedAtEpochMs, availability };
 }
 
@@ -40,5 +42,5 @@ export function sanitizeOpenAiCredits(value: unknown, cached = false): OpenAiCre
  * than guessed fresh. One shared rule for the status bar suffix, the Fuel sidebar, and the overview.
  */
 export function creditObservationStale(observedAtEpochMs: number | undefined, nowEpochMs = Date.now()): boolean {
-  return observedAtEpochMs === undefined || isStale(observedAtEpochMs, nowEpochMs);
+  return classifyTimestampFreshness(observedAtEpochMs, { kind: 'credit-balance', nowEpochMs }).status !== 'healthy';
 }
