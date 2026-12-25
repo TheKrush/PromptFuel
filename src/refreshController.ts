@@ -163,6 +163,11 @@ let lastStatusContext: {
   remoteHoverUsage: RemoteUsageProjection;
 } | undefined;
 
+/** Writes the shared snapshot from the current readings and the last cycle's history and settings. */
+let writeLatestSnapshot: ((onPhase?: Parameters<typeof writeMachineSnapshotIfEnabled>[6]) => Promise<void>) | undefined;
+/** Snapshot writes run one after another, so a later one always ends up in the file. */
+let snapshotWrites: Promise<void> = Promise.resolve();
+
 let historySupplementContext: HistoryViewContext | undefined;
 
 // Machine folds are a derived view over the raw local history: `latest.*History` stays
@@ -887,9 +892,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   trace.enter('authRevisionSnapshot');
   for (const state of latest.providerStates) if (state.provider === 'codex') state.openAiCredits = canUseCodexCredit ? await currentCodexCredits(state.openAiCredits?.availability !== 'live') : undefined;
   const snapshotGeneration = creditObservation.begin();
-  if (!options.skipSnapshotWrite) {
+  writeLatestSnapshot = onPhase => snapshotWrites = snapshotWrites.then(async () => {
     markSnapshotSelfWriteTargets(cfg);
-    trace.enter('snapshotWrite');
     await writeMachineSnapshotIfEnabled(
       {
         enabled: cfg.snapshot.enabled,
@@ -903,8 +907,12 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
       Object.keys(extraModelData).length > 0 ? extraModelData : undefined,
       Object.keys(historyData).length > 0 ? historyData : undefined,
       async () => refreshEpoch === creditLifecycleEpoch && Boolean(await currentCodexCredits()) && creditObservation.begin() === snapshotGeneration && refreshEpoch === creditLifecycleEpoch,
-      trace.enter
+      onPhase
     ).then(logHistoryDiagnosticsOnce, err => logSwallowedError('snapshot write', err));
+  });
+  if (!options.skipSnapshotWrite) {
+    trace.enter('snapshotWrite');
+    await writeLatestSnapshot(trace.enter);
   }
 
   trace.enter('statusFinal');
@@ -961,6 +969,7 @@ async function publishAntigravityResult(): Promise<void> {
   scheduleNextResetRefresh();
   publishStatusFromLatest();
   broadcastDashboard();
+  await writeLatestSnapshot?.();
 }
 
 function scheduleNextResetRefresh(): void {

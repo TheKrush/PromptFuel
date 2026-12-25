@@ -87,9 +87,10 @@ const overview = (state: ProviderUsageState) => buildUsageOverviewItems([provide
 
 /** The tooltip line behind the status bar's missing mark. */
 const explanation = (label: string, { missing, worst }: PrimaryQuotaHealth) => {
-  if (!worst || missing.length === 0) return [];
+  if (missing.length === 0) return [];
+  if (!worst) return [`${label}: unavailable. The latest check succeeded but reported no usable 7d or 5h value.`];
   const [absent, known] = missing[0] === 'sevenDay' ? ['7d', '5h'] : ['5h', '7d'];
-  return [`${label}: ${absent} missing. No ${absent} value was reported, so only the ${known} allowance is known.`];
+  return [`${label}: ${absent} missing. No current ${absent} value is known, so only the ${known} allowance is shown.`];
 };
 
 describe('primary quota health', () => {
@@ -106,7 +107,7 @@ describe('primary quota health', () => {
       assert.equal(formatStatus([state], { displayMode: 'compact', statusMode: 'remaining' }).text, row.compact);
       const standard = formatStatus([state], { displayMode: 'standard', statusMode: 'remaining' });
       assert.equal(standard.text, row.compact.replace(/^C /, 'Claude ').replace('?', 'missing'));
-      assert.deepEqual(standard.tooltip.match(/^Claude: .* missing\..*$/mg) ?? [], explanation('Claude', health));
+      assert.deepEqual(standard.tooltip.match(/^Claude: .*(?:missing|unavailable)\..*$/mg) ?? [], explanation('Claude', health));
       assert.doesNotMatch(standard.tooltip, /data is incomplete/);
       assert.equal(headline(state), row.headline);
       assert.equal(overview(state).label, `${dot(health.worst?.remainingPercent)} Claude`);
@@ -115,6 +116,15 @@ describe('primary quota health', () => {
       else assert.doesNotMatch(overview(state).description!, /missing/);
     });
   }
+
+  it('treats a window that is turned off like one the account does not have', () => {
+    const row = ROWS.find(entry => entry.name === '7d not offered')!;
+    const state = claude(row);
+    state.authenticatedWindows!.sevenDay!.observation = 'disabled';
+    assert.equal(summary(state).text, row.summary);
+    assert.equal(formatStatus([state], { displayMode: 'compact', statusMode: 'remaining' }).text, row.compact);
+    assert.equal(headline(state), row.headline);
+  });
 
   it('gives an imported source the same result wherever a snapshot can carry the same readings', () => {
     for (const row of ROWS) {
@@ -132,7 +142,7 @@ describe('primary quota health', () => {
       assert.equal(segment('standard').text, row.compact.replace(/^C /, 'Claude box ').replace('?', 'missing'), row.name);
       const { tooltip } = formatStatus([], { displayMode: 'compact', statusMode: 'remaining' }, [segment('compact')]);
       const health = evaluatePrimaryHealth([reading('fiveHour', row.fiveHour), reading('sevenDay', row.sevenDay)]);
-      assert.deepEqual(tooltip.match(/^Claude box: .*$/mg) ?? [], explanation('Claude box', health), row.name);
+      assert.deepEqual(tooltip.match(/^Claude box: .*$/mg) ?? [], health.worst ? explanation('Claude box', health) : [], `${row.name}; a snapshot does not say whether the other machine's check succeeded`);
       const imported = buildFuelSidebarModel([snapshotProviderToDashboardProvider(usage as never, 'box', false, Date.now())]).sources[0];
       const local = sidebarSource(claude(row));
       assert.deepEqual(

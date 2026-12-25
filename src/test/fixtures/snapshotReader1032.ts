@@ -2,8 +2,7 @@
 // It proves that installed copies still accept what this version writes. Do not update it with the product code.
 import { sanitizeOpenAiCredits } from '../../quota/openAiCredits';
 import {
-  isSupportedSchemaVersion, sanitizeRefreshIntervalSeconds,
-  SNAPSHOT_SCHEMA_V1,
+  sanitizeRefreshIntervalSeconds,
   type PromptFuelMachineSnapshotProvider,
   type PromptFuelMachineSnapshotV2,
   type SnapshotProviderUsageV2,
@@ -112,7 +111,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 // V1 is the current public snapshot schema baseline.
 // Legacy private dev versions (V2/V3) are no longer supported for reading.
 
-const SNAPSHOT_SCHEMA_CURRENT = SNAPSHOT_SCHEMA_V1;
+const SNAPSHOT_SCHEMA_CURRENT = 1;
 
 function isValidSnapshotProviderV1(value: unknown): value is PromptFuelMachineSnapshotProvider {
   if (!isObject(value)) {
@@ -259,7 +258,7 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
   }
 
   const fromVersion = obj.schemaVersion as number;
-  if (!isSupportedSchemaVersion(fromVersion)) {
+  if (fromVersion !== SNAPSHOT_SCHEMA_CURRENT) {
     return undefined;
   }
 

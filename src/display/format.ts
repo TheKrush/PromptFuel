@@ -516,7 +516,7 @@ function formatCombinedTooltip(
   lines.push(...formatMissingWindowLines([
     ...states.map(state => {
       const health = evaluatePrimaryHealth(primaryReadings(state));
-      return { label: providerDisplayName(state, options), missingWindow: health.worst ? health.missing[0] : undefined };
+      return { label: providerDisplayName(state, options), missingWindow: health.worst ? health.missing[0] : undefined, noneReported: state.authenticatedStatus === 'success' && !health.worst && health.missing.length > 0 };
     }),
     ...(remoteRows ?? [])
   ]));
@@ -544,13 +544,14 @@ function formatFailureLines(states: ProviderUsageState[], options: FormatOptions
   });
 }
 
-/** Explains each window the status bar marks as missing. A source with neither window reads "unavailable" instead. */
-function formatMissingWindowLines(sources: Array<{ label: string; missingWindow?: AuthenticatedQuotaWindowKey }>): string[] {
-  return sources.flatMap(({ label, missingWindow }) => {
+/** Explains each window the status bar marks as missing, and a source that reads "unavailable" although its check succeeded. */
+function formatMissingWindowLines(sources: Array<{ label: string; missingWindow?: AuthenticatedQuotaWindowKey; noneReported?: boolean }>): string[] {
+  return sources.flatMap(({ label, missingWindow, noneReported }) => {
+    if (noneReported) return ['', `${escapeLabel(label)}: unavailable. The latest check succeeded but reported no usable 7d or 5h value.`];
     if (!missingWindow) return [];
     const missing = PRIMARY_LABELS[missingWindow];
     const known = PRIMARY_LABELS[missingWindow === 'sevenDay' ? 'fiveHour' : 'sevenDay'];
-    return ['', `${escapeLabel(label)}: ${missing} missing. No ${missing} value was reported, so only the ${known} allowance is known.`];
+    return ['', `${escapeLabel(label)}: ${missing} missing. No current ${missing} value is known, so only the ${known} allowance is shown.`];
   });
 }
 

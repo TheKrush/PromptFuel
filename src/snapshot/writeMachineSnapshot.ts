@@ -318,7 +318,7 @@ function buildProviderUsage(
   }
 
   const notOffered = ([['7d', 'sevenDay'], ['5h', 'fiveHour']] as const)
-    .filter(([, key]) => !state[key] && ['unsupported', 'disabled'].includes(state.authenticatedWindows?.[key]?.observation ?? ''))
+    .filter(([, key]) => state[key]?.usedPercentage === undefined && ['unsupported', 'disabled'].includes(state.authenticatedWindows?.[key]?.observation ?? ''))
     .map(([id]) => id);
   if (notOffered.length > 0) {
     base.notOfferedWindows = notOffered;

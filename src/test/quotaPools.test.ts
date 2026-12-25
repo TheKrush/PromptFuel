@@ -72,15 +72,24 @@ async function withMachine(
   }
 }
 
+/** The pools in a machine's file once they satisfy `ready`. An answer is written in the background, without a new refresh cycle. */
+async function writtenPools(file: string, ready: (pools: SnapshotQuotaPool[]) => boolean): Promise<SnapshotQuotaPool[]> {
+  let pools: SnapshotQuotaPool[] = [];
+  for (let attempt = 0; attempt < 200; attempt++) {
+    pools = JSON.parse(await fs.readFile(file, 'utf8')).quotaPools ?? [];
+    if (ready(pools)) return pools;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error(`not written in time; the file has ${JSON.stringify(pools)}`);
+}
+
 describe('Antigravity pools in the shared snapshot', () => {
   it('are written beside Claude and Codex, never as one of them, and 1.0.32 still reads the file', async () => {
     await withMachine('DESK', LOCAL, async (harness, cli, folder) => {
       await harness.controller.refreshManually();
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6, reset: '2090-01-01T00:00:00Z' }, '5h': { remaining: 0.75 } }, claudeGpt: { weekly: { remaining: 0.2 } } }));
       const readAt = harness.state('antigravity-gemini')?.lastUpdatedEpochMs;
-      harness.advance(MINUTE);
-      await harness.controller.refreshNow({ trigger: 'timer' });
-
+      await writtenPools(path.join(folder, 'DESK-latest.json'), pools => pools.length > 0);
       const content = await fs.readFile(path.join(folder, 'DESK-latest.json'), 'utf8');
       const written = JSON.parse(content);
       assert.deepEqual(written.providerUsage.map((entry: { provider: string }) => entry.provider), ['claude']);
@@ -105,12 +114,27 @@ describe('Antigravity pools in the shared snapshot', () => {
       harness.advance(10 * MINUTE);
       await harness.controller.refreshManually();
       await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.5 } } }));
-      await harness.controller.refreshNow({ trigger: 'timer' });
-      const { quotaPools } = JSON.parse(await fs.readFile(path.join(folder, 'DESK-latest.json'), 'utf8'));
+      const quotaPools = await writtenPools(path.join(folder, 'DESK-latest.json'), pools => pools[0]?.windows[0].usedPercent === 50);
       assert.deepEqual(quotaPools.map((pool: SnapshotQuotaPool) => pool.pool), ['gemini']);
       const [weekly, fiveHour] = quotaPools[0].windows;
       assert.deepEqual([weekly.usedPercent, weekly.stale, fiveHour.usedPercent, fiveHour.stale], [50, false, 25, true]);
       assert.ok(weekly.observedAtEpochMs - fiveHour.observedAtEpochMs >= 10 * MINUTE, 'each window keeps its own time');
+    });
+  });
+
+  it('are marked as old once this machine no longer counts them as current', async () => {
+    await withMachine('DESK', LOCAL, async (harness, cli, folder) => {
+      await harness.controller.refreshManually();
+      await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.6 } } }));
+      const file = path.join(folder, 'DESK-latest.json');
+      const marked = (stale: boolean) => writtenPools(file, pools => pools[0]?.windows[0].stale === stale);
+      await marked(false);
+      // The next check has started but not answered yet, as when the refresh interval is long.
+      harness.advance(HOUR);
+      await harness.controller.refreshNow({ trigger: 'timer' });
+      await marked(true);
+      await cli.answer(cliAnswer({ gemini: { weekly: { remaining: 0.5 } } }));
+      await marked(false);
     });
   });
 
@@ -217,6 +241,7 @@ describe('showing imported Antigravity pools', () => {
     const pool = gemini({}, { observedAtEpochMs: Date.now() - 3 * HOUR, stale: true });
     const item = show(pool, 'compact');
     assert.match(item.text, /^DG \S*60% · \S*75%~$/);
+    assert.equal(item.tooltip.match(/~/g)?.length, 1, item.tooltip);
     const { tooltip } = formatStatus([], { displayMode: 'compact', statusMode: 'remaining', normalizedSources: sources }, [item]);
     assert.match(tooltip, /\| Desk Gemini \| 7d \|[^|]*\| \*\*60%\*\*/);
     assert.match(tooltip, /\| Desk Gemini \| 5h \|[^|]*\| \*\*75%~\*\*/);

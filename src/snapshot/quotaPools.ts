@@ -15,7 +15,7 @@ export interface SnapshotQuotaPoolWindow {
   resetAtEpochSeconds?: number;
   /** When this window was read. The two windows of a pool can differ. */
   observedAtEpochMs: number;
-  /** The latest check did not confirm this reading. */
+  /** When written, the reading was not confirmed by the latest answer or was already too old to count as current. */
   stale: boolean;
 }
 
@@ -52,13 +52,14 @@ const WINDOWS = [
   { id: '5h', key: 'fiveHour' }
 ] as const;
 
-export function buildQuotaPools(states: readonly ProviderUsageState[]): SnapshotQuotaPool[] {
+export function buildQuotaPools(states: readonly ProviderUsageState[], nowEpochMs = Date.now()): SnapshotQuotaPool[] {
   return POOL_IDS.flatMap(pool => {
     const state = states.find(entry => isAntigravityProvider(entry.provider) && entry.provider === PROVIDER_BY_POOL[pool]);
     const windows = WINDOWS.flatMap(({ id, key }) => {
       const window = state?.[key];
-      const confirmed = window?.sourceKind === 'authenticated' && state?.authenticatedWindows?.[key]?.observation === 'valid';
-      return sanitizeWindow(window && exportedWindow(id, window, !confirmed)) ?? [];
+      const current = window?.sourceKind === 'authenticated' && state?.authenticatedWindows?.[key]?.observation === 'valid'
+        && classifyTimestampFreshness(window.sourceUpdatedEpochMs, { kind: 'quota-window', nowEpochMs }).status === 'healthy';
+      return sanitizeWindow(window && exportedWindow(id, window, !current)) ?? [];
     });
     return windows.length > 0 ? [{ pool, windows }] : [];
   });
