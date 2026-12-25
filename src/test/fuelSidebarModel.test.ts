@@ -228,6 +228,61 @@ describe('fuel sidebar model', () => {
     assert.match(sidebar.sources[1].windows.find(w => w.key === 'sevenDay')?.resetLabel ?? '', /^in /);
     assert.equal(sidebar.sources[1].windows.find(w => w.key === 'fiveHour')?.resetLabel, undefined, 'missing reset time is not fabricated');
   });
+
+  it('preserves last-known-valid readings, observation timestamp, staleness, and recovery across failures', () => {
+    const t0 = 1_770_000_000_000;
+    const reset = Math.floor((t0 + 3_600_000) / 1000);
+    const enabledSources = {
+      ...KNOWN_PROVIDERS,
+      'antigravity-gemini': { ...KNOWN_PROVIDERS['antigravity-gemini'], enabled: true }
+    };
+    const okState = {
+      provider: 'antigravity-gemini' as const,
+      sevenDay: { usedPercentage: 10, resetsAtEpochSeconds: reset + 86_400, sourceKind: 'authenticated' as const, sourceUpdatedEpochMs: t0 },
+      fiveHour: { usedPercentage: 20, resetsAtEpochSeconds: reset, sourceKind: 'authenticated' as const, sourceUpdatedEpochMs: t0 },
+      lastUpdatedEpochMs: t0
+    };
+    const failedFresh = {
+      ...okState,
+      stale: false,
+      authenticatedStatus: 'network_error' as const,
+      authenticatedError: 'Antigravity CLI timed out.',
+      error: 'Antigravity CLI timed out.'
+    };
+    const failedStale = {
+      ...failedFresh,
+      stale: true
+    };
+    const recovered = {
+      ...okState,
+      fiveHour: { usedPercentage: 25, resetsAtEpochSeconds: reset, sourceKind: 'authenticated' as const, sourceUpdatedEpochMs: t0 + 1_800_000 },
+      sevenDay: { usedPercentage: 12, resetsAtEpochSeconds: reset + 86_400, sourceKind: 'authenticated' as const, sourceUpdatedEpochMs: t0 + 1_800_000 },
+      lastUpdatedEpochMs: t0 + 1_800_000,
+      stale: false
+    };
+
+    const makeSidebar = (state: typeof okState | typeof failedFresh, now: number) => buildFuelSidebarModel(
+      buildUsageProviders({ states: [state], enabledProviders: ['antigravity-gemini'], normalizedSources: enabledSources }),
+      { nowEpochMs: new Date(now) }
+    ).sources[0];
+
+    const s1 = makeSidebar(failedFresh, t0 + 60_000);
+    assert.equal(s1.available, true);
+    assert.equal(s1.error, 'Antigravity CLI timed out.');
+    assert.equal(s1.lastUpdatedIso, new Date(t0).toISOString(), 'failed refresh keeps last successful timestamp');
+    assert.equal(s1.stale, false);
+    assert.equal(s1.windows.find(w => w.key === 'fiveHour')?.remainingPercent, 80);
+
+    const s2 = makeSidebar(failedStale, t0 + 1_800_000);
+    assert.equal(s2.stale, true, 'retained observation becomes stale under B1 freshness rules');
+    assert.equal(s2.lastUpdatedIso, new Date(t0).toISOString());
+
+    const s3 = makeSidebar(recovered, t0 + 1_805_000);
+    assert.equal(s3.error, undefined, 'recovery clears error and restores normal footer');
+    assert.equal(s3.stale, false);
+    assert.equal(s3.lastUpdatedIso, new Date(t0 + 1_800_000).toISOString());
+    assert.equal(s3.windows.find(w => w.key === 'fiveHour')?.remainingPercent, 75);
+  });
 });
 
 describe('fuel sidebar command validation', () => {

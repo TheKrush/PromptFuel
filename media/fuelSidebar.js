@@ -100,11 +100,6 @@
 
     var body = el('div', 'fuel-group-body');
     if (!collapsedNow) {
-      if (source.error) {
-        var error = el('div', 'fuel-error');
-        error.textContent = source.error;
-        body.appendChild(error);
-      }
       if (!source.available && !source.error) {
         var unavailable = el('div', 'fuel-unavailable');
         unavailable.textContent = 'No quota values reported';
@@ -116,10 +111,20 @@
       if (source.credits) {
         body.appendChild(renderCredits(source.credits));
       }
-      if (source.lastUpdatedIso) {
-        var updated = el('div', 'fuel-updated');
-        updated.textContent = 'Updated ' + ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '');
-        updated.title = new Date(source.lastUpdatedIso).toLocaleString();
+      if (source.error || source.lastUpdatedIso) {
+        var updated = el('div', source.error ? 'fuel-updated fuel-updated-error' : 'fuel-updated');
+        if (source.error) {
+          updated.textContent = conciseErrorLabel(source.error)
+            + (source.lastUpdatedIso ? ' \u00B7 ' + ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '') : '');
+          var footerTitle = [source.error];
+          if (source.lastUpdatedIso) {
+            footerTitle.push('Last updated ' + new Date(source.lastUpdatedIso).toLocaleString());
+          }
+          updated.title = footerTitle.join('\n');
+        } else {
+          updated.textContent = 'Updated ' + ageText(source.lastUpdatedIso) + (source.stale ? ' ~' : '');
+          updated.title = new Date(source.lastUpdatedIso).toLocaleString();
+        }
         body.appendChild(updated);
       }
     }
@@ -209,6 +214,14 @@
     var rounded = Math.floor(Number(balance));
     if (!Number.isFinite(rounded) || rounded < 0) return '0';
     return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function conciseErrorLabel(error) {
+    var text = String(error || '');
+    if (/timed?\s*out/i.test(text)) return 'Refresh timed out';
+    if (/sign-?in|auth/i.test(text)) return 'Sign-in required';
+    if (/backoff|rate.?limit|429/i.test(text)) return 'Refresh paused';
+    return 'Refresh failed';
   }
 
   function ageText(iso) {

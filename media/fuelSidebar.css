@@ -88,13 +88,6 @@ body {
 
 .fuel-group.collapsed .fuel-group-body { display: none; }
 
-.fuel-error {
-  color: var(--vscode-errorForeground);
-  font-size: 11px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
 .fuel-unavailable {
   color: var(--vscode-descriptionForeground);
   font-size: 11px;
@@ -153,6 +146,11 @@ body {
 .fuel-updated {
   color: var(--vscode-descriptionForeground);
   font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.fuel-updated-error {
+  color: var(--vscode-errorForeground);
 }
 
 /* --- level colors (summary badge and bar fill) --- */
