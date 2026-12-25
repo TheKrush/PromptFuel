@@ -13,7 +13,7 @@ import * as path from 'node:path';
  */
 describe('fuel sidebar rendering contract', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'fuelSidebar.js'), 'utf8');
-  const viewSource = fs.readFileSync(path.join(__dirname, '..', 'sidebar', 'fuelSidebarView.ts'), 'utf8');
+  const viewSource = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'sidebar', 'fuelSidebarView.ts'), 'utf8');
 
   it('renders the model window label, so the shortened Extra row reaches the screen', () => {
     assert.ok(

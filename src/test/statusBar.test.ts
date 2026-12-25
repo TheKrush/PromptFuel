@@ -358,4 +358,33 @@ describe('buildRemoteStatusBarItems summary density', () => {
     assert.equal(items[0].text, 'XW unavailable');
     assert.equal(items[0].summaryCollapsed, undefined);
   });
+
+  it('reformats cached remote snapshots immediately across density and compact-credit switches', () => {
+    const base = makeSnapshot('workstation', 'codex', 35, 40);
+    const withCredits = {
+      ...base,
+      snapshot: {
+        ...base.snapshot,
+        providerUsage: [{
+          ...base.snapshot.providerUsage![0],
+          openAiCredits: { balance: 120, observedAtEpochMs: Date.now() - 60_000, availability: 'cached' as const }
+        }]
+      }
+    };
+    const sources = { 'workstation/codex': { enabled: true, label: 'Codex Work', shortLabel: 'XW', statusBar: true } };
+
+    const standard = buildRemoteStatusBarItems([withCredits], ['workstation/codex'], emptyAliasMap, 'standard', sources, true);
+    assert.ok(standard[0].text.startsWith('Codex Work '), 'standard density uses full label');
+    assert.ok(standard[0].text.includes('120cr'), 'standard density shows credits');
+
+    const compactWithCredits = buildRemoteStatusBarItems([withCredits], ['workstation/codex'], emptyAliasMap, 'compact', sources, true);
+    assert.ok(compactWithCredits[0].text.startsWith('XW '), 'compact density switches immediately to shortLabel');
+    assert.ok(compactWithCredits[0].text.includes('120cr'), 'compact density shows credits when enabled');
+
+    const compactNoCredits = buildRemoteStatusBarItems([withCredits], ['workstation/codex'], emptyAliasMap, 'compact', sources, false);
+    assert.ok(!compactNoCredits[0].text.includes('120cr'), 'compact density drops credits immediately on opt-out');
+
+    const summary = buildRemoteStatusBarItems([withCredits], ['workstation/codex'], emptyAliasMap, 'summary', sources, true);
+    assert.equal(summary[0].summaryCollapsed, true, 'healthy remote snapshot collapses immediately in summary density');
+  });
 });

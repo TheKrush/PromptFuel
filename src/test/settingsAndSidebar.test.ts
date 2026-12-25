@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { applySourceUpdate, shouldOfferOnboarding, validSettingUpdate } from '../panel/settingsModel';
 
 describe('settings writes', () => {
@@ -41,5 +43,11 @@ describe('settings writes', () => {
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: false }), true);
     assert.equal(shouldOfferOnboarding({ seen: false, hasPriorState: true }), false);
     assert.equal(shouldOfferOnboarding({ seen: true, hasPriorState: false }), false);
+  });
+
+  it('exposes compact credit and extra usage toggles on the graphical settings page', () => {
+    const setupJs = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'setupPanel.js'), 'utf8');
+    assert.ok(setupJs.includes("'statusBarCompactShowCredits'"), 'setupPanel.js renders the compact credit toggle');
+    assert.ok(setupJs.includes("'statusBarCompactShowExtraUsage'"), 'setupPanel.js renders the compact extra usage toggle');
   });
 });
