@@ -6,9 +6,9 @@ import type { ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
 import {
   ANTIGRAVITY_CLI_ARGS,
-  acquireAntigravityQuota,
   createAntigravityAcquirer,
   resolveAntigravityCliPath,
+  type AntigravityAcquisitionDeps,
   type AntigravitySpawnFn
 } from '../providers/antigravityAcquisition';
 
@@ -45,6 +45,8 @@ const VALID_PAYLOAD = JSON.stringify({
     }
   }
 });
+
+const acquireAntigravityQuota = (deps: AntigravityAcquisitionDeps) => createAntigravityAcquirer(deps).acquire();
 
 describe('Antigravity trusted executable discovery', () => {
   it('rejects non-Windows platforms cleanly', async () => {
@@ -158,7 +160,7 @@ describe('Antigravity bounded subprocess acquisition (G2)', () => {
     assert.equal(killed, true);
   });
 
-  it('enforces timeout and AbortSignal cancellation and disposes child', async () => {
+  it('stops the process on timeout and when disposed', async () => {
     let killedOnTimeout = false;
     const timedOut = await acquireAntigravityQuota({
       ...baseDeps,
@@ -173,22 +175,20 @@ describe('Antigravity bounded subprocess acquisition (G2)', () => {
     await new Promise(r => setTimeout(r, 35));
     assert.equal(killedOnTimeout, true);
 
-    const ac = new AbortController();
-    let killedOnAbort = false;
-    const promise = acquireAntigravityQuota({
+    let running: ReturnType<typeof makeFakeChild> | undefined;
+    const acquirer = createAntigravityAcquirer({
       ...baseDeps,
-      timeoutMs: 5000,
       spawnProcess: () => {
-        const { child, killedRef } = makeFakeChild();
-        setTimeout(() => {
-          ac.abort();
-          killedOnAbort = killedRef.killed;
-        }, 10);
-        return child;
+        running = makeFakeChild();
+        return running.child;
       }
-    }, ac.signal);
-    assert.deepEqual(await promise, { ok: false, category: 'cancelled' });
-    assert.equal(killedOnAbort, true);
+    });
+    const acquired = acquirer.acquire();
+    while (!running) await new Promise(resolve => setImmediate(resolve));
+    acquirer.dispose();
+    assert.equal(running.killedRef.killed, true);
+    running.child.emit('close', null);
+    assert.deepEqual(await acquired, { ok: false, category: 'cancelled' });
   });
 
   it('coalesces concurrent acquisition requests into one subprocess', async () => {
@@ -214,28 +214,27 @@ describe('Antigravity bounded subprocess acquisition (G2)', () => {
     assert.deepEqual(await acquirer.acquire(), { ok: false, category: 'cancelled' });
   });
 
-  it('cancelling one waiter does not abort unrelated consumers of a shared acquisition', async () => {
-    let killed = false;
-    const acquirer = createAntigravityAcquirer({
+  it('starts nothing when it is disposed before the executable is found', async () => {
+    let spawned = false;
+    const acquirer = createAntigravityAcquirer({ ...baseDeps, spawnProcess: () => { spawned = true; return makeFakeChild().child; } });
+    const acquired = acquirer.acquire();
+    acquirer.dispose();
+    assert.deepEqual(await acquired, { ok: false, category: 'cancelled' });
+    assert.equal(spawned, false);
+  });
+
+  it('rejects an answer that names no known pool', async () => {
+    const result = await acquireAntigravityQuota({
       ...baseDeps,
       spawnProcess: () => {
-        const { child, stdout, killedRef } = makeFakeChild();
-        setTimeout(() => {
-          killed = killedRef.killed;
-          stdout.end(VALID_PAYLOAD);
+        const { child, stdout } = makeFakeChild();
+        queueMicrotask(() => {
+          stdout.end(JSON.stringify({ status: 'SUCCESS', command: { data: { groups: [{ buckets: [{ id: 'renamed', window: '5h', remaining_fraction: 0.5 }] }] } } }));
           child.emit('close', 0);
-        }, 25);
+        });
         return child;
       }
     });
-    const ac1 = new AbortController();
-    const p1 = acquirer.acquire(ac1.signal);
-    const p2 = acquirer.acquire();
-    ac1.abort();
-    const [r1, r2] = await Promise.all([p1, p2]);
-    assert.deepEqual(r1, { ok: false, category: 'cancelled' });
-    assert.equal(r2.ok, true, 'unrelated waiter still receives the live result');
-    assert.equal(killed, false, 'shared subprocess is not killed while another waiter remains');
-    acquirer.dispose();
+    assert.deepEqual(result, { ok: false, category: 'invalid_schema' });
   });
 });

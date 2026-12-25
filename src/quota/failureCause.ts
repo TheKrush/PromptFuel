@@ -23,7 +23,9 @@ export interface QuotaFailure {
 type FailureFields = Pick<ProviderUsageState, 'authenticatedStatus' | 'authenticatedHttpStatus' | 'authenticatedBackoffUntilEpochMs'>;
 
 /** Decided on this machine before any request, so nothing was sent and there is nothing to back off from. */
-const LOCAL_STATUSES: ReadonlySet<AuthenticatedQuotaStatus> = new Set(['token_expired', 'credentials_missing', 'not_configured']);
+const LOCAL_STATUSES: ReadonlySet<AuthenticatedQuotaStatus> = new Set([
+  'token_expired', 'credentials_missing', 'not_configured', 'executable_missing', 'unsupported_platform'
+]);
 
 export function isLocalStatus(status: AuthenticatedQuotaStatus | undefined): boolean {
   return status !== undefined && LOCAL_STATUSES.has(status);
@@ -46,6 +48,8 @@ function causeFromStatus(status: AuthenticatedQuotaStatus | undefined, httpStatu
   switch (status) {
     case 'token_expired':
     case 'credentials_missing':
+    case 'executable_missing':
+    case 'unsupported_platform':
     case 'network_error':
       return status;
     case 'auth_expired':

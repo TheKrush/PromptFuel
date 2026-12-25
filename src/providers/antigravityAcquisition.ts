@@ -86,89 +86,40 @@ export async function resolveAntigravityCliPath(
 }
 
 export interface AntigravityAcquirer {
-  acquire(signal?: AbortSignal): Promise<AntigravityAcquisitionResult>;
+  acquire(): Promise<AntigravityAcquisitionResult>;
   dispose(): void;
 }
 
 /**
- * Creates a single-flight bounded Antigravity CLI acquirer. Concurrent callers coalesce onto the
- * active subprocess instead of spawning overlapping `agy.exe` processes. Cancelling one caller
- * never aborts unrelated waiters; the subprocess is terminated only when all waiters abort or
- * `dispose()` is called, and subprocess ownership is retained until termination settles.
+ * Creates a bounded Antigravity CLI acquirer. Concurrent callers share the running subprocess, and
+ * `dispose()` terminates it.
  */
 export function createAntigravityAcquirer(deps: AntigravityAcquisitionDeps = {}): AntigravityAcquirer {
+  const lifetime = new AbortController();
   let inFlight: Promise<AntigravityAcquisitionResult> | undefined;
-  let internalAbort: AbortController | undefined;
-  let activeWaiters = 0;
-  let disposed = false;
-
-  const acquire = (signal?: AbortSignal): Promise<AntigravityAcquisitionResult> => {
-    if (disposed || signal?.aborted) {
-      return Promise.resolve({ ok: false, category: 'cancelled' });
+  return {
+    acquire() {
+      if (lifetime.signal.aborted) {
+        return Promise.resolve({ ok: false, category: 'cancelled' });
+      }
+      inFlight ??= runSingleAcquisition(deps, lifetime.signal).finally(() => { inFlight = undefined; });
+      return inFlight;
+    },
+    dispose() {
+      lifetime.abort();
     }
-    if (!inFlight) {
-      internalAbort = new AbortController();
-      const run = runSingleAcquisition(deps, internalAbort.signal).finally(() => {
-        inFlight = undefined;
-        internalAbort = undefined;
-        activeWaiters = 0;
-      });
-      inFlight = run;
-    }
-
-    activeWaiters += 1;
-    const sharedRun = inFlight;
-    if (!signal) {
-      return sharedRun;
-    }
-    return new Promise(resolve => {
-      let waiterDone = false;
-      const onAbort = () => {
-        if (waiterDone) return;
-        waiterDone = true;
-        activeWaiters = Math.max(0, activeWaiters - 1);
-        if (activeWaiters === 0) {
-          internalAbort?.abort();
-        }
-        resolve({ ok: false, category: 'cancelled' });
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-      void sharedRun.then(result => {
-        if (waiterDone) return;
-        waiterDone = true;
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      });
-    });
   };
-
-  const dispose = (): void => {
-    disposed = true;
-    internalAbort?.abort();
-  };
-
-  return { acquire, dispose };
-}
-
-export async function acquireAntigravityQuota(
-  deps: AntigravityAcquisitionDeps = {},
-  signal?: AbortSignal
-): Promise<AntigravityAcquisitionResult> {
-  if (signal?.aborted) {
-    return { ok: false, category: 'cancelled' };
-  }
-  return runSingleAcquisition(deps, signal);
 }
 
 async function runSingleAcquisition(
   deps: AntigravityAcquisitionDeps,
-  signal?: AbortSignal
+  signal: AbortSignal
 ): Promise<AntigravityAcquisitionResult> {
   const discovery = await resolveAntigravityCliPath(deps);
   if (!discovery.ok) {
     return { ok: false, category: discovery.reason };
   }
-  if (signal?.aborted) {
+  if (signal.aborted) {
     return { ok: false, category: 'cancelled' };
   }
 
@@ -202,7 +153,7 @@ async function runSingleAcquisition(
 
     const cleanup = () => {
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
+      signal.removeEventListener('abort', onAbort);
       child.stdout?.removeAllListeners();
       child.stderr?.removeAllListeners();
       child.removeAllListeners();
@@ -239,13 +190,7 @@ async function runSingleAcquisition(
       }
     };
 
-    if (signal) {
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    signal.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -324,7 +269,8 @@ async function runSingleAcquisition(
       }
 
       const summary = parseAntigravityCliQuota(parsed);
-      if (summary.status === 'invalid') {
+      // An answer that names no known pool says nothing about any allowance.
+      if (summary.status === 'invalid' || !summary.buckets.some(bucket => bucket.pool)) {
         finish({ ok: false, category: 'invalid_schema' });
         return;
       }

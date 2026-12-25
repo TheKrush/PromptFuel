@@ -30,7 +30,7 @@ import { isLocalStatus, wasPreviouslyAuthenticated } from './quota/failureCause'
 import { calculateAuthenticatedBackoffSeconds, getAuthenticatedRefreshGate } from './quota/refreshPolicy';
 import { getNextResetRefreshPlan, type ResetRefreshPlan } from './quota/resetRefresh';
 import { isUsageDashboardOpen, postUsageDashboardRefreshIfOpen } from './panel/promptFuelPanel';
-import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
+import { buildUsageDashboardModel, shortenClaudeModel, shortenCodexModel, type UsageDashboardModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
 import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
 import { buildOpenCodeTelemetryDashboard } from './panel/dashboard/openCodeTelemetryDashboard';
 import { readOpenCodeSessionUsage } from './providers/opencodeSessionUsage';
@@ -51,9 +51,8 @@ import { createHistoryViewBuilder, type HistoryViewContext } from './snapshot/hi
 import { getRefillContext } from './refills/service';
 import { getBonusFuelView } from './bonusFuel/register';
 import { writeMachineSnapshotIfEnabled, type ModelContributionInput, type ProviderHistoryInput } from './snapshot/writeMachineSnapshot';
-import { isAntigravityProvider, type AntigravityProviderName, type AuthenticatedQuotaStatus, type ProviderName, type ProviderUsageState } from './types';
-import { createAntigravityAcquirer } from './providers/antigravityAcquisition';
-import { applyAntigravityAcquisitionToStates } from './providers/antigravityPresentation';
+import { isAntigravityProvider, type AuthenticatedQuotaStatus, type ProviderName, type ProviderUsageState } from './types';
+import { createAntigravityMonitor } from './antigravityMonitor';
 import { RESET_EXPIRY_GRACE_MS } from './usageTime';
 import { buildRemoteStatusBarItems } from './statusBar';
 import { cancelDebouncedRefresh, markSnapshotSelfWriteTargets } from './watchers';
@@ -107,13 +106,10 @@ export interface RefreshOptions {
 }
 
 const MIN_BYPASS_BACKOFF_INTERVAL_MS = 60_000;
+/** Node fires a longer timer at once, which would turn a far-off reset into a request loop. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const creditObservation = createCreditObservation();
-const antigravityAcquirer = createAntigravityAcquirer();
-let antigravityStateCache: Partial<Record<AntigravityProviderName, ProviderUsageState>> = {};
-let antigravityNextPollEpochMs = 0;
-let antigravityBackoffEpochMs = 0;
-let antigravityLastBypassAttemptEpochMs = 0;
-let antigravityConsecutiveFailures = 0;
+let antigravityMonitor = createAntigravityMonitor(logDiagnostic);
 let creditScope: string | undefined;
 let creditLifecycleEpoch = 0;
 
@@ -136,8 +132,7 @@ const latest = {
   codexCorrelatedHistory: undefined as CodexCorrelatedHistory | undefined,
   remoteProviderGroups: [] as GroupedRemoteProvider[],
   selectedRemoteProviders: [] as UsageDashboardProvider[],
-  remoteUsage: undefined as RemoteUsageProjection | undefined,
-  historyProgress: [] as ProviderHistoryProgress[]
+  remoteUsage: undefined as RemoteUsageProjection | undefined
 };
 
 const claudeHistoryCache: ClaudeHistoryCache = makeClaudeHistoryCache();
@@ -233,6 +228,7 @@ export function initRefreshController(deps: {
   _onLiveQuota = deps.onLiveQuota;
   _onStatusUpdate = deps.onStatusUpdate;
   _onHistoryFullyLoaded = deps.onHistoryFullyLoaded;
+  if (disposed) antigravityMonitor = createAntigravityMonitor(logDiagnostic);
   disposed = false;
   notifiedHistoryFullyLoaded = false;
 }
@@ -241,7 +237,7 @@ export function disposeRefreshController(): void {
   disposed = true;
   creditLifecycleEpoch++;
   creditObservation.invalidate();
-  antigravityAcquirer.dispose();
+  antigravityMonitor.dispose();
 }
 
 function clearVisibleCodexCredits(): void {
@@ -470,7 +466,7 @@ function scheduleResetRefresh(plan: ResetRefreshPlan | undefined): void {
   }
 
   scheduledResetRefreshEpochMs = plan.scheduledEpochMs;
-  const delayMs = Math.max(1000, plan.scheduledEpochMs - Date.now());
+  const delayMs = Math.min(Math.max(1000, plan.scheduledEpochMs - Date.now()), MAX_TIMER_DELAY_MS);
   resetRefreshTimer = setTimeout(() => {
     authState.recentResetRefreshAttemptEpochMs.set(plan.key, Date.now());
     resetRefreshTimer = undefined;
@@ -577,11 +573,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // so the status bar reflects usage and reset timers right away.
   trace.enter('authRevisionEarlyStatus');
   if (statesByProvider.codex) statesByProvider.codex.openAiCredits = canUseCodexCredit ? await currentCodexCredits(true) : undefined;
-  for (const agyProvider of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
-    if (cfg.enabledProviders.includes(agyProvider) && antigravityStateCache[agyProvider]) {
-      statesByProvider[agyProvider] = antigravityStateCache[agyProvider];
-    }
-  }
+  adoptAntigravityStates(statesByProvider, cfg.enabledProviders);
   trace.enter('statusEarly');
   publishEarlyStatus(cfg, cfg.enabledProviders
     .map(provider => statesByProvider[provider])
@@ -602,8 +594,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   const httpProviders = cfg.enabledProviders.filter(
     provider => cfg.authenticatedQuota.providers.includes(provider) && !isAntigravityProvider(provider)
   );
-  const antigravityEnabled = cfg.enabledProviders.some(isAntigravityProvider);
   if (options.allowAuthenticated !== false) {
+    startAntigravityCheck(options, cfg);
     for (const provider of httpProviders) {
       const now = Date.now();
       const allowBackoffBypass =
@@ -710,63 +702,10 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
     } catch {
       logPromptFuel('Authenticated cache write failed');
     }
-
-    if (antigravityEnabled) {
-      const now = Date.now();
-      const hasExpiredAgy = (['antigravity-gemini', 'antigravity-claude-gpt'] as const).some(
-        p => cfg.enabledProviders.includes(p) && hasExpiredQuotaWindow(antigravityStateCache[p], now)
-      );
-      const agyGate = getAuthenticatedRefreshGate({
-        manual: options.manual,
-        bypassPollDelay: options.bypassAuthenticatedPollDelay,
-        bypassBackoff: Boolean(options.bypassAuthenticatedBackoff) && hasExpiredAgy,
-        nowEpochMs: now,
-        backoffUntilEpochMs: antigravityBackoffEpochMs,
-        nextPollEpochMs: antigravityNextPollEpochMs,
-        lastBypassBackoffAttemptEpochMs: antigravityLastBypassAttemptEpochMs,
-        minBypassBackoffIntervalMs: MIN_BYPASS_BACKOFF_INTERVAL_MS
-      });
-      if (agyGate.action === 'backoff') {
-        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
-          if (cfg.enabledProviders.includes(p)) {
-            statesByProvider[p] = annotateBackoff(antigravityStateCache[p] ?? { provider: p, stale: true }, agyGate.backoffUntilEpochMs);
-          }
-        }
-      } else if (agyGate.action === 'nextPoll') {
-        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
-          if (cfg.enabledProviders.includes(p)) {
-            statesByProvider[p] = annotateNextRefresh(antigravityStateCache[p] ?? { provider: p, stale: true }, agyGate.nextPollEpochMs);
-          }
-        }
-      } else {
-        if (agyGate.bypassedBackoff) {
-          antigravityLastBypassAttemptEpochMs = now;
-        }
-        trace.enter('fetchAntigravity');
-        const agyResult = await antigravityAcquirer.acquire();
-        const nextRefresh = Date.now() + cfg.refreshIntervalMinutes * 60 * 1000;
-        antigravityNextPollEpochMs = nextRefresh;
-        if (agyResult.ok) {
-          antigravityBackoffEpochMs = 0;
-          antigravityConsecutiveFailures = 0;
-        } else {
-          antigravityConsecutiveFailures += 1;
-          const backoffSeconds = calculateAuthenticatedBackoffSeconds(antigravityConsecutiveFailures);
-          antigravityBackoffEpochMs = Date.now() + backoffSeconds * 1000;
-        }
-        const updatedAgy = applyAntigravityAcquisitionToStates(agyResult, antigravityStateCache, Date.now(), nextRefresh);
-        antigravityStateCache = updatedAgy;
-        for (const p of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
-          if (cfg.enabledProviders.includes(p) && updatedAgy[p]) {
-            statesByProvider[p] = updatedAgy[p];
-          }
-        }
-      }
-    }
   } else {
     for (const provider of cfg.enabledProviders) {
       statesByProvider[provider] = annotateAuthenticatedDisabled(
-        statesByProvider[provider] ?? (isAntigravityProvider(provider) ? { provider, stale: true } : undefined),
+        statesByProvider[provider],
         'skipped',
         'Authenticated provider skipped for this refresh.'
       );
@@ -775,6 +714,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
 
   const effectiveProviders = cfg.enabledProviders;
 
+  if (options.allowAuthenticated !== false) adoptAntigravityStates(statesByProvider, effectiveProviders);
   const states = effectiveProviders
     .map(provider => statesByProvider[provider])
     .filter((state): state is ProviderUsageState => Boolean(state));
@@ -884,32 +824,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // The panel calls refreshNow directly, so the shared refresh path should not also broadcast
   // the same dashboard model to the open webview.
   trace.enter('dashboard');
-  if (!options.suppressPanelBroadcast && isUsageDashboardOpen()) {
-    const historyViews = getHistoryViews();
-    const usageDashboardModel = buildUsageDashboardModel({
-      states: latest.providerStates,
-      claudeUsageHistory: historyViews.claudeUsageHistory,
-      codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
-      enabledProviders: effectiveProviders,
-      remoteProviderGroups: latest.remoteProviderGroups.length > 0 ? latest.remoteProviderGroups : undefined,
-      selectedRemoteProviders: selectedDashboardRemoteProviders.length > 0 ? selectedDashboardRemoteProviders : undefined,
-      remoteUsage: remoteUsage,
-      aliasMap: aliasMap,
-      normalizedSources: cfg.normalizedSources,
-      weekStartsOn: cfg.weekStartsOn,
-      historyProgress: currentHistoryProgress(),
-      meterVisibility: cfg.meterVisibility,
-      refills: getRefillContext(),
-      bonusFuel: getBonusFuelView(),
-      openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-        codexEnabled: effectiveProviders.includes('codex'),
-        accountLabel: cfg.normalizedSources.codex?.label,
-        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
-      }),
-      openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
-    });
-    postUsageDashboardRefreshIfOpen(usageDashboardModel);
-  }
+  if (!options.suppressPanelBroadcast) broadcastDashboard();
 
   trace.enter('snapshotInput');
   const extraModelData: Record<string, ModelContributionInput[]> = {};
@@ -991,10 +906,7 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   }
 
   trace.enter('statusFinal');
-  const resetRefreshPlan = getNextResetRefreshPlan(states, {
-    lastAttemptEpochMsByKey: authState.recentResetRefreshAttemptEpochMs
-  });
-  scheduleResetRefresh(resetRefreshPlan);
+  scheduleNextResetRefresh();
 
   lastStatusContext = {
     states,
@@ -1005,6 +917,88 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   };
 
   publishStatusFromLatest();
+}
+
+/** Starts a check when a pool is enabled and one is due, and publishes the answer when it comes. */
+function startAntigravityCheck(options: RefreshOptions, cfg: ReturnType<typeof getConfig>): void {
+  const pools = cfg.enabledProviders.filter(isAntigravityProvider);
+  if (pools.length === 0) return;
+  const now = Date.now();
+  antigravityMonitor.check({
+    manual: options.manual,
+    bypassPollDelay: options.bypassAuthenticatedPollDelay,
+    bypassBackoff: Boolean(options.bypassAuthenticatedBackoff)
+      && pools.some(pool => hasExpiredQuotaWindow(antigravityMonitor.state(pool), now)),
+    refreshIntervalMinutes: cfg.refreshIntervalMinutes,
+    isWanted: () => getConfig().enabledProviders.some(isAntigravityProvider),
+    onChange: () => void publishAntigravityResult().catch(err => logSwallowedError('Antigravity publish', err))
+  });
+}
+
+function adoptAntigravityStates(target: Partial<Record<ProviderName, ProviderUsageState>>, enabledProviders: readonly ProviderName[]): void {
+  for (const provider of enabledProviders) {
+    const known = isAntigravityProvider(provider) ? antigravityMonitor.state(provider) : undefined;
+    if (known) target[provider] = known;
+  }
+}
+
+/**
+ * Adds a finished Antigravity check to what is already on screen. A running cycle finishes first,
+ * because publishing in the middle of it would repaint the previous cycle's readings.
+ */
+async function publishAntigravityResult(): Promise<void> {
+  while (refreshState.inFlight) await refreshState.inFlight.catch(() => undefined);
+  const ctx = lastStatusContext;
+  if (disposed || !ctx) return;
+  const enabledProviders = getConfig().enabledProviders.filter(provider => ctx.cfg.enabledProviders.includes(provider));
+  const byProvider: Partial<Record<ProviderName, ProviderUsageState>> = Object.fromEntries(latest.providerStates.map(state => [state.provider, state]));
+  adoptAntigravityStates(byProvider, enabledProviders);
+  latest.providerStates = enabledProviders
+    .map(provider => byProvider[provider])
+    .filter((state): state is ProviderUsageState => Boolean(state));
+  lastStatusContext = { ...ctx, states: latest.providerStates };
+  scheduleNextResetRefresh();
+  publishStatusFromLatest();
+  broadcastDashboard();
+}
+
+function scheduleNextResetRefresh(): void {
+  scheduleResetRefresh(getNextResetRefreshPlan(latest.providerStates, {
+    lastAttemptEpochMsByKey: authState.recentResetRefreshAttemptEpochMs
+  }));
+}
+
+/** The dashboard as it stands now. Every publish uses this, because the page hides a tab whose data is absent. */
+export function buildCurrentDashboardModel(): UsageDashboardModel {
+  const cfg = getConfig();
+  const historyViews = getHistoryViews();
+  return buildUsageDashboardModel({
+    states: latest.providerStates,
+    claudeUsageHistory: historyViews.claudeUsageHistory,
+    codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
+    enabledProviders: cfg.enabledProviders,
+    remoteProviderGroups: latest.remoteProviderGroups.length > 0 ? latest.remoteProviderGroups : undefined,
+    selectedRemoteProviders: latest.selectedRemoteProviders.length > 0 ? latest.selectedRemoteProviders : undefined,
+    remoteUsage: latest.remoteUsage,
+    aliasMap: cfg.snapshot.remoteMachineLabels,
+    normalizedSources: cfg.normalizedSources,
+    weekStartsOn: cfg.weekStartsOn,
+    historyProgress: currentHistoryProgress(),
+    meterVisibility: cfg.meterVisibility,
+    refills: getRefillContext(),
+    bonusFuel: getBonusFuelView(),
+    openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
+      codexEnabled: cfg.enabledProviders.includes('codex'),
+      accountLabel: cfg.normalizedSources.codex?.label,
+      liveQuota: liveQuotaFromProviderStates(latest.providerStates)
+    }),
+    openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
+  });
+}
+
+/** Building the model takes about 29 ms on a large history, so it is skipped when no dashboard is open. */
+function broadcastDashboard(): void {
+  if (isUsageDashboardOpen()) postUsageDashboardRefreshIfOpen(buildCurrentDashboardModel());
 }
 
 // ---------------------------------------------------------------------------
@@ -1073,43 +1067,8 @@ function getHistoryCacheStorePath(): string {
 
 function publishHistoryProgress(_provider: ProviderName, _progress: ProviderHistoryProgress): void {
   if (disposed) { return; }
-  // Single source of truth: latest.historyProgress is always the same
-  // hasReachedFullWindow-filtered view as the periodic broadcast below, so a
-  // panel-open request reading it directly (extension.ts) can't see a raw,
-  // unfiltered entry that falsely claims a partial load mid-warm-refresh.
-  latest.historyProgress = currentHistoryProgress();
-
   const cfg = getConfig();
-  // buildUsageDashboardModel is measured at ~29ms and a multi-MB payload against
-  // a large history corpus; a full progressive session publishes it up to a
-  // dozen times per provider, so skip building it at all when there's no open
-  // webview to receive it instead of building-then-discarding on every publish.
-  if (isUsageDashboardOpen()) {
-    const historyViews = getHistoryViews();
-    const usageDashboardModel = buildUsageDashboardModel({
-      states: latest.providerStates,
-      claudeUsageHistory: historyViews.claudeUsageHistory,
-      codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
-      enabledProviders: cfg.enabledProviders,
-      remoteProviderGroups: latest.remoteProviderGroups.length > 0 ? latest.remoteProviderGroups : undefined,
-      selectedRemoteProviders: latest.selectedRemoteProviders.length > 0 ? latest.selectedRemoteProviders : undefined,
-      remoteUsage: latest.remoteUsage,
-      aliasMap: cfg.snapshot.remoteMachineLabels,
-      normalizedSources: cfg.normalizedSources,
-      weekStartsOn: cfg.weekStartsOn,
-      historyProgress: latest.historyProgress,
-      meterVisibility: cfg.meterVisibility,
-      refills: getRefillContext(),
-      bonusFuel: getBonusFuelView(),
-      openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-        codexEnabled: cfg.enabledProviders.includes('codex'),
-        accountLabel: cfg.normalizedSources.codex?.label,
-        liveQuota: liveQuotaFromProviderStates(latest.providerStates)
-      }),
-      openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
-    });
-    postUsageDashboardRefreshIfOpen(usageDashboardModel);
-  }
+  broadcastDashboard();
   publishStatusFromLatest();
   maybeNotifyHistoryFullyLoaded(cfg.enabledProviders);
 }

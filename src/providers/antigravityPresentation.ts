@@ -1,196 +1,148 @@
 import { classifyTimestampFreshness } from '../quota/freshness';
-import type { AntigravityProviderName, AuthenticatedQuotaWindowState, LimitWindow, ProviderUsageState } from '../types';
-import { isValidEpochMs } from '../usageTime';
-import type { AntigravityAcquisitionResult } from './antigravityAcquisition';
+import type { AntigravityProviderName, AuthenticatedQuotaStatus, AuthenticatedQuotaWindowKey, LimitWindow, ProviderUsageState } from '../types';
+import type { AntigravityAcquisitionResult, AntigravityFailureCategory } from './antigravityAcquisition';
 import type { AntigravityPoolId, AntigravityQuotaBucket, AntigravityQuotaSummary } from './antigravityQuota';
 
-/** Current quota values only; ordinal identifiers have no meaning across observations. */
-export interface AntigravityObservation {
-  observedAt: number;
-  completeness: 'complete' | 'partial';
-  buckets: AntigravityQuotaBucket[];
+export type AntigravityStates = Partial<Record<AntigravityProviderName, ProviderUsageState>>;
+
+const POOLS: ReadonlyArray<{ provider: AntigravityProviderName; pool: AntigravityPoolId }> = [
+  { provider: 'antigravity-gemini', pool: 'gemini' },
+  { provider: 'antigravity-claude-gpt', pool: 'claude-gpt' }
+];
+const WINDOWS: ReadonlyArray<{ key: AuthenticatedQuotaWindowKey; window: AntigravityQuotaBucket['window'] }> = [
+  { key: 'sevenDay', window: 'weekly' },
+  { key: 'fiveHour', window: '5h' }
+];
+
+/** The shared failure status for each way the CLI check can fail. */
+export function antigravityFailureStatus(category: AntigravityFailureCategory): AuthenticatedQuotaStatus {
+  switch (category) {
+    case 'missing_executable': return 'executable_missing';
+    case 'unsupported_platform': return 'unsupported_platform';
+    case 'auth_required': return 'auth_expired';
+    case 'invalid_json':
+    case 'invalid_schema': return 'parse_error';
+    default: return 'network_error';
+  }
 }
 
-export interface AntigravityPoolState {
-  pool: AntigravityPoolId;
-  label: string;
-  observedAtEpochMs: number;
-  stale: boolean;
-  partial: boolean;
-  fiveHour?: LimitWindow;
-  sevenDay?: LimitWindow;
+/**
+ * Turns one CLI check into a state for each pool. The pools stay independent. Every reading keeps
+ * its own observation time, so a reading the latest answer left out is shown as old rather than
+ * vanishing or passing for current, and a value that was never reported is missing, not zero.
+ */
+export function applyAntigravityAcquisitionToStates(
+  result: AntigravityAcquisitionResult,
+  previous: AntigravityStates,
+  nowEpochMs: number,
+  schedule: { nextRefreshEpochMs?: number; backoffUntilEpochMs?: number } = {}
+): AntigravityStates {
+  const next: AntigravityStates = {};
+  for (const { provider, pool } of POOLS) {
+    next[provider] = result.ok
+      ? answeredState(provider, pool, result.summary, result.observedAtEpochMs, previous[provider], nowEpochMs, schedule.nextRefreshEpochMs)
+      : failedState(provider, antigravityFailureStatus(result.category), previous[provider], nowEpochMs, schedule);
+  }
+  return next;
 }
 
-const POOL_LABELS: Readonly<Record<AntigravityPoolId, string>> = {
-  'gemini': 'Antigravity (Gemini)',
-  'claude-gpt': 'Antigravity (Claude/GPT)'
-};
-
-export function antigravityObservation(summary: AntigravityQuotaSummary, now = Date.now()): AntigravityObservation | undefined {
-  if (summary.status === 'invalid' || !summary.buckets.length || !isValidEpochMs(now)) return undefined;
-  return { observedAt: now, completeness: summary.status, buckets: summary.buckets.map(bucket => ({ ...bucket })) };
+function answeredState(
+  provider: AntigravityProviderName,
+  pool: AntigravityPoolId,
+  summary: AntigravityQuotaSummary,
+  observedAtEpochMs: number,
+  prior: ProviderUsageState | undefined,
+  nowEpochMs: number,
+  nextRefreshEpochMs: number | undefined
+): ProviderUsageState {
+  const state: ProviderUsageState = {
+    ...baseState(provider),
+    authenticatedWindows: {},
+    ...(nextRefreshEpochMs !== undefined ? { nextAuthenticatedRefreshEpochMs: nextRefreshEpochMs } : {})
+  };
+  let answered = false;
+  for (const { key, window } of WINDOWS) {
+    const bucket = summary.buckets.find(entry => entry.pool === pool && entry.window === window);
+    if (bucket) {
+      answered = true;
+      state[key] = toLimitWindow(bucket, observedAtEpochMs);
+      state.authenticatedWindows![key] = {
+        observation: 'valid',
+        availability: isFresh(observedAtEpochMs, nowEpochMs) ? 'live' : 'stale',
+        lastLiveEpochMs: observedAtEpochMs
+      };
+      continue;
+    }
+    const kept = prior?.[key];
+    if (kept && !resetPassed(kept, nowEpochMs)) {
+      state[key] = { ...kept, sourceKind: 'stale' };
+      state.authenticatedWindows![key] = {
+        observation: 'absent',
+        availability: 'stale',
+        ...(kept.sourceUpdatedEpochMs !== undefined ? { lastLiveEpochMs: kept.sourceUpdatedEpochMs } : {})
+      };
+    } else {
+      state.authenticatedWindows![key] = { observation: 'absent', availability: 'unavailable' };
+    }
+  }
+  const lastUpdated = answered ? observedAtEpochMs : prior?.lastUpdatedEpochMs;
+  return {
+    ...state,
+    // The CLI answered, but said nothing readable about this pool.
+    authenticatedStatus: answered ? 'success' : 'parse_error',
+    lastAuthenticatedRefreshEpochMs: observedAtEpochMs,
+    ...(lastUpdated !== undefined ? { lastUpdatedEpochMs: lastUpdated } : {}),
+    stale: !answered || !isFresh(observedAtEpochMs, nowEpochMs)
+  };
 }
 
-/** An expired reset does not mean that an allowance has refreshed. */
-export function currentAntigravityBuckets(observation: AntigravityObservation, now = Date.now()): AntigravityQuotaBucket[] {
-  return observation.buckets.filter(bucket => bucket.resetAtEpochSeconds === undefined || bucket.resetAtEpochSeconds * 1000 > now);
+function failedState(
+  provider: AntigravityProviderName,
+  authenticatedStatus: AuthenticatedQuotaStatus,
+  prior: ProviderUsageState | undefined,
+  nowEpochMs: number,
+  schedule: { nextRefreshEpochMs?: number; backoffUntilEpochMs?: number }
+): ProviderUsageState {
+  const state: ProviderUsageState = {
+    ...baseState(provider),
+    ...prior,
+    authenticatedStatus,
+    nextAuthenticatedRefreshEpochMs: schedule.nextRefreshEpochMs,
+    authenticatedBackoffUntilEpochMs: schedule.backoffUntilEpochMs
+  };
+  let usable = false;
+  for (const { key } of WINDOWS) {
+    const kept = state[key];
+    if (!kept) continue;
+    // An allowance that has reset since it was read is unknown again, not refilled.
+    const current = kept.sourceKind !== 'stale' && !resetPassed(kept, nowEpochMs) && isFresh(kept.sourceUpdatedEpochMs, nowEpochMs);
+    usable ||= current;
+    if (!current) state[key] = { ...kept, sourceKind: 'stale' };
+    state.authenticatedWindows = {
+      ...state.authenticatedWindows,
+      [key]: { observation: 'valid', ...state.authenticatedWindows?.[key], availability: current ? 'cached' : 'stale' }
+    };
+  }
+  return { ...state, stale: !usable };
 }
 
-export function antigravityMinimum(observation: AntigravityObservation, window: '5h' | 'weekly', now = Date.now()): number | undefined {
-  const relevant = observation.buckets.filter(bucket => bucket.window === window);
-  if (observation.completeness !== 'complete' || relevant.some(bucket => bucket.resetAtEpochSeconds !== undefined && bucket.resetAtEpochSeconds * 1000 <= now)) return undefined;
-  const values = relevant.map(bucket => bucket.remainingPercent);
-  return values.length ? Math.min(...values) : undefined;
+function baseState(provider: AntigravityProviderName): ProviderUsageState {
+  return { provider, sourceKind: 'authenticated', source: 'Antigravity CLI' };
 }
 
 function toLimitWindow(bucket: AntigravityQuotaBucket, observedAtEpochMs: number): LimitWindow {
-  // Single conversion from remainingPercent ([0, 100]) to PromptFuel's usedPercentage ([0, 100]).
-  const clampedRemaining = Math.max(0, Math.min(100, bucket.remainingPercent));
   return {
-    usedPercentage: 100 - clampedRemaining,
+    usedPercentage: 100 - Math.max(0, Math.min(100, bucket.remainingPercent)),
     ...(bucket.resetAtEpochSeconds !== undefined ? { resetsAtEpochSeconds: bucket.resetAtEpochSeconds } : {}),
     sourceKind: 'authenticated',
     sourceUpdatedEpochMs: observedAtEpochMs
   };
 }
 
-/**
- * Projects a parsed Antigravity CLI summary into independent per-pool quota states
- * (`gemini` and `claude-gpt`) without collapsing pools or borrowing native Claude/Codex state.
- */
-export function antigravityPoolStates(
-  summary: AntigravityQuotaSummary,
-  observedAtEpochMs: number,
-  nowEpochMs = Date.now()
-): AntigravityPoolState[] {
-  if (summary.status === 'invalid' || !isValidEpochMs(observedAtEpochMs)) {
-    return [];
-  }
-  const stale = classifyTimestampFreshness(observedAtEpochMs, {
-    kind: 'quota-window',
-    nowEpochMs
-  }).status !== 'healthy';
-  const partial = summary.status === 'partial';
-
-  const states: AntigravityPoolState[] = [];
-  for (const pool of ['gemini', 'claude-gpt'] as const) {
-    const poolBuckets = summary.buckets.filter(bucket => bucket.pool === pool);
-    if (poolBuckets.length === 0) {
-      continue;
-    }
-    const fiveHourBucket = poolBuckets.find(bucket => bucket.window === '5h');
-    const weeklyBucket = poolBuckets.find(bucket => bucket.window === 'weekly');
-    states.push({
-      pool,
-      label: POOL_LABELS[pool],
-      observedAtEpochMs,
-      stale,
-      partial,
-      ...(fiveHourBucket ? { fiveHour: toLimitWindow(fiveHourBucket, observedAtEpochMs) } : {}),
-      ...(weeklyBucket ? { sevenDay: toLimitWindow(weeklyBucket, observedAtEpochMs) } : {})
-    });
-  }
-  return states;
+function isFresh(observedAtEpochMs: number | undefined, nowEpochMs: number): boolean {
+  return classifyTimestampFreshness(observedAtEpochMs, { kind: 'quota-window', nowEpochMs }).status === 'healthy';
 }
 
-const POOL_TO_PROVIDER: Readonly<Record<AntigravityPoolId, AntigravityProviderName>> = {
-  'gemini': 'antigravity-gemini',
-  'claude-gpt': 'antigravity-claude-gpt'
-};
-
-export function antigravityFailureMessage(category: Extract<AntigravityAcquisitionResult, { ok: false }>['category']): string {
-  switch (category) {
-    case 'unsupported_platform': return 'Antigravity CLI is only supported on Windows.';
-    case 'missing_executable': return 'Antigravity CLI not found at %USERPROFILE%\\.gemini\\bin\\agy.exe.';
-    case 'auth_required': return 'Antigravity sign-in required in the IDE.';
-    case 'timeout': return 'Antigravity CLI timed out.';
-    case 'cancelled': return 'Antigravity refresh cancelled.';
-    case 'oversized_output': return 'Antigravity CLI output exceeded size limit.';
-    case 'invalid_json':
-    case 'invalid_schema': return 'Antigravity CLI returned an unrecognized quota format.';
-    case 'non_zero_exit':
-    case 'spawn_error':
-    default: return 'Antigravity CLI refresh failed.';
-  }
-}
-
-function windowAuthState(window: LimitWindow | undefined, observedAtEpochMs: number, stale: boolean): AuthenticatedQuotaWindowState {
-  if (!window) {
-    return { observation: 'absent', availability: 'unavailable' };
-  }
-  return {
-    observation: 'valid',
-    availability: stale ? 'stale' : 'live',
-    lastLiveEpochMs: observedAtEpochMs
-  };
-}
-
-/**
- * Converts a single Antigravity CLI acquisition outcome into independent `ProviderUsageState`
- * entries for both pools, preserving last-known-valid windows on failure with honest staleness.
- */
-export function applyAntigravityAcquisitionToStates(
-  result: AntigravityAcquisitionResult,
-  previous: Partial<Record<AntigravityProviderName, ProviderUsageState>>,
-  nowEpochMs = Date.now(),
-  nextRefreshEpochMs?: number
-): Partial<Record<AntigravityProviderName, ProviderUsageState>> {
-  const next: Partial<Record<AntigravityProviderName, ProviderUsageState>> = {};
-  if (result.ok) {
-    const pools = antigravityPoolStates(result.summary, result.observedAtEpochMs, nowEpochMs);
-    for (const poolState of pools) {
-      const provider = POOL_TO_PROVIDER[poolState.pool];
-      const fiveHour = poolState.fiveHour;
-      const sevenDay = poolState.sevenDay;
-      next[provider] = {
-        provider,
-        ...(fiveHour ? { fiveHour } : {}),
-        ...(sevenDay ? { sevenDay } : {}),
-        sourceKind: 'authenticated',
-        source: 'Antigravity CLI',
-        lastUpdatedEpochMs: poolState.observedAtEpochMs,
-        lastAuthenticatedRefreshEpochMs: poolState.observedAtEpochMs,
-        ...(nextRefreshEpochMs !== undefined ? { nextAuthenticatedRefreshEpochMs: nextRefreshEpochMs } : {}),
-        authenticatedStatus: 'success',
-        authenticatedWindows: {
-          fiveHour: windowAuthState(fiveHour, poolState.observedAtEpochMs, poolState.stale),
-          sevenDay: windowAuthState(sevenDay, poolState.observedAtEpochMs, poolState.stale)
-        },
-        stale: poolState.stale
-      };
-    }
-    return next;
-  }
-
-  const error = antigravityFailureMessage(result.category);
-  const authenticatedStatus = result.category === 'auth_required' ? 'auth_expired' : 'network_error';
-  for (const provider of ['antigravity-gemini', 'antigravity-claude-gpt'] as const) {
-    const prior = previous[provider];
-    if (prior && (prior.fiveHour || prior.sevenDay)) {
-      const stale = classifyTimestampFreshness(prior.lastUpdatedEpochMs, {
-        kind: 'quota-window',
-        nowEpochMs
-      }).status !== 'healthy';
-      next[provider] = {
-        ...prior,
-        stale,
-        authenticatedStatus,
-        authenticatedError: error,
-        error,
-        ...(nextRefreshEpochMs !== undefined ? { nextAuthenticatedRefreshEpochMs: nextRefreshEpochMs } : {})
-      };
-    } else {
-      next[provider] = {
-        provider,
-        sourceKind: 'authenticated',
-        source: 'Antigravity CLI',
-        stale: true,
-        authenticatedStatus,
-        authenticatedError: error,
-        error,
-        ...(nextRefreshEpochMs !== undefined ? { nextAuthenticatedRefreshEpochMs: nextRefreshEpochMs } : {})
-      };
-    }
-  }
-  return next;
+function resetPassed(window: LimitWindow, nowEpochMs: number): boolean {
+  return window.resetsAtEpochSeconds !== undefined && window.resetsAtEpochSeconds * 1000 <= nowEpochMs;
 }

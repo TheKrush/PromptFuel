@@ -11,16 +11,12 @@ import { shouldOfferOnboarding } from './panel/settingsModel';
 import { registerFuelSidebarView } from './sidebar/fuelSidebarView';
 import { buildFuelSidebarModel, filterSidebarProviders } from './sidebar/fuelSidebarModel';
 import { buildUsageOverviewItems, nextDensity, type UsageOverviewAction, type UsageOverviewItem } from './usageOverview';
-import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, getBonusFuelView, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
-import { getRefillContext, initRefillService, observeRefills, toggleRefillMute } from './refills/service';
-import { buildUsageDashboardModel, buildUsageProviders, type UsageDashboardModel, type UsageDashboardProvider } from './panel/usageDashboardModel';
-import { buildOpenAiAnalyticsDashboard, liveQuotaFromProviderStates } from './panel/dashboard/openAiAnalyticsDashboard';
-import { buildOpenCodeTelemetryDashboard } from './panel/dashboard/openCodeTelemetryDashboard';
-import { readOpenCodeSessionUsage } from './providers/opencodeSessionUsage';
+import { checkBonusFuelNow, dismissBonusFuel, enableBonusFuel, openBonusFuelLink, registerBonusFuel, restoreAllBonusFuel, restoreBonusFuel } from './bonusFuel/register';
+import { initRefillService, observeRefills, toggleRefillMute } from './refills/service';
+import { buildUsageProviders, type UsageDashboardProvider } from './panel/usageDashboardModel';
 import {
   loadOpenAiAnalyticsCache,
-  refreshOpenAiAnalytics,
-  getOpenAiAnalyticsSnapshot
+  refreshOpenAiAnalytics
 } from './providers/openAiAnalyticsController';
 import { readMachineSnapshots } from './snapshot/readMachineSnapshots';
 import { applyStatusBarItem, createStatusBarItem } from './statusBar';
@@ -32,9 +28,9 @@ import {
   disposeWatchers
 } from './watchers';
 import {
+  buildCurrentDashboardModel,
   clearResetRefreshTimer,
   disposeRefreshController,
-  getHistoryViews,
   getLatestUsageState,
   initRefreshController,
   refreshManually,
@@ -155,12 +151,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ...(days !== undefined ? { days, force: true } : {})
       });
     },
-    getUsageDashboardModel: () => { return dashboardModel(); }
+    getUsageDashboardModel: () => { return buildCurrentDashboardModel(); }
   });
   registerSetupPanel(context, {
     refreshNow: () => refreshManually()
   });
-  registerBonusFuel(context, () => postUsageDashboardRefreshIfOpen(dashboardModel()));
+  registerBonusFuel(context, () => postUsageDashboardRefreshIfOpen(buildCurrentDashboardModel()));
   logPromptFuel('Commands registered.');
 
   const watcherDeps = {
@@ -199,34 +195,6 @@ function usageProviders(): UsageDashboardProvider[] {
     selectedRemoteProviders: state.selectedRemoteProviders,
     normalizedSources: cfg.normalizedSources,
     meterVisibility: cfg.meterVisibility
-  });
-}
-
-function dashboardModel(): UsageDashboardModel {
-  const cfg = getConfig();
-  const state = getLatestUsageState();
-  const historyViews = getHistoryViews();
-  return buildUsageDashboardModel({
-    states: state.providerStates,
-    claudeUsageHistory: historyViews.claudeUsageHistory,
-    codexCorrelatedHistory: historyViews.codexCorrelatedHistory,
-    enabledProviders: cfg.enabledProviders,
-    remoteProviderGroups: state.remoteProviderGroups.length > 0 ? state.remoteProviderGroups : undefined,
-    selectedRemoteProviders: state.selectedRemoteProviders.length > 0 ? state.selectedRemoteProviders : undefined,
-    remoteUsage: state.remoteUsage,
-    aliasMap: cfg.snapshot.remoteMachineLabels,
-    normalizedSources: cfg.normalizedSources,
-    weekStartsOn: cfg.weekStartsOn,
-    historyProgress: state.historyProgress,
-    meterVisibility: cfg.meterVisibility,
-    refills: getRefillContext(),
-    bonusFuel: getBonusFuelView(),
-    openaiAnalytics: buildOpenAiAnalyticsDashboard(getOpenAiAnalyticsSnapshot(), {
-      codexEnabled: cfg.enabledProviders.includes('codex'),
-      accountLabel: cfg.normalizedSources.codex?.label,
-      liveQuota: liveQuotaFromProviderStates(state.providerStates)
-    }),
-    openCodeTelemetry: cfg.opencodeTelemetryEnabled ? buildOpenCodeTelemetryDashboard(readOpenCodeSessionUsage()) : undefined
   });
 }
 

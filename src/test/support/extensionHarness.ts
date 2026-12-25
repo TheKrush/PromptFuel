@@ -94,14 +94,18 @@ export async function activateExtension(options: HarnessOptions & { trackRefresh
 
   const extension = require('../../extension') as typeof import('../../extension');
   const projectRoot = path.resolve(__dirname, '..', '..', '..');
-  const memento = new Map<string, unknown>();
+  const memento = () => {
+    const values = new Map<string, unknown>();
+    return { get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); }, keys: () => [...values.keys()] };
+  };
   await extension.activate({
     subscriptions: [],
     extensionPath: projectRoot,
     extensionUri: uri(projectRoot),
     extensionMode: 3,
     globalStorageUri: uri(path.join(harness.root, 'state')),
-    globalState: { get: (key: string) => memento.get(key), update: async (key: string, value: unknown) => { memento.set(key, value); }, keys: () => [...memento.keys()] },
+    globalState: memento(),
+    workspaceState: memento(),
     extension: { packageJSON: { version: '0.0.0-test' } }
   } as never);
   resolveSidebar?.({ webview: sidebar, visible: true, onDidDispose: () => disposable, onDidChangeVisibility: () => disposable });

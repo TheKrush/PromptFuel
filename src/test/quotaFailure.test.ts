@@ -22,6 +22,8 @@ describe('quota failure causes', () => {
       ['http_error', 500, 'server_error'],
       ['network_error', undefined, 'network_error'],
       ['parse_error', 200, 'invalid_response'],
+      ['executable_missing', undefined, 'executable_missing'],
+      ['unsupported_platform', undefined, 'unsupported_platform'],
       ['success', 200, undefined],
       ['not_configured', undefined, undefined],
       ['disabled', undefined, undefined],
@@ -240,6 +242,17 @@ describe('failed refreshes through the controller', () => {
     assert.equal(harness.requests.length, 2);
     await harness.controller.refreshManually();
     assert.equal(harness.requests.length, 3);
+  });
+
+  it('does not turn a reset months away into a request loop', async () => {
+    await harness.writeClaudeCredentials(credentials());
+    harness.setReply({ status: 200, body: {
+      five_hour: { utilization: 10, resets_at: '2090-01-01T00:00:00Z' },
+      seven_day: { utilization: 20, resets_at: '2090-01-01T00:00:00Z' }
+    } });
+    await automatic();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(harness.requests.length, 1);
   });
 
   it('loads state saved by 1.0.32', async () => {

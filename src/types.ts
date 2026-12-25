@@ -128,6 +128,10 @@ export type AuthenticatedQuotaStatus =
   | 'credentials_missing'
   /** The saved access token is at or near its expiry. No request was sent. */
   | 'token_expired'
+  /** The Antigravity CLI is not installed where it is expected. Nothing was run. */
+  | 'executable_missing'
+  /** The Antigravity CLI is available on Windows only. Nothing was run. */
+  | 'unsupported_platform'
   /** Written by 1.0.32 and earlier; still read from saved state, no longer produced. */
   | 'backoff'
   | 'success'
