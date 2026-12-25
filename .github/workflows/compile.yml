@@ -3,6 +3,7 @@ name: Compile
 on:
   workflow_call:
   workflow_dispatch:
+  pull_request:
 
 jobs:
   # ----------------------------------------
@@ -35,3 +36,7 @@ jobs:
       - name: Smoke suite
         shell: bash
         run: npm run smoke:ci
+
+      - name: Package VSIX
+        shell: bash
+        run: npm run package

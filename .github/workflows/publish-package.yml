@@ -59,6 +59,10 @@ jobs:
       - name: Build
         uses: ./.github/actions/build-node
 
+      - name: Unit tests
+        shell: bash
+        run: npm run test:unit
+
       - name: Sync Package Version
         shell: bash
         run: |

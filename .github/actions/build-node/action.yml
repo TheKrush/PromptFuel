@@ -1,5 +1,5 @@
 name: Build Node
-description: Install dependencies, compile TypeScript, and validate the extension manifest.
+description: Install dependencies, compile TypeScript, and validate the extension manifest and encoding.
 
 runs:
   using: "composite"
@@ -12,6 +12,8 @@ runs:
       shell: bash
       run: npm run compile
 
-    - name: Validate manifest
+    - name: Validate manifest and encoding
       shell: bash
-      run: npm run validate:manifest
+      run: |
+        npm run validate:manifest
+        npm run validate:encoding
