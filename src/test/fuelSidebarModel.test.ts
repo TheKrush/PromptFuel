@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFuelSidebarModel, filterSidebarProviders, parseFuelSidebarCommand } from '../sidebar/fuelSidebarModel';
-import type { UsageDashboardProvider } from '../panel/usageDashboardModel';
+import { buildUsageProviders, type UsageDashboardProvider } from '../panel/usageDashboardModel';
+import { snapshotProviderToDashboardProvider } from '../snapshot/readMachineSnapshots';
+import { KNOWN_PROVIDERS } from '../types';
 
 function provider(overrides: Partial<UsageDashboardProvider> = {}): UsageDashboardProvider {
   return {
@@ -185,6 +187,46 @@ describe('fuel sidebar model', () => {
     });
     assert.deepEqual(filtered.map(item => item.label), ['Codex Work']);
     assert.equal(shared.length, 2, 'shared provider list for other surfaces such as Usage Overview is untouched');
+  });
+
+  it('preserves reset countdowns for imported snapshot sources and Antigravity pools equally', () => {
+    const now = Date.now();
+    const futureReset = Math.floor(now / 1000) + 7_200;
+    const remoteCodex = snapshotProviderToDashboardProvider(
+      {
+        provider: 'codex',
+        sourceLabel: 'Codex Work',
+        sevenDayUsedPercent: 30,
+        fiveHourUsedPercent: 45,
+        sevenDayResetAtEpochSeconds: futureReset + 86_400,
+        fiveHourResetAtEpochSeconds: futureReset,
+        stale: false,
+        source: 'authenticated',
+        sourceConfidence: 'quotaState'
+      },
+      'workstation',
+      false,
+      now - 60_000
+    );
+    const [agyProvider] = buildUsageProviders({
+      states: [{
+        provider: 'antigravity-gemini',
+        sevenDay: { usedPercentage: 8, resetsAtEpochSeconds: futureReset + 86_400, sourceKind: 'authenticated', sourceUpdatedEpochMs: now - 30_000 },
+        fiveHour: { usedPercentage: 7, sourceKind: 'authenticated', sourceUpdatedEpochMs: now - 30_000 },
+        lastUpdatedEpochMs: now - 30_000
+      }],
+      enabledProviders: ['antigravity-gemini'],
+      normalizedSources: {
+        ...KNOWN_PROVIDERS,
+        'antigravity-gemini': { ...KNOWN_PROVIDERS['antigravity-gemini'], enabled: true }
+      }
+    });
+
+    const sidebar = buildFuelSidebarModel([remoteCodex, agyProvider]);
+    assert.match(sidebar.sources[0].windows.find(w => w.key === 'fiveHour')?.resetLabel ?? '', /^in /);
+    assert.ok(sidebar.sources[0].windows.find(w => w.key === 'fiveHour')?.resetIso);
+    assert.match(sidebar.sources[1].windows.find(w => w.key === 'sevenDay')?.resetLabel ?? '', /^in /);
+    assert.equal(sidebar.sources[1].windows.find(w => w.key === 'fiveHour')?.resetLabel, undefined, 'missing reset time is not fabricated');
   });
 });
 

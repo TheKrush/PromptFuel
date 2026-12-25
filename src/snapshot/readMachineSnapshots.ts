@@ -13,7 +13,7 @@ import {
 } from './types';
 import type { UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 import { formatSourceLabel, parsePerWindowReset } from './remoteSourceHelper';
-import { formatCountdown } from '../usageTime';
+import { formatAgeLabel, formatCountdown, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
@@ -582,9 +582,8 @@ function buildSnapshotWindow(
   const available = typeof usedPercent === 'number' && Number.isFinite(usedPercent) && usedPercent >= 0;
   const used = available ? Math.min(usedPercent!, 100) : undefined;
   const remaining = used !== undefined ? Math.max(0, 100 - used) : undefined;
-  const resetIso = typeof resetAtEpochSeconds === 'number' && Number.isFinite(resetAtEpochSeconds) && resetAtEpochSeconds > 0
-    ? new Date(resetAtEpochSeconds * 1000).toISOString()
-    : undefined;
+  const resetIso = formatEpochSecondsToIso(resetAtEpochSeconds);
+  const resetLabel = formatRelativeTime(resetAtEpochSeconds);
 
   return {
     key,
@@ -592,6 +591,7 @@ function buildSnapshotWindow(
     usedPercent: used,
     remainingPercent: remaining,
     level: snapshotLevel(remaining),
+    ...(resetLabel ? { resetLabel } : {}),
     resetIso,
     available: available
   };

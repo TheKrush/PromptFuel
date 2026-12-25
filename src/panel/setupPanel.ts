@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 
 import { logPromptFuel } from '../logger';
 import { buildAgentPageModel } from './agentInstructionsPage';
+import { fuelTabIconPath } from './promptFuelPanel';
 import { applySettingsMessage, buildSettingsPageModel } from './settingsPage';
 
 export type SetupPage = 'agent' | 'settings' | 'onboarding';
@@ -108,7 +109,7 @@ export function registerSetupPanel(context: vscode.ExtensionContext, deps: Setup
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')]
     });
-    panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'assets', 'icon.png');
+    panel.iconPath = fuelTabIconPath(context.extensionUri);
     const listener = panel.webview.onDidReceiveMessage((message: unknown) => {
       void handle(message).catch(error => logPromptFuel('Setup page action failed', error));
     });

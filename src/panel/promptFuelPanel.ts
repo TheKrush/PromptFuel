@@ -48,6 +48,13 @@ export function registerPromptFuelPanelCommands(
   );
 }
 
+export function fuelTabIconPath(extensionUri: vscode.Uri): { light: vscode.Uri; dark: vscode.Uri } {
+  return {
+    light: vscode.Uri.joinPath(extensionUri, 'media', 'tab-fuel-light.svg'),
+    dark: vscode.Uri.joinPath(extensionUri, 'media', 'tab-fuel-dark.svg')
+  };
+}
+
 function openPromptFuelPanel(
   context: vscode.ExtensionContext,
   actions: PromptFuelPanelActions,
@@ -74,7 +81,7 @@ function openPromptFuelPanel(
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')]
     }
   );
-  panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'assets', 'icon.png');
+  panel.iconPath = fuelTabIconPath(context.extensionUri);
 
   const panelMessageHandler = panel.webview.onDidReceiveMessage(
     (message: PromptFuelPanelMessage) => {
