@@ -9,6 +9,8 @@ describe('settings writes', () => {
     assert.ok(!validSettingUpdate('statusBarDensity', 'huge'));
     assert.ok(validSettingUpdate('statusBarCompactShowCredits', true));
     assert.ok(!validSettingUpdate('statusBarCompactShowCredits', 'yes'));
+    assert.ok(validSettingUpdate('bonusFuel.providers', ['openai']));
+    assert.ok(!validSettingUpdate('bonusFuel.providers', ['openai', 'unknown']));
     assert.ok(validSettingUpdate('statusBarCompactShowExtraUsage', false));
     assert.ok(!validSettingUpdate('statusBarCompactShowExtraUsage', 'nope'));
     assert.ok(!validSettingUpdate('refreshIntervalMinutes', 0));
