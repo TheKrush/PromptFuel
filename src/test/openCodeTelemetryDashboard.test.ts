@@ -49,7 +49,6 @@ function okSummary(overrides: Partial<OpenCodeSessionUsageSummary> = {}): OpenCo
     },
     earliestSessionStartEpochMs: now - 86_400_000,
     newestSessionStartEpochMs: now,
-    window: undefined,
     ...overrides
   };
 }

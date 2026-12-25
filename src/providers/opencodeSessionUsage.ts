@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { FUTURE_CLOCK_SKEW_TOLERANCE_MS, isValidEpochMs } from '../usageTime';
+import { isValidEpochMs } from '../usageTime';
 
 // Read-only OpenCode consumption telemetry from the local OpenCode SQLite
 // database (`~/.local/share/opencode/opencode.db`, `OPENCODE_DB` override).
@@ -24,10 +24,6 @@ import { FUTURE_CLOCK_SKEW_TOLERANCE_MS, isValidEpochMs } from '../usageTime';
 //   message-grain source that is separately reviewed and not read here.
 //   Rows with no model information are counted in an explicit
 //   `sessionsWithoutModelInfoCount` bucket instead of disappearing.
-// - Windowed aggregates are keyed by session START time (`session-start`
-//   basis). Sessions that span multiple days are attributed wholly to their
-//   start day, so per-day token precision is not offered; a dashboard must
-//   label these windows as "sessions started since T".
 // - Token components are independent counters. They are never summed into a
 //   single "total tokens" value, no billable-token count is derived, and
 //   cached volume stays distinct from monetary cost.
@@ -94,24 +90,6 @@ SELECT
   MAX(time_created) AS newest_start
 FROM session_v2`;
 
-/**
- * Windowed variant: aggregates over sessions STARTED within
- * [sinceEpochMs, nowEpochMs + skew]. The upper bound keeps corrupt future
- * timestamps from inflating recent windows; a session started before the
- * window is excluded even if it was still running inside it.
- */
-export const OPENCODE_SESSION_WINDOW_SQL = `
-SELECT
-  COUNT(*) AS session_count,
-  SUM(tokens_input) AS input_tokens,
-  SUM(tokens_output) AS output_tokens,
-  SUM(tokens_reasoning) AS reasoning_tokens,
-  SUM(tokens_cache_read) AS cache_read_tokens,
-  SUM(tokens_cache_write) AS cache_write_tokens,
-  SUM(cost) AS reported_cost
-FROM session_v2
-WHERE time_created >= ? AND time_created <= ?`;
-
 /** Fixed safe diagnostic categories; never paths, raw errors, or record contents. */
 export const OPENCODE_UNAVAILABLE_REASONS = [
   'node-sqlite-unavailable',
@@ -135,14 +113,6 @@ export interface OpenCodeSessionUsageTotals {
   reportedCostUsd: number;
 }
 
-export interface OpenCodeSessionUsageWindow {
-  sinceEpochMs: number;
-  /** Window aggregates include only sessions STARTED inside the window. */
-  basis: 'session-start';
-  sessionCount: number;
-  totals: OpenCodeSessionUsageTotals;
-}
-
 export interface OpenCodeSessionUsageSummary {
   status: 'ok';
   observedAtEpochMs: number;
@@ -156,7 +126,6 @@ export interface OpenCodeSessionUsageSummary {
   /** Session START time of the oldest/newest session; undefined when absent or unparseable. */
   earliestSessionStartEpochMs: number | undefined;
   newestSessionStartEpochMs: number | undefined;
-  window: OpenCodeSessionUsageWindow | undefined;
 }
 
 export interface OpenCodeSessionUsageFailure {
@@ -175,10 +144,7 @@ export interface NodeSqliteDatabaseLike {
 }
 
 export interface NodeSqliteModuleLike {
-  /** Current name on every supported runtime observed so far (deprecated alias of Database on newer lines). */
   DatabaseSync?: new (databasePath: string, options?: { readOnly?: boolean }) => NodeSqliteDatabaseLike;
-  /** Newer name for the same class; preferred when both are exported. */
-  Database?: new (databasePath: string, options?: { readOnly?: boolean }) => NodeSqliteDatabaseLike;
 }
 
 export interface ReadOpenCodeSessionUsageOptions {
@@ -190,8 +156,6 @@ export interface ReadOpenCodeSessionUsageOptions {
   sqliteModule?: NodeSqliteModuleLike;
   /** Observability clock; defaults to Date.now(). */
   nowEpochMs?: number;
-  /** Optional cutoff: window aggregates over sessions STARTED at or after this time. */
-  sinceEpochMs?: number;
 }
 
 /** Historical default database location: `~/.local/share/opencode/opencode.db`. */
@@ -225,13 +189,8 @@ function loadNodeSqliteModule(): NodeSqliteModuleLike | undefined {
   }
 }
 
-/** Resolve the database constructor, accepting the current and renamed exports in one place. */
-function resolveSqliteConstructor(override?: NodeSqliteModuleLike): NodeSqliteModuleLike['Database'] | undefined {
-  const mod = override ?? loadNodeSqliteModule();
-  if (!mod) {
-    return undefined;
-  }
-  const constructor = mod.Database ?? mod.DatabaseSync;
+function resolveSqliteConstructor(override?: NodeSqliteModuleLike): NodeSqliteModuleLike['DatabaseSync'] {
+  const constructor = (override ?? loadNodeSqliteModule())?.DatabaseSync;
   return typeof constructor === 'function' ? constructor : undefined;
 }
 
@@ -334,9 +293,6 @@ export function readOpenCodeSessionUsage(options: ReadOpenCodeSessionUsageOption
   if (!isValidEpochMs(nowEpochMs)) {
     throw new TypeError('nowEpochMs must be a valid epoch milliseconds value');
   }
-  if (options.sinceEpochMs !== undefined && !isValidEpochMs(options.sinceEpochMs)) {
-    throw new TypeError('sinceEpochMs must be a valid epoch milliseconds value');
-  }
 
   const constructor = resolveSqliteConstructor(options.sqliteModule);
   if (!constructor) {
@@ -385,23 +341,6 @@ export function readOpenCodeSessionUsage(options: ReadOpenCodeSessionUsageOption
       return failure('unavailable', 'invalid-telemetry-values', nowEpochMs);
     }
 
-    let window: OpenCodeSessionUsageWindow | undefined;
-    if (options.sinceEpochMs !== undefined) {
-      const upperBoundEpochMs = nowEpochMs + FUTURE_CLOCK_SKEW_TOLERANCE_MS;
-      const windowRow = database.prepare(OPENCODE_SESSION_WINDOW_SQL).get(options.sinceEpochMs, upperBoundEpochMs);
-      const windowSessionCount = validCount(readField(windowRow, 'session_count'));
-      const windowTotals = windowSessionCount === 0 ? zeroTotals() : totalsFromRow(windowRow);
-      if (windowSessionCount === undefined || !windowTotals) {
-        return failure('unavailable', 'invalid-telemetry-values', nowEpochMs);
-      }
-      window = {
-        sinceEpochMs: options.sinceEpochMs,
-        basis: 'session-start',
-        sessionCount: windowSessionCount,
-        totals: windowTotals
-      };
-    }
-
     const earliestStart = readField(row, 'earliest_start');
     const newestStart = readField(row, 'newest_start');
 
@@ -415,8 +354,7 @@ export function readOpenCodeSessionUsage(options: ReadOpenCodeSessionUsageOption
       sessionsWithoutModelInfoCount: withoutModelCount,
       totals,
       earliestSessionStartEpochMs: isValidEpochMs(earliestStart) ? earliestStart : undefined,
-      newestSessionStartEpochMs: isValidEpochMs(newestStart) ? newestStart : undefined,
-      window
+      newestSessionStartEpochMs: isValidEpochMs(newestStart) ? newestStart : undefined
     };
   } catch {
     return failure('unavailable', 'database-query-failed', nowEpochMs);

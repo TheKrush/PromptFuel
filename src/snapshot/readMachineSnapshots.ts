@@ -13,11 +13,11 @@ import {
 } from './types';
 import type { UsageDashboardProvider, UsageDashboardWindow } from '../panel/usageDashboardModel';
 import { formatSourceLabel, parsePerWindowReset } from './remoteSourceHelper';
-import { formatAgeLabel, formatCountdown, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
+import { formatCountdown, formatEpochSecondsToIso, formatRelativeTime } from '../usageTime';
 import { quotaLevelForRemaining } from '../display/format';
 import { selectVisibleMeters, type MeterVisibilityPolicy } from '../display/meterVisibility';
 import { archiveToSanitizedHistorySources, validateHistoryArchivePayload } from './historyArchive';
-import { classifyTimestampFreshness } from '../quota/freshness';
+import { classifyTimestampFreshness, IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS } from '../quota/freshness';
 import { creditObservationStale, sanitizeOpenAiCredits } from '../quota/openAiCredits';
 
 export interface SnapshotReaderConfig {
@@ -43,7 +43,6 @@ export interface SnapshotReaderError {
   reason: string;
 }
 
-export const SNAPSHOT_STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 const MAX_READ_FILES = 20;
 const MAX_ARCHIVE_FILES = 240;
 
@@ -340,8 +339,7 @@ function validateSnapshotPayload(obj: unknown): PromptFuelMachineSnapshotV2 | un
 function isStale(generatedAtEpochMs: number, nowEpochMs: number): { stale: boolean; reason?: string } {
   const result = classifyTimestampFreshness(generatedAtEpochMs, {
     kind: 'imported-snapshot',
-    nowEpochMs,
-    futureToleranceMs: 0
+    nowEpochMs
   });
   if (result.status === 'healthy') {
     return { stale: false };
@@ -351,7 +349,7 @@ function isStale(generatedAtEpochMs: number, nowEpochMs: number): { stale: boole
   }
   if (result.reason === 'expired' && result.ageMs !== undefined) {
     const ageMin = Math.round(result.ageMs / 60000);
-    return { stale: true, reason: `Snapshot is ${ageMin} minutes old (threshold: ${SNAPSHOT_STALE_THRESHOLD_MS / 60000} minutes)` };
+    return { stale: true, reason: `Snapshot is ${ageMin} minutes old (threshold: ${IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS / 60000} minutes)` };
   }
   return { stale: true, reason: 'Snapshot timestamp is invalid' };
 }

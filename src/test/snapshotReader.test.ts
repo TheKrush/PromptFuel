@@ -10,9 +10,9 @@ import {
   buildDiscoveredRemoteGroups,
   buildSelectedRemoteSourceProviders,
   buildSanitizedHistorySources,
-  resolveRemoteResetEpoch,
-  SNAPSHOT_STALE_THRESHOLD_MS
+  resolveRemoteResetEpoch
 } from '../snapshot/readMachineSnapshots';
+import { IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS } from '../quota/freshness';
 import {
   parseRemoteSourceId,
   getDisplayAlias,
@@ -329,7 +329,7 @@ describe('snapshotReader', () => {
     });
 
     it('marks stale snapshots based on age threshold', async () => {
-      const staleTime = Date.now() - SNAPSHOT_STALE_THRESHOLD_MS - 60000;
+      const staleTime = Date.now() - IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS - 60000;
       await writeLatest('STALE-latest.json', makeSnapshot({ generatedAtEpochMs: staleTime, machineLabel: 'STALE' }));
 
       const result = await readMachineSnapshots({ readEnabled: true, readPath: tmpDir });
@@ -338,14 +338,24 @@ describe('snapshotReader', () => {
       assert.equal(staleEntry.stale, true);
     });
 
+    it('accepts a writer whose clock runs up to a minute ahead, as every other reading does', async () => {
+      const now = 2_000_000_000_000;
+      for (const [label, aheadMs] of [['A1', 1], ['A59', 59_000], ['A61', 61_000]] as const) {
+        await writeLatest(`${label}-latest.json`, makeSnapshot({ generatedAtEpochMs: now + aheadMs, machineLabel: label }));
+      }
+      const { snapshots } = await readMachineSnapshots({ readEnabled: true, readPath: tmpDir }, now);
+      const stale = Object.fromEntries(snapshots.map(entry => [entry.snapshot.machineLabel, entry.stale]));
+      assert.deepEqual([stale.A1, stale.A59, stale.A61], [false, false, true]);
+    });
+
     it('uses an inclusive two-hour freshness boundary', async () => {
       const fixedNow = 2_000_000_000_000;
       await writeLatest('EXACT-latest.json', makeSnapshot({
-        generatedAtEpochMs: fixedNow - SNAPSHOT_STALE_THRESHOLD_MS,
+        generatedAtEpochMs: fixedNow - IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS,
         machineLabel: 'EXACT'
       }));
       await writeLatest('OVER-latest.json', makeSnapshot({
-        generatedAtEpochMs: fixedNow - SNAPSHOT_STALE_THRESHOLD_MS - 1,
+        generatedAtEpochMs: fixedNow - IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS - 1,
         machineLabel: 'OVER'
       }));
 
@@ -621,7 +631,7 @@ describe('snapshotReader', () => {
         sourceConfidence: 'apiEquivalentEstimate',
         sevenDayUsedPercent: 20,
         fiveHourUsedPercent: 35
-      }, 'vm-source', true, Date.now() - SNAPSHOT_STALE_THRESHOLD_MS - 1);
+      }, 'vm-source', true, Date.now() - IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS - 1);
 
       assert.equal(dp.provider, 'codex');
       assert.equal(dp.stale, true);
@@ -653,7 +663,7 @@ describe('snapshotReader', () => {
 
     it('keeps an old generated snapshot stale despite a recent provider timestamp', () => {
       const snapshot = makeSnapshot({
-        generatedAtEpochMs: Date.now() - SNAPSHOT_STALE_THRESHOLD_MS - 60_000,
+        generatedAtEpochMs: Date.now() - IMPORTED_SNAPSHOT_STALE_THRESHOLD_MS - 60_000,
         providerUsage: [{
           ...makeSnapshot().providerUsage![0],
           stale: false,

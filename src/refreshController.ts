@@ -131,6 +131,8 @@ const latest = {
   claudeUsageHistory: undefined as ClaudeUsageHistory | undefined,
   codexCorrelatedHistory: undefined as CodexCorrelatedHistory | undefined,
   remoteProviderGroups: [] as GroupedRemoteProvider[],
+  /** Every imported source in the snapshot folder, whether or not it is in the configured set. */
+  importedSources: [] as Array<{ id: string; stale: boolean }>,
   selectedRemoteProviders: [] as UsageDashboardProvider[],
   remoteUsage: undefined as RemoteUsageProjection | undefined
 };
@@ -739,6 +741,8 @@ async function performRefresh(options: RefreshOptions, trace: DiagnosticTrace): 
   // Folded machines are hidden as independent sources (snapshots, quota groups, source IDs);
   // their history is counted only through the destination machine.
   const remoteSnapshots = filterFoldedSnapshots(filterSelfSnapshots(readResult.snapshots, cfg.snapshot.machineLabel), folds);
+  latest.importedSources = remoteSnapshots.flatMap(({ snapshot, stale }) =>
+    (snapshot.providerUsage ?? []).map(usage => ({ id: `${snapshot.machineLabel}/${usage.provider}`, stale })));
   latest.remoteProviderGroups = buildDiscoveredRemoteGroups(remoteSnapshots, cfg.sourcesConfigured, cfg.meterVisibility);
   historySupplementContext = {
     machineLabel: cfg.snapshot.machineLabel,

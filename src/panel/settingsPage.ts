@@ -4,7 +4,11 @@ import { getConfig } from '../config';
 import { buildUsageMeterDiscoveryItems } from '../display/meterDiscovery';
 import { getLatestUsageState } from '../refreshController';
 import { KNOWN_PROVIDERS, LOCAL_PROVIDER_IDS } from '../types';
-import { SETTING_KEYS, applySourceUpdate, validSettingUpdate, type RawSources } from './settingsModel';
+import { PROVIDER_LABELS } from '../bonusFuel/evaluate';
+import {
+  SETTING_KEYS, addImportedSource, applyFoldUpdate, applySourceUpdate, removeImportedSource, validSettingUpdate,
+  type RawFolds, type RawSources
+} from './settingsModel';
 
 export interface ImportedSourceSettingsEntry {
   id: string;
@@ -15,8 +19,8 @@ export interface ImportedSourceSettingsEntry {
   sidebar: boolean;
   label: string;
   shortLabel: string;
-  stale: boolean;
-  lastUpdatedIso?: string;
+  /** What the snapshot folder holds for it now. */
+  snapshot: 'fresh' | 'stale' | 'none';
 }
 
 export interface SettingsPageModel {
@@ -24,7 +28,13 @@ export interface SettingsPageModel {
   /** Keys a workspace overrides, so a change here would not take effect in this window. */
   overridden: string[];
   sources: Array<{ id: string; enabled: boolean; statusBar: boolean; sidebar: boolean; label: string; shortLabel: string }>;
+  /** Imported sources in the configured set. */
   importedSources: ImportedSourceSettingsEntry[];
+  /** Found in the snapshot folder but not in the set, so they can only be added. */
+  discoveredSources: Array<{ id: string; stale: boolean }>;
+  /** Which machine's history counts as another's, as stored; `active` is false for an entry the rules ignore. */
+  folds: Array<{ source: string; destination: string; active: boolean }>;
+  announcementProviders: Array<{ id: string; label: string }>;
   meters: Array<{ id: string; label: string; selected: boolean; extra: boolean }>;
 }
 
@@ -41,45 +51,29 @@ export function buildSettingsPageModel(): SettingsPageModel {
   }
   if (vsConfig.inspect('sources')?.workspaceValue !== undefined) overridden.push('sources');
 
-  const importedMap = new Map<string, ImportedSourceSettingsEntry>();
-  for (const group of latestState.remoteProviderGroups) {
-    for (const remote of group.providers) {
-      const machineLabel = remote.machineLabel ?? group.machineLabel;
-      const id = `${machineLabel}/${remote.provider}`;
-      const configured = cfg.normalizedSources[id];
-      importedMap.set(id, {
+  const found = new Map(latestState.importedSources.map(source => [source.id, source]));
+  const importedSources = Object.entries(cfg.normalizedSources)
+    .filter(([id]) => !LOCAL_PROVIDER_IDS.has(id))
+    .map(([id, entry]): ImportedSourceSettingsEntry => {
+      const slash = id.indexOf('/');
+      const snapshot = found.get(id);
+      return {
         id,
-        machineLabel,
-        provider: remote.provider,
-        enabled: configured ? configured.enabled : true,
-        statusBar: configured ? configured.statusBar : true,
-        sidebar: configured?.sidebar ?? true,
-        label: configured?.label || remote.label || id,
-        shortLabel: configured?.shortLabel || id.charAt(0).toUpperCase(),
-        stale: group.stale || remote.stale,
-        ...(remote.lastUpdatedIso ? { lastUpdatedIso: remote.lastUpdatedIso } : {})
-      });
-    }
-  }
-  for (const [id, entry] of Object.entries(cfg.normalizedSources)) {
-    if (LOCAL_PROVIDER_IDS.has(id) || importedMap.has(id)) {
-      continue;
-    }
-    const slash = id.indexOf('/');
-    const machineLabel = slash > 0 ? id.slice(0, slash) : id;
-    const provider = slash > 0 ? id.slice(slash + 1) : 'codex';
-    importedMap.set(id, {
-      id,
-      machineLabel,
-      provider,
-      enabled: entry.enabled,
-      statusBar: entry.statusBar,
-      sidebar: entry.sidebar ?? true,
-      label: entry.label,
-      shortLabel: entry.shortLabel,
-      stale: true
+        machineLabel: slash > 0 ? id.slice(0, slash) : id,
+        provider: slash > 0 ? id.slice(slash + 1) : '',
+        enabled: entry.enabled,
+        statusBar: entry.statusBar,
+        sidebar: entry.sidebar ?? true,
+        label: entry.label,
+        shortLabel: entry.shortLabel,
+        snapshot: !snapshot ? 'none' : snapshot.stale ? 'stale' : 'fresh'
+      };
     });
-  }
+  const folds = Object.entries(storedFolds() ?? {}).map(([source, destination]) => ({
+    source,
+    destination: String(destination),
+    active: cfg.snapshot.foldedMachines.has(source.trim())
+  }));
 
   return {
     values,
@@ -90,22 +84,42 @@ export function buildSettingsPageModel(): SettingsPageModel {
         ? { id, enabled: entry.enabled, statusBar: entry.statusBar, sidebar: entry.sidebar ?? true, label: entry.label, shortLabel: entry.shortLabel }
         : { id, ...KNOWN_PROVIDERS[id], sidebar: KNOWN_PROVIDERS[id].sidebar ?? true, enabled: false };
     }),
-    importedSources: Array.from(importedMap.values()).sort((a, b) => a.id.localeCompare(b.id)),
+    importedSources: importedSources.sort((a, b) => a.id.localeCompare(b.id)),
+    discoveredSources: [...found.values()]
+      .filter(source => !cfg.normalizedSources[source.id])
+      .map(({ id, stale }) => ({ id, stale }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    folds,
+    announcementProviders: Object.entries(PROVIDER_LABELS).map(([id, label]) => ({ id, label })),
     meters: buildUsageMeterDiscoveryItems(latestState.providerStates, cfg.meterVisibility)
       .map(item => ({ id: item.id, label: `${item.provider}: ${item.label}`, selected: item.visible, extra: item.category === 'extraUsage' }))
   };
 }
 
+function storedFolds(): RawFolds | undefined {
+  const stored = vscode.workspace.getConfiguration('promptFuel').inspect<unknown>('snapshot.foldedMachines')?.globalValue;
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as RawFolds : undefined;
+}
+
 /** Writes one validated user-level setting. Returns false for anything outside the allowlist. */
 export async function applySettingsMessage(message: Record<string, unknown>): Promise<boolean> {
   const vsConfig = vscode.workspace.getConfiguration('promptFuel');
-  if (message.command === 'setSource') {
-    const next = applySourceUpdate(vsConfig.inspect<RawSources>('sources')?.globalValue, message.id, message.field, message.value);
-    if (!next) return false;
-    await vsConfig.update('sources', next, vscode.ConfigurationTarget.Global);
+  const write = async (key: string, value: unknown): Promise<boolean> => {
+    if (value === undefined) return false;
+    await vsConfig.update(key, value, vscode.ConfigurationTarget.Global);
     return true;
+  };
+  const sources = () => vsConfig.inspect<RawSources>('sources')?.globalValue;
+  switch (message.command) {
+    case 'setSource':
+      return write('sources', applySourceUpdate(sources(), message.id, message.field, message.value));
+    case 'addSource':
+      return write('sources', addImportedSource(sources(), message.id));
+    case 'removeSource':
+      return write('sources', removeImportedSource(sources(), message.id));
+    case 'setFold':
+      return write('snapshot.foldedMachines', applyFoldUpdate(storedFolds(), message.source, message.destination, getConfig().snapshot.machineLabel));
+    default:
+      return validSettingUpdate(message.key, message.value) ? write(message.key, message.value) : false;
   }
-  if (!validSettingUpdate(message.key, message.value)) return false;
-  await vsConfig.update(message.key, message.value, vscode.ConfigurationTarget.Global);
-  return true;
 }

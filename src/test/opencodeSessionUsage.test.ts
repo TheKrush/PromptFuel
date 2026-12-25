@@ -6,7 +6,6 @@ import * as path from 'node:path';
 import {
   OPENCODE_SESSION_AGGREGATE_SQL,
   OPENCODE_SESSION_TABLE,
-  OPENCODE_SESSION_WINDOW_SQL,
   OPENCODE_UNAVAILABLE_REASONS,
   type NodeSqliteModuleLike,
   readOpenCodeSessionUsage,
@@ -24,8 +23,8 @@ const nodeSqlite: NodeSqliteModuleLike | undefined = (() => {
     return undefined;
   }
 })();
-const haveSqlite = Boolean(nodeSqlite?.Database ?? nodeSqlite?.DatabaseSync);
-const sqliteCtor = nodeSqlite?.Database ?? nodeSqlite?.DatabaseSync;
+const haveSqlite = Boolean(nodeSqlite?.DatabaseSync);
+const sqliteCtor = nodeSqlite?.DatabaseSync;
 const SQLITE_SKIP = haveSqlite ? false : 'node:sqlite is unavailable in this runtime';
 
 const NOW = 1_790_000_000_000;
@@ -344,7 +343,7 @@ describe('OpenCode session usage reader (D1)', () => {
 
     it('returns real zeros for an empty session table', { skip: SQLITE_SKIP }, () => {
       const dbPath = createFixture('empty', { rows: [] });
-      const result = readOpenCodeSessionUsage({ databasePath: dbPath, sinceEpochMs: NOW - DAY_MS, nowEpochMs: NOW });
+      const result = readOpenCodeSessionUsage({ databasePath: dbPath, nowEpochMs: NOW });
       assert.equal(result.status, 'ok');
       if (result.status !== 'ok') {
         return;
@@ -354,8 +353,6 @@ describe('OpenCode session usage reader (D1)', () => {
       assert.equal(result.totals.reportedCostUsd, 0);
       assert.equal(result.earliestSessionStartEpochMs, undefined);
       assert.equal(result.newestSessionStartEpochMs, undefined);
-      assert.equal(result.window?.sessionCount, 0);
-      assert.equal(result.window?.totals.inputTokens, 0);
     });
 
     it('fails safe on invalid numeric telemetry', { skip: SQLITE_SKIP }, () => {
@@ -366,15 +363,14 @@ describe('OpenCode session usage reader (D1)', () => {
     });
   });
 
-  describe('timestamp and window semantics', () => {
-    it('validates caller-supplied cutoffs with the shared B1 validation', () => {
+  describe('timestamp semantics', () => {
+    it('rejects an invalid observation time', () => {
       for (const bad of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY, 9e15]) {
-        assert.throws(() => readOpenCodeSessionUsage({ databasePath: 'unused', sinceEpochMs: bad, sqliteModule: {}, nowEpochMs: NOW }), TypeError);
         assert.throws(() => readOpenCodeSessionUsage({ databasePath: 'unused', sqliteModule: {}, nowEpochMs: bad }), TypeError);
       }
     });
 
-    it('keys windows by session start and bounds them against future timestamps', { skip: SQLITE_SKIP }, () => {
+    it('counts every recorded session, whatever its timestamp', { skip: SQLITE_SKIP }, () => {
       const dbPath = createFixture('window', {
         rows: [
           { id: 'old-spanning', timeCreated: NOW - 3 * DAY_MS, input: 999 },
@@ -382,15 +378,12 @@ describe('OpenCode session usage reader (D1)', () => {
           { id: 'future-clock', timeCreated: NOW + 10 * DAY_MS, input: 5000 }
         ]
       });
-      const result = readOpenCodeSessionUsage({ databasePath: dbPath, sinceEpochMs: NOW - DAY_MS, nowEpochMs: NOW });
+      const result = readOpenCodeSessionUsage({ databasePath: dbPath, nowEpochMs: NOW });
       assert.equal(result.status, 'ok');
       if (result.status !== 'ok') {
         return;
       }
       assert.equal(result.totals.inputTokens, 6099, 'lifetime totals count recorded consumption regardless of timestamp sanity');
-      assert.equal(result.window?.basis, 'session-start');
-      assert.equal(result.window?.sessionCount, 1, 'only the session STARTED inside the window is counted');
-      assert.equal(result.window?.totals.inputTokens, 100, 'a session spanning the window boundary is not partial-counted');
       assert.equal(result.newestSessionStartEpochMs, NOW + 10 * DAY_MS, 'range metadata reports the recorded maximum without clamping');
     });
 
@@ -401,7 +394,7 @@ describe('OpenCode session usage reader (D1)', () => {
           { id: 'fine', timeCreated: NOW, input: 3 }
         ]
       });
-      const result = readOpenCodeSessionUsage({ databasePath: dbPath, sinceEpochMs: NOW - DAY_MS, nowEpochMs: NOW });
+      const result = readOpenCodeSessionUsage({ databasePath: dbPath, nowEpochMs: NOW });
       assert.equal(result.status, 'ok');
       if (result.status !== 'ok') {
         return;
@@ -409,8 +402,6 @@ describe('OpenCode session usage reader (D1)', () => {
       assert.equal(result.totals.inputTokens, 10);
       assert.equal(result.earliestSessionStartEpochMs, undefined, 'the corrupt minimum is not exposed as valid metadata');
       assert.equal(result.newestSessionStartEpochMs, NOW);
-      assert.equal(result.window?.sessionCount, 1, 'the corrupt-timestamp session is excluded from the window');
-      assert.equal(result.window?.totals.inputTokens, 3);
     });
   });
 
@@ -473,7 +464,7 @@ describe('OpenCode session usage reader (D1)', () => {
 
   describe('query allowlist and privacy invariants', () => {
     it('queries only session_v2 aggregate columns', () => {
-      for (const sql of [OPENCODE_SESSION_AGGREGATE_SQL, OPENCODE_SESSION_WINDOW_SQL]) {
+      for (const sql of [OPENCODE_SESSION_AGGREGATE_SQL]) {
         assert.ok(sql.includes(`FROM ${OPENCODE_SESSION_TABLE}`), 'aggregate SQL targets the authoritative table');
         assert.doesNotMatch(sql, /FROM\s+session\b(?!_v2)/, 'the migrated legacy table is never queried');
         for (const forbidden of ['title', 'directory', 'project_id', 'metadata', 'json_extract', 'sqlite_master', 'session_message', 'session_part', 'account', 'credential']) {

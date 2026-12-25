@@ -38,9 +38,9 @@ function buildHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
 }
 
 export function registerSetupPanel(context: vscode.ExtensionContext, deps: SetupPanelDeps): void {
-  const send = async (page: SetupPage, draft?: unknown, kind: 'render' | 'update' = 'render') => {
+  const send = async (page: SetupPage, draft?: unknown, kind: 'render' | 'update' = 'render', rejected = false) => {
     const model = page === 'agent' ? await buildAgentPageModel(context, draft) : buildSettingsPageModel();
-    await panel?.webview.postMessage({ command: kind, page, model });
+    await panel?.webview.postMessage({ command: kind, page, model, ...(rejected ? { rejected } : {}) });
   };
 
   const handle = async (message: unknown) => {
@@ -49,10 +49,14 @@ export function registerSetupPanel(context: vscode.ExtensionContext, deps: Setup
     switch (command) {
       case 'setSetting':
       case 'setSource':
-        // An invalid value is ignored and the page is redrawn with what is actually stored.
-        await applySettingsMessage(message as Record<string, unknown>);
-        await send(currentPage);
+      case 'addSource':
+      case 'removeSource':
+      case 'setFold': {
+        // The page is redrawn with what is actually stored, and says so when a change was refused.
+        const saved = await applySettingsMessage(message as Record<string, unknown>);
+        await send(currentPage, undefined, 'render', !saved);
         break;
+      }
       case 'goto':
         if (isSetupPage((message as { page?: unknown }).page)) open((message as { page: SetupPage }).page);
         break;

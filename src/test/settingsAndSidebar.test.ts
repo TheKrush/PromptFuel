@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { applySourceUpdate, shouldOfferOnboarding, validSettingUpdate } from '../panel/settingsModel';
+import { addImportedSource, applySourceUpdate, removeImportedSource, shouldOfferOnboarding, validSettingUpdate } from '../panel/settingsModel';
 
 describe('settings writes', () => {
   it('accepts only allowlisted keys with valid values', () => {
@@ -39,17 +39,25 @@ describe('settings writes', () => {
     assert.ok(!validSettingUpdate('sidebarShowSourceTags', 'no'));
   });
 
-  it('supports opting into Antigravity pools and editing imported source preferences without mutating snapshots', () => {
+  it('supports opting into Antigravity pools, and adding, editing and removing imported sources', () => {
     const enabledGemini = applySourceUpdate(undefined, 'antigravity-gemini', 'enabled', true);
     assert.equal(enabledGemini?.['antigravity-gemini'].enabled, true);
     assert.equal(enabledGemini?.['antigravity-claude-gpt'].enabled, false, 'pools remain independently opt-in');
 
-    const imported = applySourceUpdate({ claude: { enabled: true }, codex: { enabled: true } }, 'workstation/codex', 'label', 'Codex Work');
-    assert.equal(imported?.['workstation/codex'].label, 'Codex Work');
-    assert.equal(imported?.['workstation/codex'].enabled, true);
-    assert.equal(applySourceUpdate(undefined, '../codex', 'enabled', false), undefined);
-    assert.equal(applySourceUpdate(undefined, 'workstation/other', 'enabled', false), undefined);
-    assert.equal(applySourceUpdate(undefined, 'other', 'enabled', true), undefined);
+    const added = addImportedSource({ claude: { enabled: true }, codex: { enabled: true } }, 'workstation/codex')!;
+    assert.deepEqual(added['workstation/codex'], { enabled: true, label: 'workstation/codex', shortLabel: 'WX', statusBar: true, sidebar: true });
+    assert.equal(addImportedSource(added, 'workstation/codex'), undefined, 'an existing source is not reset');
+    assert.equal(addImportedSource(added, 'web/codex')!['web/codex'].shortLabel, 'WX2');
+    assert.equal(applySourceUpdate(added, 'workstation/codex', 'label', 'Codex Work')!['workstation/codex'].label, 'Codex Work');
+    assert.equal(applySourceUpdate({ claude: { enabled: true } }, 'workstation/codex', 'sidebar', false), undefined, 'editing a field never adds a source');
+    for (const id of ['../codex', 'workstation/other', 'other', '__proto__', 'constructor', 7]) {
+      assert.equal(addImportedSource(undefined, id), undefined, String(id));
+      assert.equal(applySourceUpdate(undefined, id, 'enabled', true), undefined, String(id));
+      assert.equal(removeImportedSource(added, id), undefined, String(id));
+    }
+    assert.equal(removeImportedSource(added, 'claude'), undefined, 'a local source can only be turned off');
+    const removed = removeImportedSource({ 'workstation/codex': { enabled: true } }, 'workstation/codex')!;
+    assert.equal(removed.claude.enabled, false, 'removing the last entry does not turn the defaults back on');
   });
 
   it('offers onboarding only to a brand new install', () => {

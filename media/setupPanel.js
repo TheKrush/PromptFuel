@@ -4,7 +4,7 @@
   // @ts-ignore provided by the VS Code webview host
   const vscode = acquireVsCodeApi();
   const root = /** @type {HTMLElement} */ (document.getElementById('page'));
-  const pages = /** @type {Record<string, {render: (model: any) => void, update?: (model: any) => void}>} */ ({});
+  const pages = /** @type {Record<string, {render: (model: any, rejected?: boolean) => void, update?: (model: any) => void}>} */ ({});
 
   /** Text is always set through textContent; no model value is parsed as HTML. */
   function el(tag, props, ...children) {
@@ -152,8 +152,10 @@
     ...model.sources.map(sourceRow),
     note('Antigravity pools are opt-in and share one Windows-native agy.exe CLI check when either pool is enabled.')
   ];
+  const SNAPSHOT_STATE = { fresh: 'up to date', stale: 'old snapshot', none: 'no snapshot found' };
   const importedSourceControls = model => {
-    const imported = model.importedSources || [];
+    const imported = model.importedSources;
+    const discovered = model.discoveredSources;
     const machineInput = el('input', { type: 'text', placeholder: 'machine-label' });
     const providerSelect = select([['codex', 'Codex'], ['claude', 'Claude']], 'codex', () => {});
     const addError = el('div', { class: 'error', role: 'alert' });
@@ -168,18 +170,22 @@
           return;
         }
         addError.textContent = '';
-        post('setSource', { id: machine + '/' + provider, field: 'enabled', value: true });
+        post('addSource', { id: machine + '/' + provider });
       }, true));
-    const list = imported.length
-      ? imported.map(source => el('div', {},
-        el('p', { class: 'muted', text: 'Imported source: ' + source.id + ' (' + (source.stale ? 'stale' : 'fresh') + ')' }),
-        sourceRow(source)))
-      : [note('No imported snapshot sources discovered yet. Set a Shared snapshot folder below to discover remote machines automatically, or pre-configure a machine/provider entry here.')];
+    const list = imported.map(source => el('div', {},
+      el('p', { class: 'muted', text: 'Imported source: ' + source.id + ' (' + SNAPSHOT_STATE[source.snapshot] + ')' }),
+      sourceRow(source),
+      el('div', { class: 'row' }, button('Remove ' + source.id, () => post('removeSource', { id: source.id }), true))));
+    const found = discovered.map(source => el('div', { class: 'row' },
+      el('span', { text: 'Found: ' + source.id + (source.stale ? ' (old snapshot)' : '') }),
+      button('Add ' + source.id, () => post('addSource', { id: source.id }), true)));
     return [
       ...list,
+      ...(found.length ? [...found, note('Found sources are not in your status bar or Fuel sidebar. Once you change anything under Local or Imported sources, the dashboard also shows only the sources you have added.')] : []),
+      ...(list.length || found.length ? [] : [note('No imported sources yet. Set a Shared snapshot folder below to find other machines, or add one here in advance.')]),
       addRow,
       addError,
-      note('Hiding or disabling an imported source updates local presentation only and never modifies or deletes snapshot files.')
+      note('Hiding, disabling or removing an imported source changes this display only. Snapshot files are never changed or deleted.')
     ];
   };
   const refreshControls = model => [
@@ -198,6 +204,38 @@
     settingToggle(model, 'bonusFuel.enabled', 'Enable Bonus Fuel'),
     settingToggle(model, 'bonusFuel.notifications', 'Popup alerts for announcements and expiry reminders')
   ];
+  const bonusDetailControls = model => {
+    const followed = model.values['bonusFuel.providers'] || [];
+    const save = control('bonusFuel.providers');
+    const days = el('input', {
+      type: 'text', value: (model.values['bonusFuel.expiryReminderDays'] || []).join(', '),
+      on: { change: event => control('bonusFuel.expiryReminderDays')(
+        event.target.value.split(',').map(part => part.trim()).filter(Boolean).map(Number)) }
+    });
+    return [
+      el('p', { text: 'Follow announcements from' }),
+      ...model.announcementProviders.map(provider => toggle(followed.includes(provider.id), provider.label, value =>
+        save(value ? [...followed, provider.id] : followed.filter(id => id !== provider.id)))),
+      note('With none selected, PromptFuel follows the providers that are on under Local sources.'),
+      el('div', { class: 'row' },
+        settingInput(model, 'bonusFuel.intervalMinutes', 'Check every (minutes, 15 or more)', 'number'),
+        field('Remind me this many days before an offer expires', days)),
+      note('Separate several days with commas. Leave it empty for no reminders.')
+    ];
+  };
+  const foldControls = model => {
+    const source = el('input', { type: 'text', placeholder: 'laptop' });
+    const destination = el('input', { type: 'text', placeholder: 'desktop' });
+    return [
+      note('If several machines use the same accounts, count the history of one as part of another. Snapshot files and archives are not changed.'),
+      ...model.folds.map(fold => el('div', { class: 'row' },
+        el('span', { text: fold.source + ' counts as ' + fold.destination + (fold.active ? '' : ' (ignored: it conflicts with another entry or names this machine)') }),
+        button('Stop counting ' + fold.source, () => post('setFold', { source: fold.source }), true))),
+      el('div', { class: 'row' }, field('History of', source), field('Counts as', destination),
+        button('Combine history', () => post('setFold', { source: source.value.trim(), destination: destination.value.trim() }), true)),
+      note('A machine can be combined into another only once, a target cannot itself be combined, and this machine always keeps its own history.')
+    ];
+  };
 
   const opencodeControls = model => [
     note('Aggregate session consumption recorded by OpenCode, read-only from its local database. No credentials or conversation content are accessed, and OpenCode usage is never added to Claude, Codex, or Antigravity subscription totals.'),
@@ -220,23 +258,25 @@
   const section = (title, ...children) => [el('h2', { text: title }), ...children.flat()];
 
   pages.settings = {
-    render(model) {
+    render(model, rejected) {
       root.replaceChildren(
         el('h1', { text: 'PromptFuel Settings' }),
         note('Changes are saved to your user settings.'),
+        rejected ? el('div', { class: 'banner', role: 'alert', text: 'That change was not saved because the value is not allowed. The page shows what is stored.' }) : '',
         model.overridden.length ? el('div', { class: 'banner', text: 'This workspace overrides: ' + model.overridden.join(', ') + '.' }) : '',
         ...section('Status bar and display', statusBarControls(model)),
         ...section('Local sources', sourceControls(model)),
         ...section('Imported sources', importedSourceControls(model)),
         ...section('Refresh', refreshControls(model)),
         ...section('Refill notifications', refillControls(model)),
-        ...section('Bonus Fuel', bonusControls(model)),
+        ...section('Bonus Fuel', bonusControls(model), bonusDetailControls(model)),
         ...section('OpenCode telemetry', opencodeControls(model)),
         ...section('Usage meters', meterControls(model)),
         ...section('Snapshots and environments',
           settingToggle(model, 'snapshot.enabled', 'Write snapshots (including the compact file for agents)'),
           el('div', { class: 'row' }, settingInput(model, 'snapshot.machineLabel', 'Machine label', 'text'), settingInput(model, 'snapshot.path', 'Shared snapshot folder', 'text')),
           el('div', { class: 'row' }, button('Generate Agent Instructions...', () => post('goto', { page: 'agent' })))),
+        ...section('Combined machine history', foldControls(model)),
         ...section('Privacy',
           note('PromptFuel reads aggregate usage metadata only, stores no secrets and sends no telemetry.'),
           el('div', { class: 'row' }, button('Advanced settings (JSON)', () => post('openJsonSettings'), true)))
@@ -280,7 +320,7 @@
     const page = pages[message.page];
     if (!page) return;
     if (message.command === 'update' && page.update) page.update(message.model);
-    else if (message.command === 'render') page.render(message.model);
+    else if (message.command === 'render') page.render(message.model, message.rejected === true);
   });
   post('ready');
 })();
