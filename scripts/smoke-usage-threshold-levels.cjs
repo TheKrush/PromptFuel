@@ -45,7 +45,10 @@ function main() {
     assert.equal(quotaLevelForRemaining(testCase.remaining), testCase.level, `${testCase.remaining}% remaining resolves expected dot level`);
     assert.equal(window.level, testCase.level, `${testCase.remaining}% remaining dashboard window reuses dot level`);
     page.show(model);
-    assert.ok(page.html().includes(`usage-progress-fill level-${testCase.level}`), `${testCase.remaining}% remaining colors its bar`);
+    for (const tab of ['overview', 'claude']) {
+      page.open(tab);
+      assert.ok(page.html().includes(`usage-progress-fill level-${testCase.level}`), `${testCase.remaining}% remaining colors its bar on the ${tab} tab`);
+    }
   }
 
   // Snapshot-derived providers use the same level scale
