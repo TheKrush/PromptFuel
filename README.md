@@ -93,9 +93,11 @@ Break down usage by provider and model, with token share, estimated API-equivale
 
 ### Refills & Bonus Fuel
 
+The Bonus Fuel tab displays only the non-empty buckets currently present in the QuotaResets feed (`Potentially available`, `Check availability` when eligibility or expiration is not fully stated in the public feed, or `Upcoming`, with `History` and `Dismissed` sections collapsed when present).
+
 ![PromptFuel Refills tab: upcoming resets across local Claude, Codex, Antigravity pools and imported laptop schedules, plus observed live Claude and Codex refills with used percentages before and after](docs/images/promptfuel-refills.png)
 
-![PromptFuel Bonus Fuel tab: opt-in public quota reset and promotional allowance announcements from QuotaResets, grouped into potentially available and to-be-checked items](docs/images/promptfuel-bonus-fuel.png)
+![PromptFuel Bonus Fuel tab: opt-in public quota reset announcement from QuotaResets listed under Check availability when eligibility must be verified directly on the user's account](docs/images/promptfuel-bonus-fuel.png)
 
 ### Settings
 
