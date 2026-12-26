@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (Pending review)
+## 1.1.0
 
 **New:**
 
@@ -33,7 +33,9 @@
 
 **Known limitations:**
 
-* Antigravity has live allowances only, without usage history.
+* Antigravity has live allowances only (Windows only), without usage history or confirmed refill observations.
+* Confirmed refill observations and notifications cover live local Claude and Codex readings only; Antigravity pools and imported snapshots show scheduled reset times only.
+* Bonus Fuel reads public announcements from QuotaResets when enabled and does not inspect local account telemetry or Antigravity state.
 * OpenCode totals have no daily or per-model breakdown and need a VS Code version that includes `node:sqlite`.
 * If a machine runs an older PromptFuel under the same label, that version's snapshots leave the Antigravity pools out until the newer one writes again.
 
