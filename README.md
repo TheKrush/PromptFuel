@@ -23,7 +23,7 @@ PromptFuel works with Claude and Codex accounts you are already signed in to, an
 - **Codex and Claude live quota support** - PromptFuel can attempt live quota reads for configured providers from existing provider auth state.
 - **Safe stale states** - when a live quota refresh fails after a prior success, PromptFuel can show cached/stale quota instead of raw errors, and says why the refresh failed: for example an expired sign-in, missing credentials, a rate limit or a network problem.
 - **Local history secondary** - local Claude and Codex aggregate history remains visible in the dashboard and tooltip, but does not replace live quota as the primary status.
-- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, OpenAI Analytics, Refills, and Bonus Fuel tabs, showing provider tabs only for enabled sources. Provider tabs and overview cards show Codex credit balances with the balance's own observed time (marked stale when old), independent of quota freshness. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source for data and shows an unavailable state otherwise.
+- **Dashboard tabs** - the dashboard includes Overview, Claude, Codex, Antigravity, OpenAI Analytics, OpenCode, Refills, and Bonus Fuel tabs, showing optional provider and consumption tabs only when their sources or settings are enabled. Provider tabs and overview cards show Codex credit balances with the balance's own observed time (marked stale when old), independent of quota freshness. The OpenAI Analytics tab shows provider-reported ChatGPT analytics separately from local session totals; it needs the Codex source for data and shows an unavailable state otherwise.
 - **Combined dashboard usage by default** - Overview uses local history plus compatible machine snapshots when snapshot reading is enabled.
 - **Range-driven history** - the History range controls the chart, summary cards, usage distribution, and model distribution below it.
 - **Machine snapshots** - write a sanitized machine snapshot locally, optionally copy it to a shared snapshot folder, and read compatible snapshots from that folder.
@@ -45,7 +45,7 @@ Screenshots use the default dark theme and made-up demo data.
 
 Remaining allowance and reset times per source, then today's usage and the token trend.
 
-![PromptFuel dashboard Overview tab: next refill and latest observed refill; remaining-allowance gauges with reset times for Claude, Codex, Claude laptop and Codex laptop; today's messages, tokens and API-equivalent estimate; a one-month token trend chart](docs/images/promptfuel-dashboard-overview.png)
+![PromptFuel dashboard Overview tab: next refill and latest observed refill; remaining-allowance gauges with reset times for local Claude, Codex, Antigravity Gemini and Claude/GPT pools, plus imported laptop sources; today's messages, tokens and API-equivalent estimate; and a one-month token trend chart](docs/images/promptfuel-dashboard-overview.png)
 
 ### Status bar quota monitor
 
@@ -73,19 +73,33 @@ The Fuel view is a persistent monitoring surface for every enabled local and imp
 
 Sources follow `promptFuel.sources` order and labels; a source hidden from the status bar with its `statusBar` field still appears in the sidebar, because that setting controls status bar presentation only. Each source also has an independent `sidebar` field for Fuel sidebar visibility, and the local/imported tag can be hidden for all sources with `promptFuel.sidebarShowSourceTags` (on by default). The Extra usage row is labeled `Extra` to fit narrow layouts, with the full description on hover. The sidebar renders from the same shared state as the status bar and dashboard: opening or revealing it never triggers a provider request, and updates arrive through the normal refresh pipeline. Expansion preferences persist across hides, reopens, and VS Code reloads. The footer keeps Refresh, Dashboard, and Settings actions one click away — Settings opens the graphical PromptFuel settings page — and the status bar click action is configurable with `promptFuel.statusBarClickAction`.
 
+![PromptFuel Fuel sidebar: collapsible remaining-allowance groups with progress bars, countdowns, local and imported tags, Claude Extra usage and Codex credit balance across Claude, Codex, Antigravity pools and imported laptop sources](docs/images/promptfuel-fuel-sidebar.png)
+
+### Antigravity & OpenCode tabs
+
+When `antigravity-gemini` or `antigravity-claude-gpt` is enabled on Windows, the Antigravity tab shows live 5-hour and weekly allowance pools from the local Antigravity CLI alongside any imported Antigravity pool snapshots, kept separate from direct Claude and Codex subscriptions.
+
+![PromptFuel Antigravity tab: live local AGY Gemini and AGY Claude/GPT 5-hour and 7-day allowance cards alongside an imported AGY Gemini laptop pool card](docs/images/promptfuel-antigravity.png)
+
+When `promptFuel.opencode.enabled` is turned on, the OpenCode tab shows read-only aggregate session, token, and recorded-cost totals from the local OpenCode SQLite database (`node:sqlite`), without mixing those totals into subscription allowances or machine snapshots.
+
+![PromptFuel OpenCode tab: read-only aggregate session counts, input/output/reasoning/cache token totals, recorded cost and observation range from the local OpenCode SQLite database](docs/images/promptfuel-opencode.png)
+
 ### Model distribution
 
 Break down usage by provider and model, with token share, estimated API-equivalent cost, and configured rate-per-1M values.
 
 ![PromptFuel model distribution chart and table: provider, model, tokens, share, estimated API cost and rate per 1M for five Claude and Codex models](docs/images/promptfuel-model-distribution.png)
 
-### Refills
+### Refills & Bonus Fuel
 
-![PromptFuel Refills tab: upcoming resets marked as not yet confirmed, including imported schedules; observed refills with the used percentage before and after; 5-hour and weekly alerts off](docs/images/promptfuel-refills.png)
+![PromptFuel Refills tab: upcoming resets across local Claude, Codex, Antigravity pools and imported laptop schedules, plus observed live Claude and Codex refills with used percentages before and after](docs/images/promptfuel-refills.png)
+
+![PromptFuel Bonus Fuel tab: opt-in public quota reset and promotional allowance announcements from QuotaResets, grouped into potentially available and to-be-checked items](docs/images/promptfuel-bonus-fuel.png)
 
 ### Settings
 
-![PromptFuel Settings page: status bar density, week start, sources, refresh interval, refill notifications, Bonus Fuel (off), usage meters, snapshot options and privacy note](docs/images/promptfuel-settings.png)
+![PromptFuel Settings page: status bar density and compact suffixes, separate local and imported source controls with shared-folder discovery, refresh interval, refill thresholds, Bonus Fuel feed settings, OpenCode telemetry toggle, snapshot sharing, machine-history folding and privacy summary](docs/images/promptfuel-settings.png)
 
 ### Agent Instructions
 
@@ -175,7 +189,9 @@ Two further commands, `promptFuel.bonusFuel.getNotificationOwnership` and `promp
 
 ## Refills
 
-A refill is recorded only when a live reading from the provider confirms it; cached, local-session and imported values never do. A reset time that has passed is shown as due until then. Imported machines show schedules only. Notifications are off by default (`promptFuel.refills.notifyFiveHour`, `promptFuel.refills.notifySevenDay`) and can be muted per window from the Refills tab.
+A refill is recorded only when a live reading from Claude or Codex confirms it; cached, local-session, Antigravity, and imported values never do. A reset time that has passed is shown as due until a live reading confirms the new window. Antigravity pools and imported machines show scheduled reset times only. Notifications are off by default (`promptFuel.refills.notifyFiveHour`, `promptFuel.refills.notifySevenDay`) and can be muted per window from the Refills tab.
+
+Bonus Fuel is a separate opt-in public announcement feed from QuotaResets (`promptFuel.bonusFuel.enabled`, off by default). It never reads local account telemetry or Antigravity state; when `promptFuel.bonusFuel.providers` is empty, it follows whichever of OpenAI Codex and Anthropic Claude are enabled in `promptFuel.sources` (select Google Gemini or other feed providers explicitly in Settings or `promptFuel.bonusFuel.providers`).
 
 ## Agents and other tools
 
@@ -284,8 +300,9 @@ Before replacing a previously imported archive file with an updated export, run 
 
 - Live quota can be unavailable when provider quota data, provider auth state, or provider endpoints are unavailable.
 - PromptFuel does not include its own provider sign-in flow.
-- Antigravity is supported on Windows only, shows live allowances only, and has no usage history.
-- OpenCode totals cover everything recorded so far, without a daily or per-model breakdown.
+- Antigravity is supported on Windows only, shows live allowances and scheduled reset times only, and has no usage history or confirmed refill detection.
+- OpenCode totals cover everything recorded so far in the local SQLite database (`node:sqlite`), without a daily or per-model breakdown, and are not exported in machine snapshots.
+- Separate Claude Code directories via `CLAUDE_CONFIG_DIR` remain experimental (validated with isolated synthetic directories; simultaneous live accounts have not yet been tested).
 - Additional providers, in-dashboard snapshot upload, and Marketplace publish automation are not supported.
 - Snapshot files are read from `promptFuel.snapshot.path`; there is no in-dashboard upload flow yet.
 - Local history and snapshots are aggregate-only and may not include every provider-side detail.
@@ -405,9 +422,9 @@ Launch Extension Development Host from VS Code's Run & Debug panel (`F5`), or:
 code --extensionDevelopmentPath=.
 ```
 
-## Marketplace
+## Releases and Marketplace
 
-Marketplace publish is manual. Run `npm run package` and upload the generated `.vsix` to the VS Code Marketplace publisher dashboard.
+GitHub Releases are published from `master` (or `release/*`) through the **Publish Package** GitHub Actions workflow (`workflow_dispatch` with `bump=minor` or `bump=patch`, or `[publish-package]` for patch releases), which bumps `package.json`, validates the build, packages `prompt-fuel-<version>.vsix`, tags `v<version>`, and attaches the VSIX to the GitHub Release. VS Code Marketplace publication remains manual: upload the release `.vsix` (or one built locally with `npm run package`) to the VS Code Marketplace publisher dashboard.
 
 ## Support
 
