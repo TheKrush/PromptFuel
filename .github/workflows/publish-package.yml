@@ -29,6 +29,7 @@ jobs:
   # ----------------------------------------
   publish-package:
     name: Publish Package
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -62,6 +63,10 @@ jobs:
       - name: Unit tests
         shell: bash
         run: npm run test:unit
+
+      - name: Smoke suite
+        shell: bash
+        run: npm run smoke:ci
 
       - name: Sync Package Version
         shell: bash
