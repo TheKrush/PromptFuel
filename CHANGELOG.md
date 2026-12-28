@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1
+
+**Changed:**
+
+* Snapshot sharing uses VS Code user settings. Move any workspace-level snapshot enablement, machine label, and export folder settings to your user settings on each machine to keep sharing enabled.
+
+**Fixed:**
+
+* Snapshot cleanup removes only expired PromptFuel staging files. It preserves backups, unrelated temporary files, and legacy temporary files. Snapshot exports also reject unsafe paths and symlinked export folders.
+* Shared allowance snapshots validate machine identity, measurement times, and quota values before merging compact readings. Malformed or mismatched readings can no longer overwrite valid data or appear fresh.
+
 ## 1.1.0
 
 **New:**
