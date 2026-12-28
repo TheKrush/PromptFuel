@@ -2,7 +2,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { LimitWindow, ProviderUsageState, QuotaSourceKind } from '../types';
-import { isStale } from '../usageTime';
+import { sanitizeRefreshIntervalSeconds } from './types';
+import { FUTURE_CLOCK_SKEW_TOLERANCE_MS, STALE_USAGE_THRESHOLD_MS, isStale } from '../usageTime';
 import { withFileLock } from '../fileLock';
 import { assertNotSymbolicLinkTarget, writeSnapshotAtomic } from './cleanupSnapshotFiles';
 
@@ -20,9 +21,12 @@ export const COMPACT_FILE_SUFFIX = '.usage.json';
 
 const RECENT_WINDOW_MS = 30 * 60 * 1000;
 const RECENT_MAX = 12;
+const MAX_PROVIDERS = 8;
 const MAX_METERS = 24;
 const MAX_FILE_BYTES = 256 * 1024;
-const CLOCK_SKEW_MS = 5 * 60 * 1000;
+const CLOCK_SKEW_MS = FUTURE_CLOCK_SKEW_TOLERANCE_MS;
+const MAX_CADENCE_FRESH_AGE_MS = 30 * 60 * 1000;
+const CONSISTENCY_TOLERANCE_HUNDREDTHS = 1;
 const RETAIN_UNSEEN_PROVIDER_MS = 7 * 24 * 60 * 60 * 1000;
 const MIN_MIXED_AGE_TOLERANCE_MS = 10 * 60 * 1000;
 
@@ -97,8 +101,8 @@ export function compactFileName(machineLabel: string): string {
 }
 
 function percent(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.round(Math.min(value, 100) * 100) / 100;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) return undefined;
+  return Math.round(value * 100) / 100;
 }
 
 function remaining(used: number): number {
@@ -163,7 +167,7 @@ function buildProvider(state: ProviderUsageState, options: CompactBuildOptions, 
   const observedMs = kept.length > 0 ? Math.min(...kept) : undefined;
 
   const outWindows: CompactWindow[] = [];
-  let staleKind = false;
+  let staleKind = state.stale === true;
   let source: CompactSource = 'unknown';
   for (const item of windows) {
     if (!item.window) continue;
@@ -187,6 +191,7 @@ function buildProvider(state: ProviderUsageState, options: CompactBuildOptions, 
     const entry: CompactMeter = { id, label, usedPercent: measured.used, remainingPercent: remaining(measured.used) };
     const resetsAt = isoFromSeconds(meter.window.resetsAtEpochSeconds);
     if (resetsAt) entry.resetsAt = resetsAt;
+    if (meter.window.sourceKind === 'stale') staleKind = true;
     meters.push(entry);
   }
 
@@ -233,37 +238,77 @@ function list(value: unknown, max: number): unknown[] {
   return Array.isArray(value) ? value.slice(0, max) : [];
 }
 
+function strictPercent(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) return undefined;
+  return Math.round(value * 100) / 100;
+}
+
+function parseConsistentPercentages(raw: Record<string, unknown>): {
+  ok: boolean;
+  usedPercent?: number;
+  remainingPercent?: number;
+} {
+  const hasUsed = raw.usedPercent !== undefined;
+  const hasRem = raw.remainingPercent !== undefined;
+  if (!hasUsed && !hasRem) return { ok: true };
+  const used = hasUsed ? strictPercent(raw.usedPercent) : undefined;
+  const rem = hasRem ? strictPercent(raw.remainingPercent) : undefined;
+  if ((hasUsed && used === undefined) || (hasRem && rem === undefined)) {
+    return { ok: false };
+  }
+  if (used !== undefined && rem !== undefined && Math.abs(Math.round((used + rem) * 100) - 10000) > CONSISTENCY_TOLERANCE_HUNDREDTHS) {
+    return { ok: false };
+  }
+  if (used !== undefined) {
+    return { ok: true, usedPercent: used, remainingPercent: remaining(used) };
+  }
+  const derivedUsed = remaining(rem!);
+  return { ok: true, usedPercent: derivedUsed, remainingPercent: rem! };
+}
+
 function isoString(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value)) return undefined;
   const epochMs = Date.parse(value);
-  return Number.isFinite(epochMs) ? new Date(epochMs).toISOString() : undefined;
+  if (!Number.isFinite(epochMs)) return undefined;
+  const canonical = new Date(epochMs).toISOString();
+  return canonical.slice(0, 19) === value.slice(0, 19) ? canonical : undefined;
 }
 
-function parseWindow(value: unknown): CompactWindow | undefined {
+function parseWindow(value: unknown): { window?: CompactWindow; malformed: boolean } {
   const raw = record(value);
   const definition = WINDOWS.find(item => item.id === raw?.id);
-  if (!raw || !definition) return undefined;
+  if (!raw || !definition) return { malformed: true };
   const entry: CompactWindow = { id: definition.id, windowSeconds: definition.seconds };
-  const used = percent(raw.usedPercent);
-  if (used !== undefined) {
-    entry.usedPercent = used;
-    entry.remainingPercent = remaining(used);
+  const pct = parseConsistentPercentages(raw);
+  let malformed = !pct.ok;
+  if (pct.ok && pct.usedPercent !== undefined && pct.remainingPercent !== undefined) {
+    entry.usedPercent = pct.usedPercent;
+    entry.remainingPercent = pct.remainingPercent;
   }
-  const resetsAt = isoString(raw.resetsAt);
-  if (resetsAt) entry.resetsAt = resetsAt;
-  return entry;
+  if (raw.resetsAt !== undefined) {
+    const resetsAt = isoString(raw.resetsAt);
+    if (resetsAt) entry.resetsAt = resetsAt;
+    else malformed = true;
+  }
+  return { window: entry, malformed };
 }
 
-function parseMeter(value: unknown): CompactMeter | undefined {
+function parseMeter(value: unknown): { meter?: CompactMeter; malformed: boolean } {
   const raw = record(value);
   const id = cleanMeterText(raw?.id);
   const label = cleanMeterText(raw?.label);
-  const used = percent(raw?.usedPercent);
-  if (!raw || !id || !label || used === undefined) return undefined;
-  const entry: CompactMeter = { id, label, usedPercent: used, remainingPercent: remaining(used) };
-  const resetsAt = isoString(raw.resetsAt);
-  if (resetsAt) entry.resetsAt = resetsAt;
-  return entry;
+  if (!raw || !id || !label) return { malformed: true };
+  const pct = parseConsistentPercentages(raw);
+  if (!pct.ok || pct.usedPercent === undefined || pct.remainingPercent === undefined) {
+    return { malformed: true };
+  }
+  const entry: CompactMeter = { id, label, usedPercent: pct.usedPercent, remainingPercent: pct.remainingPercent };
+  if (raw.resetsAt !== undefined) {
+    const resetsAt = isoString(raw.resetsAt);
+    if (resetsAt) entry.resetsAt = resetsAt;
+    else return { malformed: true };
+  }
+  return { meter: entry, malformed: false };
 }
 
 function parseRecent(value: unknown): CompactRecentEntry | undefined {
@@ -273,58 +318,169 @@ function parseRecent(value: unknown): CompactRecentEntry | undefined {
   if (!observedAt || !rawWindows) return undefined;
   const windows: CompactRecentEntry['windows'] = {};
   for (const { id } of WINDOWS) {
+    if (rawWindows[id] === undefined) continue;
     const item = record(rawWindows[id]);
-    const used = percent(item?.usedPercent);
-    if (used === undefined) continue;
-    const resetsAt = isoString(item?.resetsAt);
-    windows[id] = { usedPercent: used, ...(resetsAt ? { resetsAt } : {}) };
+    if (!item) continue;
+    const pct = parseConsistentPercentages(item);
+    if (!pct.ok || pct.usedPercent === undefined) continue;
+    const resetsAt = item.resetsAt === undefined ? undefined : isoString(item.resetsAt);
+    if (item.resetsAt !== undefined && !resetsAt) continue;
+    windows[id] = { usedPercent: pct.usedPercent, ...(resetsAt ? { resetsAt } : {}) };
   }
   return Object.keys(windows).length > 0 ? { observedAt, windows } : undefined;
 }
 
-function parseProvider(value: unknown, nowEpochMs: number): CompactProvider | undefined {
+function hasMeasuredResetPassed(windows: readonly CompactWindow[], meters: readonly CompactMeter[], nowEpochMs: number): boolean {
+  const measuredItems: Array<{ resetsAt?: string }> = [
+    ...windows.filter(w => w.usedPercent !== undefined),
+    ...meters
+  ];
+  if (measuredItems.length === 0) return false;
+  return measuredItems.some(item => item.resetsAt !== undefined && Date.parse(item.resetsAt) <= nowEpochMs);
+}
+
+function parseProvider(value: unknown, nowEpochMs: number, refreshIntervalSeconds: number | undefined, forMerge: boolean): CompactProvider | undefined {
   const raw = record(value);
   if (!raw || (raw.provider !== 'claude' && raw.provider !== 'codex')) return undefined;
+  if (raw.pool !== undefined || raw.quotaPool !== undefined) return undefined;
+  const unverifiedIdentity = (raw.scopeId !== undefined && raw.scopeId !== 'unscoped') || raw.accountId !== undefined;
+
   let observedAt = isoString(raw.observedAt);
-  // A time in the future would block every later write, so it is not believed.
-  if (observedAt && Date.parse(observedAt) > nowEpochMs + CLOCK_SKEW_MS) observedAt = undefined;
+  let clockSkewed = false;
+  if (raw.observedAt !== undefined && !observedAt) {
+    clockSkewed = true;
+  }
+  // A time in the future beyond bounded clock skew is not believed and forces staleness.
+  if (observedAt && Date.parse(observedAt) > nowEpochMs + CLOCK_SKEW_MS) {
+    observedAt = undefined;
+    clockSkewed = true;
+  }
+
+  let malformedMeasurement = false;
+  const windows: CompactWindow[] = [];
+  const seenWindowIds = new Set<string>();
+  const rawWindows = Array.isArray(raw.windows) ? raw.windows : [];
+  if (raw.windows !== undefined && (!Array.isArray(raw.windows) || raw.windows.length > 4)) {
+    malformedMeasurement = true;
+  }
+  for (const item of rawWindows.slice(0, 4)) {
+    const parsed = parseWindow(item);
+    if (parsed.malformed) malformedMeasurement = true;
+    if (!parsed.window) continue;
+    if (seenWindowIds.has(parsed.window.id)) {
+      malformedMeasurement = true;
+      const existing = windows.find(w => w.id === parsed.window!.id);
+      if (existing) {
+        delete existing.usedPercent;
+        delete existing.remainingPercent;
+      }
+      continue;
+    }
+    seenWindowIds.add(parsed.window.id);
+    windows.push(parsed.window);
+  }
+
+  const meters: CompactMeter[] = [];
+  if (raw.meters !== undefined && (!Array.isArray(raw.meters) || raw.meters.length > MAX_METERS)) {
+    malformedMeasurement = true;
+  }
+  const meterIds = new Set<string>();
+  for (const item of list(raw.meters, MAX_METERS)) {
+    const parsed = parseMeter(item);
+    if (parsed.malformed) malformedMeasurement = true;
+    if (parsed.meter) {
+      if (meterIds.has(parsed.meter.id)) malformedMeasurement = true;
+      meterIds.add(parsed.meter.id);
+      meters.push(parsed.meter);
+    }
+  }
+
+  const maxFreshAgeMs = refreshIntervalSeconds !== undefined
+    ? Math.min(MAX_CADENCE_FRESH_AGE_MS, refreshIntervalSeconds * 2_000)
+    : STALE_USAGE_THRESHOLD_MS;
+  const agedOut = !observedAt || (nowEpochMs - Date.parse(observedAt) > maxFreshAgeMs);
+  const hasMeasuredValue = windows.some(w => w.usedPercent !== undefined) || meters.length > 0;
+  const resetPassed = hasMeasuredResetPassed(windows, meters, nowEpochMs);
+  if (forMerge && (unverifiedIdentity || malformedMeasurement || !observedAt || !hasMeasuredValue)) return undefined;
+
   return {
     provider: raw.provider,
     sourceLabel: SOURCE_LABELS[raw.provider],
     ...(observedAt ? { observedAt } : {}),
-    stale: raw.stale !== false,
+    stale: raw.stale !== false
+      || clockSkewed
+      || agedOut
+      || unverifiedIdentity
+      || malformedMeasurement
+      || !hasMeasuredValue
+      || resetPassed,
     source: typeof raw.source === 'string' && SOURCES.has(raw.source) ? raw.source as CompactSource : 'unknown',
-    windows: list(raw.windows, 2).map(parseWindow).filter((item): item is CompactWindow => Boolean(item)),
-    meters: list(raw.meters, MAX_METERS).map(parseMeter).filter((item): item is CompactMeter => Boolean(item)),
-    recent: list(raw.recent, RECENT_MAX).map(parseRecent).filter((item): item is CompactRecentEntry => Boolean(item))
+    windows,
+    meters,
+    recent: unverifiedIdentity ? [] : list(raw.recent, RECENT_MAX).map(parseRecent).filter((item): item is CompactRecentEntry => Boolean(item))
   };
 }
 
-export function parseCompactSnapshot(value: unknown, nowEpochMs = Date.now()): CompactSnapshot | undefined {
+export function parseCompactSnapshot(value: unknown, nowEpochMs = Date.now(), forMerge = false): CompactSnapshot | undefined {
   const raw = record(value);
   if (!raw || raw.kind !== COMPACT_KIND || raw.schemaVersion !== COMPACT_SCHEMA_VERSION) return undefined;
   const generatedAt = isoString(raw.generatedAt);
-  const machineLabel = typeof raw.machineLabel === 'string' ? raw.machineLabel.slice(0, 64) : '';
-  if (!generatedAt || !machineLabel) return undefined;
-  const interval = raw.refreshIntervalSeconds;
+  if (raw.accountId !== undefined || raw.scopeId !== undefined && raw.scopeId !== 'unscoped'
+    || raw.pool !== undefined || raw.quotaPool !== undefined) return undefined;
+  const rawLabel = typeof raw.machineLabel === 'string'
+    ? raw.machineLabel
+    : '';
+  if (!generatedAt || Date.parse(generatedAt) > nowEpochMs + CLOCK_SKEW_MS
+    || !rawLabel.trim() || /[\p{Cc}\p{Cf}]/u.test(rawLabel) || !Array.isArray(raw.providers) || raw.providers.length > MAX_PROVIDERS) {
+    return undefined;
+  }
+  const seenProviders = new Set<string>();
+  for (const item of raw.providers) {
+    const entry = record(item);
+    const id = typeof entry?.provider === 'string' ? entry.provider.trim() : '';
+    if (!entry || !id || id !== entry.provider) return undefined;
+    if (seenProviders.has(id)) return undefined;
+    seenProviders.add(id);
+  }
+  const refreshIntervalSeconds = sanitizeRefreshIntervalSeconds(raw.refreshIntervalSeconds);
+  if (raw.refreshIntervalSeconds !== undefined && refreshIntervalSeconds === undefined) return undefined;
   return {
     kind: COMPACT_KIND,
     schemaVersion: COMPACT_SCHEMA_VERSION,
-    machineLabel,
+    machineLabel: rawLabel,
     writerVersion: typeof raw.writerVersion === 'string' ? raw.writerVersion.slice(0, 32) : 'unknown',
     generatedAt,
-    ...(typeof interval === 'number' && Number.isFinite(interval) && interval > 0 ? { refreshIntervalSeconds: interval } : {}),
-    providers: list(raw.providers, 4)
-      .map(item => parseProvider(item, nowEpochMs))
+    ...(refreshIntervalSeconds !== undefined ? { refreshIntervalSeconds } : {}),
+    providers: raw.providers
+      .map(item => {
+        const provider = parseProvider(item, nowEpochMs, refreshIntervalSeconds, forMerge);
+        if (provider?.observedAt && Date.parse(provider.observedAt) > Date.parse(generatedAt) + CLOCK_SKEW_MS) {
+          if (forMerge) return undefined;
+          return { ...provider, stale: true, recent: [] };
+        }
+        return provider;
+      })
       .filter((item): item is CompactProvider => Boolean(item))
   };
 }
 
-export async function readCompactSnapshot(filePath: string, nowEpochMs = Date.now()): Promise<CompactSnapshot | undefined> {
+export async function readCompactSnapshot(filePath: string, nowEpochMs = Date.now(), forMerge = false): Promise<CompactSnapshot | undefined> {
   try {
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return undefined;
-    return parseCompactSnapshot(JSON.parse(await fs.readFile(filePath, 'utf-8')), nowEpochMs);
+    if (!(await fs.lstat(filePath)).isFile()) return undefined;
+    const handle = await fs.open(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length > MAX_FILE_BYTES) return undefined;
+      return parseCompactSnapshot(JSON.parse(buffer.toString('utf8', 0, length)), nowEpochMs, forMerge);
+    } finally {
+      await handle.close();
+    }
   } catch {
     return undefined;
   }
@@ -356,21 +512,29 @@ export function mergeCompactSnapshots(
   for (const id of ids) {
     // A disabled source is not carried forward from an earlier write.
     if (enabled && !enabled.includes(id)) continue;
-    const disk = existing?.providers.find(item => item.provider === id);
+    const disk = existing?.machineLabel === next.machineLabel
+      ? existing.providers.find(item => item.provider === id)
+      : undefined;
     const mine = next.providers.find(item => item.provider === id);
     if (!mine && disk && nowEpochMs - observedMs(disk) > RETAIN_UNSEEN_PROVIDER_MS) continue;
+    // A window without an observation cannot supersede another window's measured value.
     const chosen = mine && observedMs(mine) >= observedMs(disk) ? mine : disk ?? mine;
     if (!chosen) continue;
 
     const byTime = new Map<string, CompactRecentEntry>();
-    const added = chosen === mine ? recentEntry(mine) : undefined;
+    const tie = disk && mine && disk.observedAt && disk.observedAt === mine.observedAt;
+    const conflicting = tie && (disk.stale || mine.stale
+      || JSON.stringify(disk.windows) !== JSON.stringify(mine.windows)
+      || JSON.stringify(disk.meters) !== JSON.stringify(mine.meters));
+    const added = chosen === mine && !conflicting ? recentEntry(mine) : undefined;
     for (const entry of [...(disk?.recent ?? []), ...(added ? [added] : [])]) {
       const age = nowEpochMs - Date.parse(entry.observedAt);
-      if (age <= RECENT_WINDOW_MS && age >= -CLOCK_SKEW_MS) byTime.set(entry.observedAt, entry);
+      if (age <= RECENT_WINDOW_MS && age >= -CLOCK_SKEW_MS && Date.parse(entry.observedAt) <= observedMs(chosen)
+        && !(conflicting && entry.observedAt === chosen.observedAt)) byTime.set(entry.observedAt, entry);
     }
     providers.push({
       ...chosen,
-      stale: chosen.stale || isStale(chosen.observedAt ? observedMs(chosen) : undefined, nowEpochMs),
+      stale: chosen.stale || Boolean(conflicting) || isStale(chosen.observedAt ? observedMs(chosen) : undefined, nowEpochMs),
       recent: [...byTime.values()]
         .sort((a, b) => a.observedAt.localeCompare(b.observedAt))
         .slice(-RECENT_MAX)
@@ -396,7 +560,7 @@ export async function writeCompactSnapshot(
   await withFileLock(`${filePath}.lock`, async () => {
     await assertNotSymbolicLinkTarget(filePath);
     const nowEpochMs = Date.parse(snapshot.generatedAt);
-    const merged = mergeCompactSnapshots(await readCompactSnapshot(filePath, nowEpochMs), snapshot, nowEpochMs, enabled);
+    const merged = mergeCompactSnapshots(await readCompactSnapshot(filePath, nowEpochMs, true), snapshot, nowEpochMs, enabled);
     await writeSnapshotAtomic(filePath, JSON.stringify(merged, null, 2) + '\n');
   });
 }

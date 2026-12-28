@@ -108,14 +108,14 @@ function deriveSourceConfidence(
 }
 
 function windowUsedPercent(window: LimitWindow | undefined): number | undefined {
-  if (!window || typeof window.usedPercentage !== 'number') {
+  if (!window || window.synthesized || typeof window.usedPercentage !== 'number') {
     return undefined;
   }
   const pct = window.usedPercentage;
-  if (!Number.isFinite(pct) || pct < 0) {
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
     return undefined;
   }
-  return Math.min(pct, 100);
+  return pct;
 }
 
 function safePositiveNumber(value: number | undefined | null): number | undefined {

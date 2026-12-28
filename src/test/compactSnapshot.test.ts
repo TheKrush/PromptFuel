@@ -9,7 +9,8 @@ import {
   compactFileName,
   mergeCompactSnapshots,
   parseCompactSnapshot,
-  readCompactSnapshot
+  readCompactSnapshot,
+  writeCompactSnapshot
 } from '../snapshot/compactSnapshot';
 import { writeMachineSnapshotIfEnabled } from '../snapshot/writeMachineSnapshot';
 import { readMachineSnapshots } from '../snapshot/readMachineSnapshots';
@@ -110,7 +111,8 @@ describe('compact snapshot', () => {
     assert.equal(parsed.providers[0].observedAt, undefined);
     assert.equal(parsed.providers[0].source, 'unknown');
     assert.deepEqual(parsed.providers[0].meters, []);
-    assert.equal(parsed.providers[0].windows[0].usedPercent, 100);
+    assert.equal(parsed.providers[0].windows[0].usedPercent, undefined, 'out-of-range percentage is rejected as unknown, never clamped to 100%');
+    assert.equal(parsed.providers[0].stale, true, 'dropped future timestamp and rejected measurements force staleness');
     assert.doesNotMatch(JSON.stringify(parsed), /ignore|secretToken|extra/);
     assert.equal(parseCompactSnapshot({ kind: 'other' }), undefined);
   });
@@ -183,3 +185,82 @@ describe('compact machine list', () => {
     }
   });
 });
+
+describe('shared compact telemetry conformance corpus', () => {
+  it('interprets every shared conformance fixture consistently', async () => {
+    const corpusPath = path.resolve(__dirname, '..', '..', 'src', 'test', 'fixtures', 'compactConformanceCorpus.json');
+    const corpus = JSON.parse(await fs.readFile(corpusPath, 'utf-8')) as {
+      nowIso: string;
+      cases: Array<{
+        id: string;
+        snapshot: unknown;
+        expected: {
+          snapshotAccepted: boolean;
+          supportedProviders?: string[];
+          codex?: {
+            freshAndReliable: boolean;
+            displayFresh?: boolean;
+            fiveHourRemaining: number | null;
+            sevenDayRemaining: number | null;
+            resetDue5h: boolean;
+          };
+        };
+      }>;
+    };
+    const nowEpochMs = Date.parse(corpus.nowIso);
+
+    for (const testCase of corpus.cases) {
+      const parsed = parseCompactSnapshot(testCase.snapshot, nowEpochMs);
+      if (!testCase.expected.snapshotAccepted) {
+        assert.equal(parsed, undefined, `case ${testCase.id}: expected snapshot rejection`);
+        continue;
+      }
+      assert.ok(parsed, `case ${testCase.id}: expected snapshot acceptance`);
+      assert.deepEqual(
+        parsed.providers.map(p => p.provider),
+        testCase.expected.supportedProviders ?? [],
+        `case ${testCase.id}: supported providers`
+      );
+      if (testCase.expected.codex) {
+        const codex = parsed.providers.find(p => p.provider === 'codex');
+        assert.ok(codex, `case ${testCase.id}: expected codex entry`);
+        const fiveHour = codex.windows.find(w => w.id === '5h');
+        const sevenDay = codex.windows.find(w => w.id === '7d');
+        assert.equal(fiveHour?.remainingPercent ?? null, testCase.expected.codex.fiveHourRemaining, `case ${testCase.id}: 5h remaining`);
+        assert.equal(sevenDay?.remainingPercent ?? null, testCase.expected.codex.sevenDayRemaining, `case ${testCase.id}: 7d remaining`);
+        const resetDue5h = fiveHour?.resetsAt !== undefined && Date.parse(fiveHour.resetsAt) <= nowEpochMs;
+        assert.equal(resetDue5h, testCase.expected.codex.resetDue5h, `case ${testCase.id}: resetDue5h`);
+        assert.equal(!codex.stale, testCase.expected.codex.displayFresh ?? testCase.expected.codex.freshAndReliable, `case ${testCase.id}: freshAndReliable`);
+      }
+    }
+  });
+});
+  it('does not carry foreign or malformed observations through a disk merge', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-merge-'));
+    try {
+      const next = build([state(40, NOW - MINUTE)]);
+      const disk = build([state(90)]);
+      const row = disk.providers[0];
+      const file = path.join(dir, 'compact', compactFileName(next.machineLabel));
+      await fs.mkdir(path.dirname(file));
+      for (const input of [
+        { ...disk, machineLabel: 'another-machine' },
+        ...[
+          { accountId: 'other' }, { scopeId: 'other' }, { quotaPool: 'other' },
+          { observedAt: '2027-02-30T12:00:00Z' },
+          { windows: [{ ...row.windows[0], remainingPercent: 90 }] }
+        ].map(fields => ({ ...disk, providers: [{ ...row, ...fields }] }))
+      ]) {
+        await fs.writeFile(file, JSON.stringify(input));
+        await writeCompactSnapshot(dir, next);
+        const merged = await readCompactSnapshot(file, NOW);
+        assert.equal(merged?.providers[0].windows[0].usedPercent, 40);
+        assert.equal(merged?.providers[0].recent.length, 1);
+      }
+      const conflict = mergeCompactSnapshots(disk, build([state(10)]), NOW);
+      assert.equal(conflict.providers[0].stale, true);
+      assert.deepEqual(conflict.providers[0].recent, []);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });

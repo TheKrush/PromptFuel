@@ -40,15 +40,17 @@ A small JSON file with current subscription-allowance measurements, meant for co
 
 | Field | Meaning |
 | --- | --- |
-| `generatedAt` | When the file was written. Not when anything was measured. |
-| `refreshIntervalSeconds` | The writer's configured refresh interval. Optional. |
-| `providers[].provider` | `claude` or `codex`. One entry per provider account signed in on that machine. No account identifier is published. |
-| `providers[].observedAt` | When the published percentages were measured (the oldest of them). Absent when nothing was measured. |
-| `providers[].stale` | The writer considers the measurement out of date or has none. `false` is not a guarantee of freshness later: compare `observedAt` with the current time. |
+| `generatedAt` | When the file was written (UTC ISO-8601). Not when anything was measured. |
+| `refreshIntervalSeconds` | The writer's configured refresh interval (`60` to `86400` seconds). Optional. |
+| `providers[].provider` | `claude` or `codex` only. At most one entry per provider on that machine; duplicate provider entries invalidate the file, and unrecognized provider pools are ignored rather than treated as Claude/Codex capacity. No account identifier is published (`machineLabel` identifies the machine, not an account). |
+| `providers[].observedAt` | When the published percentages were measured (the oldest of them, UTC ISO-8601). Absent when nothing was measured. Timestamps more than 60 seconds ahead of the reader's clock are distrusted as clock skew. |
+| `providers[].stale` | Required boolean (`false` only when fresh and measured; omitted or non-`false` values read as stale). `false` is not a guarantee of freshness later: compare `observedAt` against twice `refreshIntervalSeconds` (capped at 30 minutes, or 20 minutes when `refreshIntervalSeconds` is omitted). |
 | `providers[].source` | `authenticated`, `localSession`, `hook`, `cache`, `stale` or `unknown`. |
-| `windows[]` | Subscription allowance windows, `5h` and `7d`. `usedPercent` and `remainingPercent` are absent when there is no measurement. |
-| `resetsAt` | The reported reset time. Once it has passed, a reset is due, not confirmed. |
+| `windows[]` | Subscription allowance windows, `5h` and `7d`. `usedPercent` and `remainingPercent` must be finite numbers in `[0, 100]` and, when both are present, sum to `100` within one hundredth of a percentage point after rounding to two decimals; out-of-range or contradictory values are rejected as unknown. Absent when there is no measurement. |
+| `resetsAt` | The reported reset time (UTC ISO-8601). Once it has passed, a reset is due, not confirmed. |
 | `meters[]` | Other meters the provider reports, such as extra usage. PromptFuel does not verify what they mean and they are not subscription windows. |
 | `recent[]` | Distinct non-stale measurements from the last 30 minutes, at most 12, oldest first. |
+
+The 20-minute fallback describes the display age of a legacy observation. Consumers can require more recent evidence for decisions. A machine label does not establish an account or quota pool. Treat an expired reset as unconfirmed even when another window still has a future reset.
 
 The file holds measurements only: no thresholds, advice, token counts, costs or credit balances. Treat a missing file, provider, window or percentage as unknown, not as zero usage. Readers should ignore unrecognized fields.

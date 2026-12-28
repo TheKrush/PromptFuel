@@ -1,0 +1,1289 @@
+{
+  "contractVersion": 1,
+  "nowIso": "2027-01-10T12:00:00.000Z",
+  "cases": [
+    {
+      "id": "valid-current-available",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T11:59:05.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 40, "remainingPercent": 60, "resetsAt": "2027-01-10T15:00:00.000Z" },
+              { "id": "7d", "windowSeconds": 604800, "usedPercent": 10, "remainingPercent": 90, "resetsAt": "2027-01-14T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": 90,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "valid-current-exhausted",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:00:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 100, "remainingPercent": 0, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 0,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "legacy-used-only-rounding",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.0.31",
+        "generatedAt": "2027-01-10T11:59:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 37.35, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 62.65,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "contradictory-percentages",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:00:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 100, "remainingPercent": 90, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": null,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "out-of-range-values",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:00:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 500, "resetsAt": "2027-01-10T15:00:00.000Z" },
+              { "id": "7d", "windowSeconds": 604800, "usedPercent": -15, "resetsAt": "2027-01-14T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": null,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "missing-observed-timestamp",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "future-timestamp-two-minutes",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:02:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "future-timestamp-ten-minutes",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:10:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "old-observation-missing-cadence",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-09T12:00:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "omitted-stale-flag",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "explicit-stale-true",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": true,
+            "source": "cache",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 20, "remainingPercent": 80, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 80,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "passed-reset-time",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:58:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 100, "remainingPercent": 0, "resetsAt": "2027-01-10T11:59:30.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 0,
+          "sevenDayRemaining": null,
+          "resetDue5h": true
+        }
+      }
+    },
+    {
+      "id": "duplicate-provider-observations",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 10, "remainingPercent": 90, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          },
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 100, "remainingPercent": 0, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": false
+      }
+    },
+    {
+      "id": "unknown-account-identity",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "codex",
+            "scopeId": "unknown-account",
+            "accountId": "unknown",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 10, "remainingPercent": 90, "resetsAt": "2027-01-10T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": ["codex"],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 90,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "unsupported-quota-pools",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "refreshIntervalSeconds": 300,
+        "providers": [
+          {
+            "provider": "antigravity-gemini",
+            "sourceLabel": "Gemini",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "7d", "windowSeconds": 604800, "usedPercent": 10, "remainingPercent": 90, "resetsAt": "2027-01-14T15:00:00.000Z" }
+            ],
+            "meters": [],
+            "recent": []
+          },
+          {
+            "provider": "openrouter",
+            "sourceLabel": "OpenRouter",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 5, "remainingPercent": 95 }
+            ],
+            "meters": [],
+            "recent": []
+          },
+          {
+            "provider": "codex",
+            "quotaPool": "gemini",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              { "id": "5h", "windowSeconds": 18000, "usedPercent": 5, "remainingPercent": 95 }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": []
+      }
+    },
+    {
+      "id": "malformed-header",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "",
+        "generatedAt": "not-a-timestamp",
+        "providers": "invalid"
+      },
+      "expected": {
+        "snapshotAccepted": false
+      }
+    },
+    {
+      "id": "legacy-age-179999ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:57:00.001Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "legacy-age-180000ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:57:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "legacy-age-180001ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:56:59.999Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false,
+          "displayFresh": true
+        }
+      }
+    },
+    {
+      "id": "legacy-age-1199999ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:40:00.001Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false,
+          "displayFresh": true
+        }
+      }
+    },
+    {
+      "id": "legacy-age-1200000ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:40:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false,
+          "displayFresh": true
+        }
+      }
+    },
+    {
+      "id": "legacy-age-1200001ms",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:39:59.999Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false,
+          "displayFresh": false
+        }
+      }
+    },
+    {
+      "id": "short-cadence-expired",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:57:59.999Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ],
+        "refreshIntervalSeconds": 60
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "short-cadence-boundary",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:58:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ],
+        "refreshIntervalSeconds": 60
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "mixed-reset",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60,
+                "resetsAt": "2027-01-10T12:00:00.000Z"
+              },
+              {
+                "id": "7d",
+                "usedPercent": 10
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": 90,
+          "resetDue5h": true
+        }
+      }
+    },
+    {
+      "id": "calendar-rollover",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2026-02-30T12:00:00Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "rounding-one-hundredth",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 59.99
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "rounding-two-hundredths",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60.02
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": null,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "prototype-window",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              },
+              {
+                "id": "__proto__",
+                "usedPercent": 1
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "future-skew-boundary",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:01:00.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "future-skew-expired",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T12:01:00.001Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": false,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "supported-provider-with-pool",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": [],
+            "quotaPool": "other"
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": []
+      }
+    },
+    {
+      "id": "unscoped-provider",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": [],
+            "scopeId": "unscoped"
+          }
+        ]
+      },
+      "expected": {
+        "snapshotAccepted": true,
+        "supportedProviders": [
+          "codex"
+        ],
+        "codex": {
+          "freshAndReliable": true,
+          "fiveHourRemaining": 60,
+          "sevenDayRemaining": null,
+          "resetDue5h": false
+        }
+      }
+    },
+    {
+      "id": "malformed-cadence",
+      "snapshot": {
+        "kind": "promptfuel.compact",
+        "schemaVersion": 1,
+        "machineLabel": "workstation",
+        "writerVersion": "1.1.0",
+        "generatedAt": "2027-01-10T12:00:00.000Z",
+        "providers": [
+          {
+            "provider": "codex",
+            "sourceLabel": "Codex",
+            "observedAt": "2027-01-10T11:59:30.000Z",
+            "stale": false,
+            "source": "authenticated",
+            "windows": [
+              {
+                "id": "5h",
+                "usedPercent": 40,
+                "remainingPercent": 60
+              }
+            ],
+            "meters": [],
+            "recent": []
+          }
+        ],
+        "refreshIntervalSeconds": 0
+      },
+      "expected": {
+        "snapshotAccepted": false
+      }
+    }
+  ]
+}
