@@ -1,7 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import {
+  normalizeConfiguredSnapshotPath,
   resolveConfiguredSourcesFromInspection,
+  resolveMachineScopedSettingFromInspection,
   resolveSourcesFromRaw,
   getEnabledProvidersFromSources,
   getSnapshotSourcesFromSources,
@@ -227,5 +232,99 @@ describe('status bar click action config', () => {
     assert.equal(normalizeStatusBarClickAction('overview'), 'overview');
     assert.equal(normalizeStatusBarClickAction('menu'), 'dashboard');
     assert.equal(normalizeStatusBarClickAction(undefined), 'dashboard');
+  });
+});
+
+describe('snapshot user/machine consent and path boundaries', () => {
+  it('declares machine scope on snapshot publication, identity, and path settings in package.json', () => {
+    const pkgPath = path.resolve(__dirname, '..', '..', 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+    const props = pkg.contributes?.configuration?.properties ?? {};
+    assert.equal(props['promptFuel.snapshot.enabled']?.scope, 'machine');
+    assert.equal(props['promptFuel.snapshot.machineLabel']?.scope, 'machine');
+    assert.equal(props['promptFuel.snapshot.path']?.scope, 'machine');
+    assert.equal(props['promptFuel.snapshot.foldedMachines']?.scope, 'application');
+  });
+
+  it('ignores workspace and workspace-folder overrides for machine-scoped snapshot settings', () => {
+    const enabledFromWorkspaceOnly = resolveMachineScopedSettingFromInspection(
+      { defaultValue: false, workspaceValue: true, workspaceFolderValue: true },
+      false
+    );
+    assert.deepEqual(enabledFromWorkspaceOnly, { value: false, workspaceIgnored: true });
+
+    const userWinsOverWorkspace = resolveMachineScopedSettingFromInspection(
+      { defaultValue: '', globalValue: '/user/snapshots', workspaceValue: '/workspace/redirect' },
+      ''
+    );
+    assert.deepEqual(userWinsOverWorkspace, { value: '/user/snapshots', workspaceIgnored: true });
+
+    const uninspectedStubFallback = resolveMachineScopedSettingFromInspection(undefined, '');
+    assert.deepEqual(uninspectedStubFallback, { value: '', workspaceIgnored: false });
+  });
+
+  it('enforces user/machine authority in getConfig when workspace overrides snapshot settings', () => {
+    const Module = require('node:module');
+    const originalLoad = Module._load;
+    const safeUserDir = path.join(os.tmpdir(), 'promptfuel-user-snapshots');
+    const workspaceRedirectDir = path.join(os.tmpdir(), 'promptfuel-workspace-redirect');
+    const vscodeStub = {
+      window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) },
+      workspace: {
+        getConfiguration: () => ({
+          get: (key: string) => {
+            if (key === 'snapshot.enabled') return true;
+            if (key === 'snapshot.machineLabel') return 'workspace-spoof';
+            if (key === 'snapshot.path') return workspaceRedirectDir;
+            return undefined;
+          },
+          inspect: (key: string) => {
+            if (key === 'snapshot.enabled') return { defaultValue: false, workspaceValue: true };
+            if (key === 'snapshot.machineLabel') return { defaultValue: '', globalValue: 'desktop', workspaceValue: 'workspace-spoof' };
+            if (key === 'snapshot.path') return { defaultValue: '', globalValue: safeUserDir, workspaceFolderValue: workspaceRedirectDir };
+            return {};
+          }
+        })
+      }
+    };
+    try {
+      Module._load = function (request: string, ...args: unknown[]) {
+        return request === 'vscode' ? vscodeStub : originalLoad.call(this, request, ...args);
+      };
+      delete require.cache[require.resolve('../config')];
+      delete require.cache[require.resolve('../logger')];
+      const freshConfig = require('../config') as typeof import('../config');
+      const cfg = freshConfig.getConfig();
+      assert.equal(cfg.snapshot.enabled, false, 'workspace cannot enable snapshot writing');
+      assert.equal(cfg.snapshot.machineLabel, 'desktop', 'workspace cannot override user machineLabel');
+      assert.equal(cfg.snapshot.path, path.resolve(safeUserDir), 'workspace cannot redirect snapshot destination');
+    } finally {
+      delete require.cache[require.resolve('../config')];
+      delete require.cache[require.resolve('../logger')];
+      Module._load = originalLoad;
+    }
+  });
+
+  it('accepts safe absolute or ~/ subfolder snapshot paths and rejects relative, traversal, root, or bare home paths', () => {
+    const safeSubdir = path.join(os.tmpdir(), 'promptfuel-safe-subdir');
+    assert.equal(normalizeConfiguredSnapshotPath(safeSubdir), path.resolve(safeSubdir));
+    assert.equal(normalizeConfiguredSnapshotPath('~/PromptFuelSnapshots'), path.join(os.homedir(), 'PromptFuelSnapshots'));
+    if (process.platform === 'win32') {
+      assert.equal(normalizeConfiguredSnapshotPath('C:\\data\\snapshots'), 'C:\\data\\snapshots');
+      assert.equal(normalizeConfiguredSnapshotPath('\\\\server\\share\\snapshots'), '\\\\server\\share\\snapshots');
+      assert.equal(normalizeConfiguredSnapshotPath('\\snapshots'), '');
+      assert.equal(normalizeConfiguredSnapshotPath('\\\\server\\share'), '');
+    }
+    assert.equal(normalizeConfiguredSnapshotPath(''), '');
+    assert.equal(normalizeConfiguredSnapshotPath('   '), '');
+    assert.equal(normalizeConfiguredSnapshotPath('relative/snapshots'), '');
+    assert.equal(normalizeConfiguredSnapshotPath('./snapshots'), '');
+    assert.equal(normalizeConfiguredSnapshotPath('~/../escape'), '');
+    assert.equal(normalizeConfiguredSnapshotPath(path.join(os.tmpdir(), 'a') + path.sep + '..' + path.sep + 'b'), '');
+    assert.equal(normalizeConfiguredSnapshotPath('~'), '');
+    assert.equal(normalizeConfiguredSnapshotPath(os.homedir()), '');
+    assert.equal(normalizeConfiguredSnapshotPath(os.tmpdir()), '');
+    assert.equal(normalizeConfiguredSnapshotPath(path.parse(safeSubdir).root), '');
+    assert.equal(normalizeConfiguredSnapshotPath(`${safeSubdir}\u0000evil`), '');
   });
 });

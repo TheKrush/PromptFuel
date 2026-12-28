@@ -14,6 +14,11 @@ describe('settings writes', () => {
     assert.ok(validSettingUpdate('statusBarCompactShowExtraUsage', false));
     assert.ok(!validSettingUpdate('statusBarCompactShowExtraUsage', 'nope'));
     assert.ok(!validSettingUpdate('refreshIntervalMinutes', 0));
+    assert.ok(validSettingUpdate('snapshot.path', ''));
+    assert.ok(validSettingUpdate('snapshot.path', '~/PromptFuelSnapshots'));
+    assert.ok(!validSettingUpdate('snapshot.path', 'relative/folder'));
+    assert.ok(!validSettingUpdate('snapshot.path', '~/../escape'));
+    assert.ok(!validSettingUpdate('snapshot.path', '~'));
     for (const key of ['sources', 'snapshot.foldedMachines', '__proto__', 'constructor']) {
       assert.ok(!validSettingUpdate(key, {}), key);
     }

@@ -13,7 +13,10 @@ import {
   type SnapshotProviderName
 } from './types';
 import { cloneSnapshotHistoryBucket, codexBucketHasCorrelatedEvidence, mergeHistoryBucketsByDate } from './historyBucketMerge';
-import { cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
+import {
+  assertNotSymbolicLinkTarget,
+  writeSnapshotAtomic
+} from './cleanupSnapshotFiles';
 
 const ARCHIVE_ROOT_FIELDS = [
   'schemaVersion',
@@ -279,19 +282,13 @@ async function readExistingArchive(filePath: string): Promise<ExistingArchiveRea
   }
 }
 
-async function writeArchiveToPath(
-  filePath: string,
-  archive: PromptFuelSnapshotHistoryArchiveMonth
-): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = filePath + '.tmp.' + process.pid + '.' + Date.now();
-  try {
-    await fs.writeFile(tmpPath, JSON.stringify(archive, null, 2) + '\n', 'utf-8');
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    await cleanupTempSnapshotFile(tmpPath);
-    throw error;
+async function ensureArchiveDirectory(dir: string): Promise<void> {
+  await fs.mkdir(dir, { recursive: true });
+  const dirStats = await fs.lstat(dir);
+  if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
+    throw new Error('Refusing archive write into symbolic link directory');
   }
+
 }
 
 /**
@@ -311,6 +308,11 @@ export async function writeSnapshotHistoryArchives(
     return diagnostics;
   }
 
+  const archiveRoot = path.join(rootDir, 'archive');
+  await ensureArchiveDirectory(archiveRoot);
+  const machineDir = path.join(archiveRoot, machinePathSegment);
+  await ensureArchiveDirectory(machineDir);
+
   for (const [month, incoming] of byMonth) {
     const [year, monthPart] = month.split('-');
     if (!year || !monthPart) {
@@ -318,13 +320,14 @@ export async function writeSnapshotHistoryArchives(
     }
     const fileName = `${year}-${monthPart}.json`;
     const label = `archive/${machinePathSegment}/${fileName}`;
-    const filePath = path.join(rootDir, 'archive', machinePathSegment, fileName);
+    const filePath = path.join(machineDir, fileName);
+    await assertNotSymbolicLinkTarget(filePath);
     const read = await readExistingArchive(filePath);
     if (read.kind === 'blocked' || (read.kind === 'ok' && read.archive.month !== month)) {
       const reason = read.kind === 'blocked' ? read.reason : 'invalid';
       diagnostics.push(
         `history archive ${label} exists but is ${reason === 'unreadable' ? 'currently unreadable (it may be locked)' : 'not a valid archive for this month'}; ` +
-        'it was left unchanged and this month was not archived. If it stays invalid, move it out of the archive folder to let PromptFuel recreate it (a .bak or .tmp rename is deleted by cleanup).'
+        'it was left unchanged and this month was not archived. If it stays invalid, move or rename it out of the YYYY-MM.json path so PromptFuel can recreate it (user .bak and .tmp backups are preserved).'
       );
       continue;
     }
@@ -344,7 +347,7 @@ export async function writeSnapshotHistoryArchives(
       );
     }
     if (archive) {
-      await writeArchiveToPath(filePath, archive);
+      await writeSnapshotAtomic(filePath, JSON.stringify(archive, null, 2) + '\n');
     }
   }
   return diagnostics;

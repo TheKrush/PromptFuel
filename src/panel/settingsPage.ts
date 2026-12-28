@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import { getConfig } from '../config';
+import { resolveMachineScopedSettingFromInspection } from '../configSources';
 import { buildUsageMeterDiscoveryItems } from '../display/meterDiscovery';
 import { getLatestUsageState } from '../refreshController';
 import { KNOWN_PROVIDERS, LOCAL_PROVIDER_IDS } from '../types';
@@ -38,6 +39,17 @@ export interface SettingsPageModel {
   meters: Array<{ id: string; label: string; selected: boolean; extra: boolean }>;
 }
 
+const USER_OR_MACHINE_SCOPED_DEFAULTS: Readonly<Record<string, unknown>> = {
+  'snapshot.enabled': false,
+  'snapshot.machineLabel': '',
+  'snapshot.path': '',
+  'bonusFuel.enabled': false,
+  'bonusFuel.notifications': false,
+  'bonusFuel.providers': [],
+  'bonusFuel.expiryReminderDays': [7, 1],
+  'bonusFuel.intervalMinutes': 30
+};
+
 export function buildSettingsPageModel(): SettingsPageModel {
   const vsConfig = vscode.workspace.getConfiguration('promptFuel');
   const cfg = getConfig();
@@ -45,8 +57,15 @@ export function buildSettingsPageModel(): SettingsPageModel {
   const values: Record<string, unknown> = {};
   const overridden: string[] = [];
   for (const key of SETTING_KEYS) {
-    values[key] = vsConfig.get(key);
     const inspected = vsConfig.inspect(key);
+    if (Object.prototype.hasOwnProperty.call(USER_OR_MACHINE_SCOPED_DEFAULTS, key)) {
+      values[key] = resolveMachineScopedSettingFromInspection(
+        inspected,
+        USER_OR_MACHINE_SCOPED_DEFAULTS[key]
+      ).value;
+      continue;
+    }
+    values[key] = vsConfig.get(key);
     if (inspected?.workspaceValue !== undefined || inspected?.workspaceFolderValue !== undefined) overridden.push(key);
   }
   if (vsConfig.inspect('sources')?.workspaceValue !== undefined) overridden.push('sources');

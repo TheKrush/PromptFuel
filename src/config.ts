@@ -5,7 +5,10 @@ import { resolveCodexSessionsPath } from './codexHome';
 import { resolveClaudeProjectsPath } from './claudeHome';
 import { DisplayMode, ProviderName, SourceConfigEntry } from './types';
 import {
+  expandHome,
+  normalizeConfiguredSnapshotPath,
   resolveConfiguredSourcesFromInspection,
+  resolveMachineScopedSettingFromInspection,
   resolveSourcesFromRaw,
   getEnabledProvidersFromSources,
   getSnapshotSourcesFromSources,
@@ -13,6 +16,7 @@ import {
   normalizeStatusBarClickAction,
   type StatusBarClickAction
 } from './configSources';
+import { logPromptFuel } from './logger';
 import {
   MeterVisibilityPolicy,
   normalizeVisibleUsageMeters,
@@ -70,6 +74,23 @@ const DEFAULT_FRESH_RESET_TOLERANCE_SECONDS = 120;
 const DEFAULT_STATUS_MODE: 'remaining' = 'remaining';
 
 let internalStateDirectoryOverride: string | undefined;
+const loggedWorkspaceSnapshotIgnoreKeys = new Set<string>();
+
+function readMachineSnapshotSetting<T>(
+  cfg: vscode.WorkspaceConfiguration,
+  key: 'snapshot.enabled' | 'snapshot.machineLabel' | 'snapshot.path',
+  fallback: T
+): T {
+  const resolved = resolveMachineScopedSettingFromInspection(
+    cfg.inspect<T>(key),
+    fallback
+  );
+  if (resolved.workspaceIgnored && !loggedWorkspaceSnapshotIgnoreKeys.has(key)) {
+    loggedWorkspaceSnapshotIgnoreKeys.add(key);
+    logPromptFuel(`Workspace setting for promptFuel.${key} was ignored; configure snapshot settings in user/machine settings.`);
+  }
+  return resolved.value;
+}
 
 export function setInternalStateDirectory(dirPath: string): void {
   internalStateDirectoryOverride = dirPath;
@@ -77,7 +98,10 @@ export function setInternalStateDirectory(dirPath: string): void {
 
 export function getConfig(): PromptFuelConfig {
   const cfg = vscode.workspace.getConfiguration('promptFuel');
-  const configuredSnapshotPath = cfg.get<string>('snapshot.path') ?? '';
+  const rawSnapshotEnabled = readMachineSnapshotSetting<unknown>(cfg, 'snapshot.enabled', false);
+  const snapshotEnabled = typeof rawSnapshotEnabled === 'boolean' ? rawSnapshotEnabled : false;
+  const rawSnapshotPath = readMachineSnapshotSetting<unknown>(cfg, 'snapshot.path', '');
+  const configuredSnapshotPath = typeof rawSnapshotPath === 'string' ? rawSnapshotPath : '';
   const displayMode = normalizeStatusBarDensity(cfg.get<unknown>('statusBarDensity'));
   // Defaults true: users see credit balances and Claude extra usage in the compact tiers without editing settings.
   // Explicit user overrides (false) are preserved; only unset settings fall back to the default.
@@ -96,8 +120,12 @@ export function getConfig(): PromptFuelConfig {
   const snapshotSources = getSnapshotSourcesFromSources(normalizedSources);
   const refreshIntervalMinutes = Math.max(1, cfg.get<number>('refreshIntervalMinutes') ?? 5);
   const authenticatedProviders = enabledProviders;
-  const machineLabel = cfg.get<string>('snapshot.machineLabel') ?? '';
-  const machineFolds = resolveMachineFolds(cfg.get<unknown>('snapshot.foldedMachines'), machineLabel);
+  const rawMachineLabel = readMachineSnapshotSetting<unknown>(cfg, 'snapshot.machineLabel', '');
+  const machineLabel = typeof rawMachineLabel === 'string' ? rawMachineLabel : '';
+  const machineFolds = resolveMachineFolds(
+    resolveMachineScopedSettingFromInspection(cfg.inspect<unknown>('snapshot.foldedMachines'), {}).value,
+    machineLabel
+  );
 
   return {
     enabledProviders,
@@ -120,9 +148,9 @@ export function getConfig(): PromptFuelConfig {
     statusMode: DEFAULT_STATUS_MODE,
     freshResetToleranceSeconds: DEFAULT_FRESH_RESET_TOLERANCE_SECONDS,
     snapshot: {
-      enabled: cfg.get<boolean>('snapshot.enabled') ?? false,
+      enabled: snapshotEnabled,
       machineLabel,
-      path: expandHome(configuredSnapshotPath),
+      path: normalizeConfiguredSnapshotPath(configuredSnapshotPath),
       remoteSources: snapshotSources.remoteSources,
       statusBarSources: snapshotSources.statusBarSources,
       remoteMachineLabels: snapshotSources.remoteMachineLabels,
@@ -151,15 +179,4 @@ export function defaultStateDirectory(): string {
   return path.join(os.homedir(), '.prompt-fuel');
 }
 
-export function expandHome(value: string): string {
-  if (!value) {
-    return value;
-  }
-  if (value === '~') {
-    return os.homedir();
-  }
-  if (value.startsWith('~/') || value.startsWith('~\\')) {
-    return path.join(os.homedir(), value.slice(2));
-  }
-  return value;
-}
+export { expandHome };

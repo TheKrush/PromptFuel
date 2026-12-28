@@ -1,4 +1,96 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { DisplayMode, KNOWN_PROVIDERS, LOCAL_PROVIDER_IDS, ProviderName, SourceConfigEntry } from './types';
+
+export interface SettingValueInspection<T> {
+  defaultValue?: T;
+  globalValue?: T;
+  workspaceValue?: T;
+  workspaceFolderValue?: T;
+}
+
+/**
+ * Resolves a user/machine-only setting from a VS Code configuration inspection, ignoring any
+ * workspace or workspace-folder override so untrusted or shared workspaces cannot enable export,
+ * change machine identity, or redirect snapshot filesystem operations.
+ */
+export function resolveMachineScopedSettingFromInspection<T>(
+  inspection: SettingValueInspection<T> | undefined,
+  fallback: T
+): { value: T; workspaceIgnored: boolean } {
+  if (!inspection) {
+    return {
+      value: fallback,
+      workspaceIgnored: false
+    };
+  }
+  const workspaceIgnored = inspection.workspaceValue !== undefined || inspection.workspaceFolderValue !== undefined;
+  const value = inspection.globalValue !== undefined
+    ? inspection.globalValue
+    : inspection.defaultValue !== undefined
+      ? inspection.defaultValue
+      : fallback;
+  return { value, workspaceIgnored };
+}
+
+export function expandHome(value: string): string {
+  if (!value) {
+    return value;
+  }
+  if (value === '~') {
+    return os.homedir();
+  }
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+}
+
+function normalizePathForComparison(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/, '') : resolved;
+  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+}
+
+/**
+ * Validates and resolves a configured snapshot directory path. Rejects empty/whitespace strings,
+ * control characters, `..` traversal segments, relative paths (other than `~/...`), filesystem or
+ * UNC share roots, and the bare user home or system temp root directory.
+ */
+export function normalizeConfiguredSnapshotPath(rawValue: unknown): string {
+  if (typeof rawValue !== 'string') {
+    return '';
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed || /[\u0000-\u001f]/.test(trimmed)) {
+    return '';
+  }
+  const segments = trimmed.split(/[\\/]+/);
+  if (segments.includes('..') || trimmed === '~') {
+    return '';
+  }
+  const expanded = expandHome(trimmed);
+  // A single leading slash on Windows depends on the process's current drive.
+  if (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/? .][^\\/]*[\\/][^\\/]+)/i.test(expanded)) {
+    return '';
+  }
+  if (!path.isAbsolute(expanded)) {
+    return '';
+  }
+  const resolved = path.resolve(expanded);
+  const parsed = path.parse(resolved);
+  if (parsed.base === '' || resolved === parsed.root) {
+    return '';
+  }
+  const comparable = normalizePathForComparison(resolved);
+  if (
+    comparable === normalizePathForComparison(os.homedir()) ||
+    comparable === normalizePathForComparison(os.tmpdir())
+  ) {
+    return '';
+  }
+  return resolved;
+}
 
 export interface SourceConfigInspection {
   defaultValue?: Record<string, Partial<SourceConfigEntry>>;

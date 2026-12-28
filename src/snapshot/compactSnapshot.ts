@@ -3,7 +3,8 @@ import * as path from 'node:path';
 
 import type { LimitWindow, ProviderUsageState, QuotaSourceKind } from '../types';
 import { isStale } from '../usageTime';
-import { withFileLock, writeFileAtomic } from '../fileLock';
+import { withFileLock } from '../fileLock';
+import { assertNotSymbolicLinkTarget, writeSnapshotAtomic } from './cleanupSnapshotFiles';
 
 /**
  * The compact snapshot is a small, measurement-only file meant to be read by coding agents.
@@ -386,10 +387,16 @@ export async function writeCompactSnapshot(
 ): Promise<void> {
   const dir = path.join(snapshotDir, COMPACT_DIR_NAME);
   await fs.mkdir(dir, { recursive: true });
+  const dirStats = await fs.lstat(dir);
+  if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
+    throw new Error('Refusing compact snapshot write into symbolic link directory');
+  }
   const filePath = path.join(dir, compactFileName(snapshot.machineLabel));
+  await assertNotSymbolicLinkTarget(filePath);
   await withFileLock(`${filePath}.lock`, async () => {
+    await assertNotSymbolicLinkTarget(filePath);
     const nowEpochMs = Date.parse(snapshot.generatedAt);
     const merged = mergeCompactSnapshots(await readCompactSnapshot(filePath, nowEpochMs), snapshot, nowEpochMs, enabled);
-    await writeFileAtomic(filePath, JSON.stringify(merged, null, 2) + '\n');
+    await writeSnapshotAtomic(filePath, JSON.stringify(merged, null, 2) + '\n');
   });
 }

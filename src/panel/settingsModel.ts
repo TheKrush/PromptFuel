@@ -1,6 +1,7 @@
 /** Validation for the graphical settings and onboarding pages. No `vscode` import. */
 
 import { PROVIDER_LABELS } from '../bonusFuel/evaluate';
+import { normalizeConfiguredSnapshotPath } from '../configSources';
 import { resolveMachineFolds } from '../snapshot/machineFold';
 import { KNOWN_PROVIDERS, LOCAL_PROVIDER_IDS, type SourceConfigEntry } from '../types';
 
@@ -31,7 +32,7 @@ const WRITABLE: Readonly<Record<string, Check>> = {
   'visibleUsageMeters': listOf(40, text(64)),
   'snapshot.enabled': flag,
   'snapshot.machineLabel': text(64),
-  'snapshot.path': text(400),
+  'snapshot.path': value => text(400)(value) && ((value as string).trim() === '' || normalizeConfiguredSnapshotPath(value) !== ''),
   'refills.notifyFiveHour': flag,
   'refills.notifySevenDay': flag,
   'refills.fiveHourMinimumUsedPercent': numberIn(0, 100),

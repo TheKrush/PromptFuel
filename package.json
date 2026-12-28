@@ -253,13 +253,15 @@
         },
         "promptFuel.snapshot.enabled": {
           "type": "boolean",
+          "scope": "machine",
           "default": false,
-          "description": "Enable opt-in local machine snapshot writer. When enabled, writes sanitized aggregate snapshots from PromptFuel's internal state location on each refresh."
+          "description": "Enable opt-in local machine snapshot writer. User/machine settings only (a workspace cannot set it). When enabled, writes sanitized aggregate snapshots from PromptFuel's internal state location on each refresh."
         },
         "promptFuel.snapshot.machineLabel": {
           "type": "string",
+          "scope": "machine",
           "default": "",
-          "description": "Configured machine/source label for the snapshot. Used as the machine identity in the snapshot payload and as the filename component. Must not be a raw hostname. Defaults to 'unknown' if empty."
+          "description": "Configured machine/source label for the snapshot. User/machine settings only (a workspace cannot set it). Used as the machine identity in the snapshot payload and as the filename component. Must not be a raw hostname. Defaults to 'unknown' if empty."
         },
         "promptFuel.snapshot.foldedMachines": {
           "scope": "application",
@@ -272,8 +274,9 @@
         },
         "promptFuel.snapshot.path": {
           "type": "string",
+          "scope": "machine",
           "default": "",
-          "description": "Folder for compatible machine snapshots. When set, PromptFuel reads *-latest.json snapshots from this folder and, when snapshot writing is enabled, copies this machine's sanitized snapshot there."
+          "description": "Folder for compatible machine snapshots. User/machine settings only (a workspace cannot set it); must be an absolute directory path or ~/... subfolder. When set, PromptFuel reads *-latest.json snapshots from this folder and, when snapshot writing is enabled, copies this machine's sanitized snapshot there."
         },
         "promptFuel.refills.notifyFiveHour": {
           "type": "boolean",

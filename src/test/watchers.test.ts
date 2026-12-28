@@ -15,7 +15,7 @@ describe('snapshot folder watchers', () => {
       RelativePattern: class { constructor(readonly baseUri: { fsPath: string }, readonly pattern: string) {} },
       window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) },
       workspace: {
-        getConfiguration: () => ({ get: (key: string) => key === 'snapshot.path' ? shared : undefined, inspect: () => undefined }),
+        getConfiguration: () => ({ get: (key: string) => key === 'snapshot.path' ? shared : undefined, inspect: (key: string) => key === 'snapshot.path' ? { globalValue: shared } : undefined }),
         createFileSystemWatcher: (pattern: { baseUri: { fsPath: string }; pattern: string }) => {
           const watcher = { base: pattern.baseUri.fsPath, glob: pattern.pattern, change: (_uri: { fsPath: string }) => {} };
           watchers.push(watcher);

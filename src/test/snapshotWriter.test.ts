@@ -1,4 +1,4 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -10,7 +10,12 @@ import {
   writeMachineSnapshotIfEnabled,
   isMachineSnapshotPayload
 } from '../snapshot/writeMachineSnapshot';
-import { cleanupSnapshotFiles } from '../snapshot/cleanupSnapshotFiles';
+import {
+  cleanupSnapshotFiles,
+  createSnapshotTempFilePath,
+  isOwnedSnapshotTempFileName
+} from '../snapshot/cleanupSnapshotFiles';
+import { writeSnapshotHistoryArchives } from '../snapshot/historyArchive';
 import { readMachineSnapshots } from '../snapshot/readMachineSnapshots';
 import { SNAPSHOT_HISTORY_ARCHIVE_SCHEMA_VERSION, SNAPSHOT_SCHEMA_V1 } from '../snapshot/types';
 import { isMeterSelected } from '../display/meterVisibility';
@@ -337,6 +342,34 @@ describe('snapshotWriter', () => {
   });
 
   describe('writeMachineSnapshotToPath', () => {
+    it('preserves a pre-existing staging file on exclusive-create failure', async () => {
+      const target = path.join(tmpDir, 'collision-latest.json');
+      const temp = createSnapshotTempFilePath(target, { nowEpochMs: 123, nonce: '01010101' });
+      await fs.writeFile(temp, 'original');
+      const clock = mock.method(Date, 'now', () => 123);
+      const random = mock.method(require('node:crypto'), 'randomBytes', () => Buffer.alloc(4, 1));
+      try {
+        const snap = buildMachineSnapshot({ enabled: true, machineLabel: 'collision', path: '' }, [mockState()]);
+        await assert.rejects(writeMachineSnapshotToPath(target, snap), { code: 'EEXIST' });
+        assert.equal(await fs.readFile(temp, 'utf-8'), 'original');
+      } finally {
+        clock.mock.restore();
+        random.mock.restore();
+      }
+    });
+
+    it('rejects an archive junction before creating a machine directory outside the root', async () => {
+      const root = path.join(tmpDir, 'archive-root');
+      const outside = path.join(tmpDir, 'archive-outside');
+      await fs.mkdir(root);
+      await fs.mkdir(outside);
+      await fs.symlink(outside, path.join(root, 'archive'), process.platform === 'win32' ? 'junction' : 'dir');
+      const snap = buildMachineSnapshot({ enabled: true, machineLabel: 'desktop', path: '' }, [mockState()]);
+      snap.providerUsage![0].historyBuckets = [{ dateKey: '2026-05-01', inputTokens: 100 }];
+      await assert.rejects(writeSnapshotHistoryArchives(root, snap, 'desktop'), /symbolic link directory/);
+      assert.deepEqual(await fs.readdir(outside), []);
+    });
+
     it('writes valid JSON to the given path', async () => {
       const snap = buildMachineSnapshot(
         { enabled: true, machineLabel: 'desktop', path: '' },
@@ -360,7 +393,7 @@ describe('snapshotWriter', () => {
       await writeMachineSnapshotToPath(filePath, snap);
 
       const files = await fs.readdir(dir);
-      const tmpFiles = files.filter(f => f.includes('.tmp.'));
+      const tmpFiles = files.filter(f => f.includes('.tmp.') || f.startsWith('.promptfuel-tmp.'));
       assert.equal(tmpFiles.length, 0);
     });
 
@@ -393,80 +426,152 @@ describe('snapshotWriter', () => {
   });
 
   describe('cleanupSnapshotFiles', () => {
-    it('deletes stale snapshot temp files and preserves fresh temp and JSON files', async () => {
+    it('deletes expired owned snapshot temp files while preserving fresh owned temp files and real JSON', async () => {
       const now = Date.UTC(2026, 5, 4, 12, 0, 0);
       const root = path.join(tmpDir, 'cleanup-temp');
-      const oldTemp = path.join(root, 'desktop-latest.json.tmp.123.1');
-      const freshTemp = path.join(root, 'desktop-latest.json.tmp.123.2');
+      const oldOwnedTemp = createSnapshotTempFilePath(path.join(root, 'desktop-latest.json'), { pid: 123, nowEpochMs: 1, nonce: 'a1b2c3d4' });
+      const freshOwnedTemp = createSnapshotTempFilePath(path.join(root, 'desktop-latest.json'), { pid: 123, nowEpochMs: 2, nonce: 'b2c3d4e5' });
       const realJson = path.join(root, 'desktop-latest.json');
       const unrelatedTemp = path.join(root, 'notes.txt.tmp.123');
 
-      await writeFileWithMtime(oldTemp, '{}', now - 25 * 60 * 60 * 1000);
-      await writeFileWithMtime(freshTemp, '{}', now - 23 * 60 * 60 * 1000);
+      await writeFileWithMtime(oldOwnedTemp, '{}', now - 25 * 60 * 60 * 1000);
+      await writeFileWithMtime(freshOwnedTemp, '{}', now - 23 * 60 * 60 * 1000);
       await writeFileWithMtime(realJson, '{}', now - 30 * 24 * 60 * 60 * 1000);
       await writeFileWithMtime(unrelatedTemp, '{}', now - 30 * 24 * 60 * 60 * 1000);
 
       const result = await cleanupSnapshotFiles(root, { nowEpochMs: now });
 
-      assert.ok(result.deleted.includes(oldTemp));
-      assert.equal(await pathExists(oldTemp), false);
-      assert.equal(await pathExists(freshTemp), true);
+      assert.deepEqual(result.deleted, [oldOwnedTemp]);
+      assert.equal(await pathExists(oldOwnedTemp), false);
+      assert.equal(await pathExists(freshOwnedTemp), true);
       assert.equal(await pathExists(realJson), true);
       assert.equal(await pathExists(unrelatedTemp), true);
     });
 
-    it('deletes stale snapshot backup files and preserves fresh backups', async () => {
+    it('preserves unrelated backups, unrelated temp files, user backups, and ambiguous legacy temp/backup files', async () => {
       const now = Date.UTC(2026, 5, 4, 12, 0, 0);
-      const root = path.join(tmpDir, 'cleanup-backup');
-      const oldBackup = path.join(root, 'desktop-latest.json.bak');
-      const freshBackup = path.join(root, '2026-05.json.bak');
+      const root = path.join(tmpDir, 'cleanup-preserve-unowned');
+      const archiveDir = path.join(root, 'archive', 'desktop');
+      const compactDir = path.join(root, 'compact');
+      const preserved = [
+        path.join(root, 'other.json.bak'),
+        path.join(root, 'unrelated.json.tmp.extra'),
+        path.join(root, 'desktop-latest.json.bak'),
+        path.join(root, '2026-05.json.bak'),
+        path.join(root, 'desktop-latest.json.tmp.123.1'),
+        path.join(root, '.promptfuel-tmp.other.json.123.1.a1b2c3d4'),
+        path.join(root, '.promptfuel-tmp.2026-05.json.123.1.a1b2c3d4'),
+        path.join(archiveDir, '2026-05.json.bak'),
+        path.join(archiveDir, '2026-05.json.tmp.123.1'),
+        path.join(archiveDir, 'other.json.bak'),
+        path.join(archiveDir, '.promptfuel-tmp.desktop-latest.json.123.1.a1b2c3d4'),
+        path.join(compactDir, 'desktop.usage.json.bak'),
+        path.join(compactDir, 'desktop.usage.json.tmp.123.1'),
+        path.join(compactDir, 'other.json.tmp.extra')
+      ];
 
-      await writeFileWithMtime(oldBackup, '{}', now - 8 * 24 * 60 * 60 * 1000);
-      await writeFileWithMtime(freshBackup, '{}', now - 6 * 24 * 60 * 60 * 1000);
+      for (const filePath of preserved) {
+        await writeFileWithMtime(filePath, '{"keep":true}', now - 30 * 24 * 60 * 60 * 1000);
+      }
 
       const result = await cleanupSnapshotFiles(root, { nowEpochMs: now });
 
-      assert.ok(result.deleted.includes(oldBackup));
-      assert.equal(await pathExists(oldBackup), false);
-      assert.equal(await pathExists(freshBackup), true);
+      assert.deepEqual(result.deleted, []);
+      for (const filePath of preserved) {
+        assert.equal(await pathExists(filePath), true, `expected unowned or ambiguous file to be preserved: ${filePath}`);
+      }
     });
 
-    it('cleans known archive subfolders without deleting archive JSON files', async () => {
+    it('cleans expired owned temp files in archive and compact folders while preserving active artifacts and nested legacy dirs', async () => {
       const now = Date.UTC(2026, 5, 4, 12, 0, 0);
       const root = path.join(tmpDir, 'cleanup-archive');
       const machineArchiveDir = path.join(root, 'archive', 'desktop');
       const yearArchiveDir = path.join(machineArchiveDir, '2026');
-      const archiveTemp = path.join(machineArchiveDir, '2026-05.json.tmp.123.1');
-      const nestedArchiveTemp = path.join(yearArchiveDir, '2026-06.json.tmp.123.2');
+      const compactDir = path.join(root, 'compact');
+      const archiveTemp = createSnapshotTempFilePath(path.join(machineArchiveDir, '2026-05.json'), { pid: 123, nowEpochMs: 1, nonce: '11223344' });
+      const compactTemp = createSnapshotTempFilePath(path.join(compactDir, 'desktop.usage.json'), { pid: 123, nowEpochMs: 1, nonce: '55667788' });
+      const nestedLegacyTemp = path.join(yearArchiveDir, '2026-06.json.tmp.123.2');
       const archiveJson = path.join(machineArchiveDir, '2026-05.json');
-      const nestedArchiveJson = path.join(yearArchiveDir, '2026-06.json');
+      const compactJson = path.join(compactDir, 'desktop.usage.json');
 
       await writeFileWithMtime(archiveTemp, '{}', now - 25 * 60 * 60 * 1000);
-      await writeFileWithMtime(nestedArchiveTemp, '{}', now - 25 * 60 * 60 * 1000);
+      await writeFileWithMtime(compactTemp, '{}', now - 25 * 60 * 60 * 1000);
+      await writeFileWithMtime(nestedLegacyTemp, '{}', now - 25 * 60 * 60 * 1000);
       await writeFileWithMtime(archiveJson, '{}', now - 30 * 24 * 60 * 60 * 1000);
-      await writeFileWithMtime(nestedArchiveJson, '{}', now - 30 * 24 * 60 * 60 * 1000);
+      await writeFileWithMtime(compactJson, '{}', now - 30 * 24 * 60 * 60 * 1000);
 
       const result = await cleanupSnapshotFiles(root, { nowEpochMs: now });
 
       assert.ok(result.deleted.includes(archiveTemp));
-      assert.ok(result.deleted.includes(nestedArchiveTemp));
+      assert.ok(result.deleted.includes(compactTemp));
       assert.equal(await pathExists(archiveTemp), false);
-      assert.equal(await pathExists(nestedArchiveTemp), false);
+      assert.equal(await pathExists(compactTemp), false);
+      assert.equal(await pathExists(nestedLegacyTemp), true);
       assert.equal(await pathExists(archiveJson), true);
-      assert.equal(await pathExists(nestedArchiveJson), true);
+      assert.equal(await pathExists(compactJson), true);
+    });
+
+    it('validates owned temp filenames strictly by directory role', () => {
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.desktop-latest.json.10.20.deadbeef', 'root'), true);
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.desktop-latest.json.10.20.DEADBEEF', 'root'), false);
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.2026-05.json.10.20.deadbeef', 'root'), false);
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.2026-05.json.10.20.deadbeef', 'archive'), true);
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.2026-13.json.10.20.deadbeef', 'archive'), false);
+      assert.equal(isOwnedSnapshotTempFileName('.promptfuel-tmp.desktop.usage.json.10.20.deadbeef', 'compact'), true);
+      assert.equal(isOwnedSnapshotTempFileName('desktop-latest.json.tmp.10.20', 'root'), false);
+      assert.equal(isOwnedSnapshotTempFileName('other.json.bak', 'root'), false);
+    });
+
+    it('refuses symlinked roots, symlinked subdirectories, and symlinked candidate files', async () => {
+      const now = Date.UTC(2026, 5, 4, 12, 0, 0);
+      const outsideDir = path.join(tmpDir, 'cleanup-outside');
+      const realRoot = path.join(tmpDir, 'cleanup-symlink-root');
+      await fs.mkdir(outsideDir, { recursive: true });
+      await fs.mkdir(realRoot, { recursive: true });
+
+      const outsideOwnedName = createSnapshotTempFilePath(path.join(outsideDir, '2026-05.json'), { pid: 1, nowEpochMs: 1, nonce: 'abcdef01' });
+      const outsideVictimFile = path.join(outsideDir, 'important.json');
+      await writeFileWithMtime(outsideOwnedName, '{}', now - 48 * 60 * 60 * 1000);
+      await writeFileWithMtime(outsideVictimFile, '{"secret":false}', now - 48 * 60 * 60 * 1000);
+
+      const archiveLink = path.join(realRoot, 'archive');
+      const fileLink = createSnapshotTempFilePath(path.join(realRoot, 'desktop-latest.json'), { pid: 1, nowEpochMs: 1, nonce: 'abcdef02' });
+      const rootLink = path.join(tmpDir, 'cleanup-root-link');
+      try {
+        await fs.symlink(outsideDir, archiveLink, 'dir');
+        await fs.symlink(outsideVictimFile, fileLink, 'file');
+        await fs.symlink(realRoot, rootLink, 'dir');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EPERM') {
+          return;
+        }
+        throw err;
+      }
+
+      const viaRootLink = await cleanupSnapshotFiles(rootLink, { nowEpochMs: now });
+      assert.deepEqual(viaRootLink.deleted, []);
+
+      const viaRealRoot = await cleanupSnapshotFiles(realRoot, { nowEpochMs: now });
+      assert.deepEqual(viaRealRoot.deleted, []);
+      assert.equal(await pathExists(outsideOwnedName), true);
+      assert.equal(await pathExists(outsideVictimFile), true);
     });
   });
 
   describe('writeMachineSnapshotIfEnabled', () => {
-    it('does not write when disabled', async () => {
+    it('does not write or clean up when disabled', async () => {
       const stateDir = path.join(tmpDir, 'disabled-test');
+      const syncDir = path.join(tmpDir, 'disabled-sync');
+      const expiredOwned = createSnapshotTempFilePath(path.join(syncDir, 'desktop-latest.json'), { pid: 1, nowEpochMs: 1, nonce: '12345678' });
+      await writeFileWithMtime(expiredOwned, '{}', Date.now() - 48 * 60 * 60 * 1000);
       await writeMachineSnapshotIfEnabled(
-        { enabled: false, machineLabel: 'desktop', path: '' },
+        { enabled: false, machineLabel: 'desktop', path: syncDir },
         stateDir,
         [mockState()]
       );
       const snapPath = path.join(stateDir, 'snapshots', 'desktop-latest.json');
       await assert.rejects(() => fs.access(snapPath));
+      assert.equal(await pathExists(expiredOwned), true);
     });
 
     it('writes to stateDirectory/snapshots and syncPath when enabled', async () => {
@@ -486,15 +591,19 @@ describe('snapshotWriter', () => {
       assert.equal(syncContent.machineLabel, 'desktop');
     });
 
-    it('cleans stale temp files in state and sync snapshot roots before writing', async () => {
+    it('cleans stale owned temp files in state and sync snapshot roots before writing while leaving unrelated backups intact', async () => {
       const now = Date.now();
       const stateDir = path.join(tmpDir, 'writer-cleanup-state');
       const syncDir = path.join(tmpDir, 'writer-cleanup-sync');
-      const localStaleTemp = path.join(stateDir, 'snapshots', 'desktop-latest.json.tmp.123.1');
-      const syncStaleTemp = path.join(syncDir, 'desktop-latest.json.tmp.123.2');
+      const localStaleTemp = createSnapshotTempFilePath(path.join(stateDir, 'snapshots', 'desktop-latest.json'), { pid: 123, nowEpochMs: 1, nonce: 'aaaa1111' });
+      const syncStaleTemp = createSnapshotTempFilePath(path.join(syncDir, 'desktop-latest.json'), { pid: 123, nowEpochMs: 2, nonce: 'bbbb2222' });
+      const syncUnrelatedBackup = path.join(syncDir, 'other.json.bak');
+      const syncLegacyTemp = path.join(syncDir, 'unrelated.json.tmp.extra');
 
       await writeFileWithMtime(localStaleTemp, '{}', now - 25 * 60 * 60 * 1000);
       await writeFileWithMtime(syncStaleTemp, '{}', now - 25 * 60 * 60 * 1000);
+      await writeFileWithMtime(syncUnrelatedBackup, '{"user":1}', now - 30 * 24 * 60 * 60 * 1000);
+      await writeFileWithMtime(syncLegacyTemp, '{"other":1}', now - 30 * 24 * 60 * 60 * 1000);
 
       await writeMachineSnapshotIfEnabled(
         { enabled: true, machineLabel: 'desktop', path: syncDir },
@@ -504,8 +613,45 @@ describe('snapshotWriter', () => {
 
       assert.equal(await pathExists(localStaleTemp), false);
       assert.equal(await pathExists(syncStaleTemp), false);
+      assert.equal(await pathExists(syncUnrelatedBackup), true);
+      assert.equal(await pathExists(syncLegacyTemp), true);
       assert.equal(await pathExists(path.join(stateDir, 'snapshots', 'desktop-latest.json')), true);
       assert.equal(await pathExists(path.join(syncDir, 'desktop-latest.json')), true);
+    });
+
+    it('skips unsafe export destinations without deleting files while still writing internal snapshots', async () => {
+      const stateDir = path.join(tmpDir, 'unsafe-dest-state');
+      for (const badPath of ['relative-snapshots', './nested', `${tmpDir}${path.sep}a${path.sep}..${path.sep}b`, '~', os.homedir(), os.tmpdir(), path.parse(tmpDir).root]) {
+        const diagnostics = await writeMachineSnapshotIfEnabled(
+          { enabled: true, machineLabel: 'desktop', path: badPath },
+          stateDir,
+          [mockState()]
+        );
+        assert.ok(diagnostics.some(d => d.includes('Snapshot export skipped')), `expected diagnostic for unsafe path ${badPath}`);
+      }
+      assert.equal(await pathExists(path.join(stateDir, 'snapshots', 'desktop-latest.json')), true);
+    });
+
+    it('preserves existing snapshot and unrelated files when a write fails mid-flight', async () => {
+      const dir = path.join(tmpDir, 'write-failure-safety');
+      const target = path.join(dir, 'desktop-latest.json');
+      const unrelated = path.join(dir, 'other.json.bak');
+      await writeFileWithMtime(target, '{"prior":true}', Date.now() - 10_000);
+      await writeFileWithMtime(unrelated, '{"backup":true}', Date.now() - 10 * 24 * 60 * 60 * 1000);
+
+      const creditSnap = buildMachineSnapshot(
+        { enabled: true, machineLabel: 'desktop', path: '' },
+        [mockState({ provider: 'codex', openAiCredits: { availability: 'live', balance: 50, observedAtEpochMs: Date.now() } })]
+      );
+      await assert.rejects(
+        () => writeMachineSnapshotToPath(target, creditSnap, async () => { throw new Error('simulated failure'); }),
+        /simulated failure/
+      );
+
+      assert.equal(await fs.readFile(target, 'utf-8'), '{"prior":true}');
+      assert.equal(await fs.readFile(unrelated, 'utf-8'), '{"backup":true}');
+      const entries = await fs.readdir(dir);
+      assert.deepEqual(entries.sort(), ['desktop-latest.json', 'other.json.bak']);
     });
 
     it('writes canonical monthly archive files under state and sync roots', async () => {

@@ -16,8 +16,12 @@ import { sanitizeRefreshIntervalSeconds, SNAPSHOT_SCHEMA_V1 } from './types';
 import { buildQuotaPools } from './quotaPools';
 import { hasTokenData } from './tokenMath';
 import { writeSnapshotHistoryArchives } from './historyArchive';
-import { cleanupSnapshotFiles, cleanupTempSnapshotFile } from './cleanupSnapshotFiles';
+import {
+  cleanupSnapshotFiles,
+  writeSnapshotAtomic
+} from './cleanupSnapshotFiles';
 import { buildCompactSnapshot, writeCompactSnapshot, type CompactSnapshot } from './compactSnapshot';
+import { normalizeConfiguredSnapshotPath } from '../configSources';
 
 export interface SnapshotWriterConfig {
   enabled: boolean;
@@ -371,27 +375,61 @@ export async function writeMachineSnapshotToPath(
 ): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
-
-  const tmpPath = filePath + '.tmp.' + process.pid + '.' + Date.now();
+  const dirStats = await fs.lstat(dir);
+  if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
+    throw new Error('Refusing snapshot write into symbolic link directory');
+  }
   const withoutCredits = () => ({ ...snapshot, providerUsage: snapshot.providerUsage?.map(({ openAiCredits: _credits, ...provider }) => provider) });
   const hasCredits = Boolean(snapshot.providerUsage?.some(provider => provider.openAiCredits));
-  try {
-    let include = !hasCredits || !creditStillCurrent || await creditStillCurrent();
-    await fs.writeFile(tmpPath, JSON.stringify(include ? snapshot : withoutCredits(), null, 2) + '\n', 'utf-8');
+  const include = !hasCredits || !creditStillCurrent || await creditStillCurrent();
+  const serialize = (data: typeof snapshot) => JSON.stringify(data, null, 2) + '\n';
+  let revised = false;
+  await writeSnapshotAtomic(filePath, serialize(include ? snapshot : withoutCredits()), async () => {
     if (include && hasCredits && creditStillCurrent && !(await creditStillCurrent())) {
-      include = false;
-      await fs.writeFile(tmpPath, JSON.stringify(withoutCredits(), null, 2) + '\n', 'utf-8');
+      revised = true;
+      return serialize(withoutCredits());
     }
-    await fs.rename(tmpPath, filePath);
-    // Best-effort correction if the observation was invalidated while publishing. If this write
-    // fails, a snapshot with a superseded balance can remain until the next refresh rewrites it.
-    if (include && hasCredits && creditStillCurrent && !(await creditStillCurrent())) {
-      await writeMachineSnapshotToPath(filePath, withoutCredits());
+    return undefined;
+  });
+  // A balance invalidated during publication needs a second atomic replacement.
+  if (!revised && include && hasCredits && creditStillCurrent && !(await creditStillCurrent())) {
+    await writeMachineSnapshotToPath(filePath, withoutCredits());
+  }
+}
+
+async function prepareVerifiedExportDirectory(rawPath: string): Promise<
+  | { ok: true; dirPath: string }
+  | { ok: false; diagnostic: string }
+> {
+  const syncDir = normalizeConfiguredSnapshotPath(rawPath);
+  if (!syncDir) {
+    return {
+      ok: false,
+      diagnostic: '[snapshot.path folder] Snapshot export skipped: set promptFuel.snapshot.path to a safe absolute directory.'
+    };
+  }
+  try {
+    const existing = await fs.lstat(syncDir);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      return {
+        ok: false,
+        diagnostic: '[snapshot.path folder] Snapshot export skipped: target path must be a regular directory, not a symbolic link or file.'
+      };
     }
   } catch (error) {
-    await cleanupTempSnapshotFile(tmpPath);
-    throw error;
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      throw error;
+    }
   }
+  await fs.mkdir(syncDir, { recursive: true });
+  const postCreate = await fs.lstat(syncDir);
+  if (postCreate.isSymbolicLink() || !postCreate.isDirectory()) {
+    return {
+      ok: false,
+      diagnostic: '[snapshot.path folder] Snapshot export skipped: target path must be a regular directory, not a symbolic link or file.'
+    };
+  }
+  return { ok: true, dirPath: syncDir };
 }
 
 export async function writeMachineSnapshotIfEnabled(
@@ -426,10 +464,14 @@ export async function writeMachineSnapshotIfEnabled(
     .map(message => `[internal storage] ${message}`);
   diagnostics.push(...await tryWriteCompact(snapshotDir, compact, '[internal storage]', config.enabledProviders));
 
-  if (config.path) {
+  if (config.path && config.path.trim()) {
     onPhase?.('snapshotExport');
-    const syncDir = path.resolve(config.path);
-    await fs.mkdir(syncDir, { recursive: true });
+    const verified = await prepareVerifiedExportDirectory(config.path);
+    if (!verified.ok) {
+      diagnostics.push(verified.diagnostic);
+      return diagnostics;
+    }
+    const syncDir = verified.dirPath;
     await cleanupSnapshotFiles(syncDir);
     await writeMachineSnapshotToPath(path.join(syncDir, fileName), snapshot, creditStillCurrent);
     diagnostics.push(...(await writeSnapshotHistoryArchives(syncDir, snapshot, machineLabel))
