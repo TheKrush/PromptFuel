@@ -5,8 +5,15 @@
 
 body {
   margin: 0;
+  min-height: 100vh;
   padding: 6px 8px 8px;
   color: var(--vscode-foreground);
+  /* The same page and card colors as the dashboard. */
+  background: var(--vscode-editor-background);
+  /* VS Code colors the selected view tab like the side bar; the fade joins it to the page. */
+  background-image: linear-gradient(var(--vscode-sideBar-background, transparent), transparent);
+  background-repeat: no-repeat;
+  background-size: 100% 32px;
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
 }
@@ -22,8 +29,9 @@ body {
 /* --- source group --- */
 
 .fuel-group {
-  border: 1px solid var(--vscode-panel-border, rgba(127, 127, 127, 0.25));
-  border-radius: 4px;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(127, 127, 127, 0.25))));
+  border-radius: 6px;
+  background: var(--vscode-sideBar-background, rgba(127, 127, 127, 0.04));
   overflow: hidden;
 }
 
@@ -180,13 +188,13 @@ body {
 .fuel-btn {
   flex: 1 1 auto;
   padding: 3px 6px;
-  border: 1px solid var(--vscode-button-secondaryBorder, rgba(127, 127, 127, 0.4));
+  border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-contrastBorder, rgba(127, 127, 127, 0.4)));
   background: var(--vscode-button-secondaryBackground, rgba(127, 127, 127, 0.15));
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

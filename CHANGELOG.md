@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Changed:**
+
+* The Fuel sidebar uses the same background and card colors as the dashboard.
+* Refine dashboard tabs to follow the active VS Code theme more closely.
+* Dashboard tabs wrap onto another row when the panel is narrow.
+* Dashboard buttons use the VS Code font, one size, and the theme's button borders, so they stay visible in high-contrast themes.
+
+**Fixed:**
+
+* Fix the model distribution table running off the side of a narrow dashboard. It now uses two lines per model and shows every value.
+* Fix the at-a-glance and quota issues tables at narrow widths, where values were cut off and column headings overlapped.
+
 ## 1.1.1
 
 **Changed:**
