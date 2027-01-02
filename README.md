@@ -45,7 +45,7 @@ Screenshots use the default dark theme and made-up demo data.
 
 Remaining allowance and reset times per source, then today's usage and the token trend.
 
-![PromptFuel dashboard Overview tab: next refill and latest observed refill; remaining-allowance gauges with reset times for local Claude, Codex, Antigravity Gemini and Claude/GPT pools, plus imported laptop sources; today's messages, tokens and API-equivalent estimate; and a one-month token trend chart](docs/images/promptfuel-dashboard-overview.png)
+![PromptFuel dashboard Overview tab: next refill and latest observed refill; remaining-allowance gauges with reset times for local Claude, Codex, Antigravity Gemini and Claude/GPT pools, plus imported laptop sources; today's messages, tokens, cache and API-equivalent estimate; and a one-month token trend chart colored by model](docs/images/promptfuel-dashboard-overview.png)
 
 ### Status bar quota monitor
 
@@ -73,7 +73,7 @@ The Fuel view is a persistent monitoring surface for every enabled local and imp
 
 Sources follow `promptFuel.sources` order and labels; a source hidden from the status bar with its `statusBar` field still appears in the sidebar, because that setting controls status bar presentation only. Each source also has an independent `sidebar` field for Fuel sidebar visibility, and the local/imported tag can be hidden for all sources with `promptFuel.sidebarShowSourceTags` (on by default). The Extra usage row is labeled `Extra` to fit narrow layouts, with the full description on hover. The sidebar renders from the same shared state as the status bar and dashboard: opening or revealing it never triggers a provider request, and updates arrive through the normal refresh pipeline. Expansion preferences persist across hides, reopens, and VS Code reloads. The footer keeps Refresh, Dashboard, and Settings actions one click away — Settings opens the graphical PromptFuel settings page — and the status bar click action is configurable with `promptFuel.statusBarClickAction`.
 
-![PromptFuel Fuel sidebar: collapsible remaining-allowance groups with progress bars, countdowns, local and imported tags, Claude Extra usage and Codex credit balance across Claude, Codex, Antigravity pools and imported laptop sources](docs/images/promptfuel-fuel-sidebar.png)
+<img src="docs/images/promptfuel-fuel-sidebar.png" width="340" alt="PromptFuel Fuel sidebar: collapsible remaining-allowance groups with progress bars, countdowns, local and imported tags, Claude Extra usage and Codex credit balance across Claude, Codex, Antigravity pools and imported laptop sources">
 
 ### Antigravity & OpenCode tabs
 
@@ -97,11 +97,13 @@ The Bonus Fuel tab displays only the non-empty buckets currently present in the 
 
 ![PromptFuel Refills tab: upcoming resets across local Claude, Codex, Antigravity pools and imported laptop schedules, plus observed live Claude and Codex refills with used percentages before and after](docs/images/promptfuel-refills.png)
 
-![PromptFuel Bonus Fuel tab: opt-in public quota reset announcement from QuotaResets listed under Check availability when eligibility must be verified directly on the user's account](docs/images/promptfuel-bonus-fuel.png)
+![PromptFuel Bonus Fuel tab: two example announcements listed under Potentially available, each with its plans, expiry date and a Check account button, and QuotaResets named as the source](docs/images/promptfuel-bonus-fuel.png)
 
 ### Settings
 
-![PromptFuel Settings page: status bar density and compact suffixes, separate local and imported source controls with shared-folder discovery, refresh interval, refill thresholds, Bonus Fuel feed settings, OpenCode telemetry toggle, snapshot sharing, machine-history folding and privacy summary](docs/images/promptfuel-settings.png)
+The page opens with the status bar, display and source controls shown here. Below them are the refresh interval, refill notifications, Bonus Fuel, OpenCode telemetry, usage meters, snapshot sharing and combined machine history.
+
+![Top of the PromptFuel Settings page: status bar density and click action, then visibility and label controls for local Claude, Codex and Antigravity sources and for imported laptop sources, with sources found in the shared folder ready to add](docs/images/promptfuel-settings.png)
 
 ### Agent Instructions
 
